@@ -1,10 +1,10 @@
 {
   "schemaVersion": 4,
   "databaseBytes": {
-    "100": 278528,
-    "1000": 860160,
-    "10000": 6553600,
-    "100000": 66191360
+    "100": 282624,
+    "1000": 864256,
+    "10000": 6557696,
+    "100000": 66195456
   },
   "operations": {
     "100:discord.request.form.prefilled": {
@@ -16,7 +16,7 @@
     "100:discord.request.submit.created": {
       "statements": 18,
       "bindingCalls": 6,
-      "rowsRead": 242,
+      "rowsRead": 304,
       "rowsWritten": 38
     },
     "100:discord.request.submit.already-active": {
@@ -50,15 +50,15 @@
       "rowsWritten": 0
     },
     "100:discord.activity.open": {
-      "statements": 9,
+      "statements": 10,
       "bindingCalls": 9,
-      "rowsRead": 67,
-      "rowsWritten": 15
+      "rowsRead": 72,
+      "rowsWritten": 17
     },
     "100:discord.activity.take": {
       "statements": 14,
       "bindingCalls": 12,
-      "rowsRead": 227,
+      "rowsRead": 259,
       "rowsWritten": 22
     },
     "100:discord.cancel": {
@@ -70,7 +70,7 @@
     "100:twitch.activity": {
       "statements": 1,
       "bindingCalls": 1,
-      "rowsRead": 21,
+      "rowsRead": 28,
       "rowsWritten": 4
     },
     "100:discord.link.self": {
@@ -82,7 +82,7 @@
     "100:twitch.request.created": {
       "statements": 25,
       "bindingCalls": 13,
-      "rowsRead": 251,
+      "rowsRead": 310,
       "rowsWritten": 42
     },
     "100:twitch.request.exact-replay": {
@@ -94,7 +94,7 @@
     "100:twitch.request.already-active": {
       "statements": 21,
       "bindingCalls": 10,
-      "rowsRead": 61,
+      "rowsRead": 69,
       "rowsWritten": 11
     },
     "100:twitch.request.invalid": {
@@ -106,67 +106,67 @@
     "100:twitch.queue.p10": {
       "statements": 13,
       "bindingCalls": 11,
-      "rowsRead": 55,
+      "rowsRead": 62,
       "rowsWritten": 10
     },
     "100:twitch.queue.p50": {
       "statements": 13,
       "bindingCalls": 11,
-      "rowsRead": 80,
+      "rowsRead": 87,
       "rowsWritten": 10
     },
     "100:twitch.queue.p90": {
       "statements": 13,
       "bindingCalls": 11,
-      "rowsRead": 101,
+      "rowsRead": 108,
       "rowsWritten": 10
     },
     "100:discord.board.create": {
       "statements": 5,
       "bindingCalls": 4,
-      "rowsRead": 170,
+      "rowsRead": 200,
       "rowsWritten": 2
     },
     "100:discord.board.open": {
       "statements": 5,
       "bindingCalls": 4,
-      "rowsRead": 169,
+      "rowsRead": 199,
       "rowsWritten": 0
     },
     "100:discord.board.page.first": {
       "statements": 6,
       "bindingCalls": 5,
-      "rowsRead": 187,
+      "rowsRead": 216,
       "rowsWritten": 3
     },
     "100:discord.board.page.middle": {
       "statements": 6,
       "bindingCalls": 5,
-      "rowsRead": 187,
+      "rowsRead": 216,
       "rowsWritten": 3
     },
     "100:discord.board.page.deep": {
       "statements": 6,
       "bindingCalls": 5,
-      "rowsRead": 86,
+      "rowsRead": 98,
       "rowsWritten": 3
     },
     "100:discord.board.page.previous": {
       "statements": 6,
       "bindingCalls": 5,
-      "rowsRead": 187,
+      "rowsRead": 216,
       "rowsWritten": 3
     },
     "100:discord.board.move": {
       "statements": 10,
       "bindingCalls": 8,
-      "rowsRead": 186,
+      "rowsRead": 216,
       "rowsWritten": 10
     },
     "100:discord.board.unmove": {
       "statements": 10,
       "bindingCalls": 8,
-      "rowsRead": 181,
+      "rowsRead": 211,
       "rowsWritten": 10
     },
     "100:discord.board.move.no-op": {
@@ -184,109 +184,109 @@
     "100:discord.raid.postpone.whole": {
       "statements": 12,
       "bindingCalls": 10,
-      "rowsRead": 195,
+      "rowsRead": 228,
       "rowsWritten": 14
     },
     "100:discord.board.refresh": {
       "statements": 8,
       "bindingCalls": 7,
-      "rowsRead": 185,
+      "rowsRead": 217,
       "rowsWritten": 3
     },
     "100:discord.raid.review": {
       "statements": 15,
       "bindingCalls": 12,
-      "rowsRead": 234,
+      "rowsRead": 267,
       "rowsWritten": 10
     },
     "100:discord.raid.review.cancel": {
       "statements": 12,
       "bindingCalls": 10,
-      "rowsRead": 197,
+      "rowsRead": 230,
       "rowsWritten": 8
     },
     "100:discord.raid.call-start.streamer": {
       "statements": 16,
       "bindingCalls": 14,
-      "rowsRead": 214,
+      "rowsRead": 250,
       "rowsWritten": 13
     },
     "100:discord.requester.pull.candidates": {
       "statements": 16,
       "bindingCalls": 14,
-      "rowsRead": 223,
+      "rowsRead": 255,
       "rowsWritten": 7
     },
     "100:discord.requester.pull.with-push": {
       "statements": 26,
       "bindingCalls": 19,
-      "rowsRead": 338,
+      "rowsRead": 384,
       "rowsWritten": 51
     },
     "100:discord.requester.pull.active": {
       "statements": 26,
       "bindingCalls": 19,
-      "rowsRead": 324,
+      "rowsRead": 370,
       "rowsWritten": 51
     },
     "100:discord.requester.pull.reserved-source": {
       "statements": 26,
       "bindingCalls": 19,
-      "rowsRead": 342,
+      "rowsRead": 388,
       "rowsWritten": 45
     },
     "100:discord.requester.pull.navigate": {
       "statements": 8,
       "bindingCalls": 8,
-      "rowsRead": 28,
+      "rowsRead": 31,
       "rowsWritten": 3
     },
     "100:discord.raid.result.helped": {
       "statements": 15,
       "bindingCalls": 10,
-      "rowsRead": 265,
+      "rowsRead": 298,
       "rowsWritten": 32
     },
     "100:discord.requester.move.reviewed": {
       "statements": 24,
       "bindingCalls": 19,
-      "rowsRead": 254,
+      "rowsRead": 293,
       "rowsWritten": 26
     },
     "100:discord.requester.move.no-destination": {
       "statements": 7,
       "bindingCalls": 7,
-      "rowsRead": 28,
+      "rowsRead": 32,
       "rowsWritten": 3
     },
     "100:discord.requester.move.stale": {
       "statements": 7,
       "bindingCalls": 7,
-      "rowsRead": 30,
+      "rowsRead": 34,
       "rowsWritten": 3
     },
     "100:discord.requester.postpone.remaining": {
       "statements": 29,
       "bindingCalls": 22,
-      "rowsRead": 242,
+      "rowsRead": 276,
       "rowsWritten": 40
     },
     "100:discord.requester.postpone.last": {
       "statements": 25,
       "bindingCalls": 19,
-      "rowsRead": 231,
+      "rowsRead": 263,
       "rowsWritten": 34
     },
     "100:discord.requester.remove.remaining": {
       "statements": 23,
       "bindingCalls": 17,
-      "rowsRead": 227,
+      "rowsRead": 263,
       "rowsWritten": 14
     },
     "100:discord.requester.remove.last": {
       "statements": 20,
       "bindingCalls": 14,
-      "rowsRead": 213,
+      "rowsRead": 245,
       "rowsWritten": 16
     },
     "100:discord.stats.all-time": {
@@ -334,7 +334,7 @@
     "1000:discord.request.submit.created": {
       "statements": 18,
       "bindingCalls": 6,
-      "rowsRead": 242,
+      "rowsRead": 304,
       "rowsWritten": 38
     },
     "1000:discord.request.submit.already-active": {
@@ -368,15 +368,15 @@
       "rowsWritten": 0
     },
     "1000:discord.activity.open": {
-      "statements": 9,
+      "statements": 10,
       "bindingCalls": 9,
-      "rowsRead": 67,
-      "rowsWritten": 15
+      "rowsRead": 72,
+      "rowsWritten": 17
     },
     "1000:discord.activity.take": {
       "statements": 14,
       "bindingCalls": 12,
-      "rowsRead": 227,
+      "rowsRead": 259,
       "rowsWritten": 22
     },
     "1000:discord.cancel": {
@@ -388,7 +388,7 @@
     "1000:twitch.activity": {
       "statements": 1,
       "bindingCalls": 1,
-      "rowsRead": 21,
+      "rowsRead": 28,
       "rowsWritten": 4
     },
     "1000:discord.link.self": {
@@ -400,7 +400,7 @@
     "1000:twitch.request.created": {
       "statements": 25,
       "bindingCalls": 13,
-      "rowsRead": 251,
+      "rowsRead": 310,
       "rowsWritten": 42
     },
     "1000:twitch.request.exact-replay": {
@@ -412,13 +412,13 @@
     "1000:twitch.request.concurrent-exact-10": {
       "statements": 52,
       "bindingCalls": 40,
-      "rowsRead": 287,
+      "rowsRead": 346,
       "rowsWritten": 42
     },
     "1000:twitch.request.already-active": {
       "statements": 21,
       "bindingCalls": 10,
-      "rowsRead": 61,
+      "rowsRead": 69,
       "rowsWritten": 11
     },
     "1000:twitch.request.invalid": {
@@ -442,67 +442,67 @@
     "1000:twitch.queue.p10": {
       "statements": 13,
       "bindingCalls": 11,
-      "rowsRead": 108,
+      "rowsRead": 115,
       "rowsWritten": 10
     },
     "1000:twitch.queue.p50": {
       "statements": 13,
       "bindingCalls": 11,
-      "rowsRead": 199,
+      "rowsRead": 206,
       "rowsWritten": 10
     },
     "1000:twitch.queue.p90": {
       "statements": 13,
       "bindingCalls": 11,
-      "rowsRead": 159,
+      "rowsRead": 166,
       "rowsWritten": 10
     },
     "1000:discord.board.create": {
       "statements": 5,
       "bindingCalls": 4,
-      "rowsRead": 170,
+      "rowsRead": 200,
       "rowsWritten": 2
     },
     "1000:discord.board.open": {
       "statements": 5,
       "bindingCalls": 4,
-      "rowsRead": 169,
+      "rowsRead": 199,
       "rowsWritten": 0
     },
     "1000:discord.board.page.first": {
       "statements": 6,
       "bindingCalls": 5,
-      "rowsRead": 187,
+      "rowsRead": 216,
       "rowsWritten": 3
     },
     "1000:discord.board.page.middle": {
       "statements": 6,
       "bindingCalls": 5,
-      "rowsRead": 191,
+      "rowsRead": 221,
       "rowsWritten": 3
     },
     "1000:discord.board.page.deep": {
       "statements": 6,
       "bindingCalls": 5,
-      "rowsRead": 52,
+      "rowsRead": 58,
       "rowsWritten": 3
     },
     "1000:discord.board.page.previous": {
       "statements": 6,
       "bindingCalls": 5,
-      "rowsRead": 187,
+      "rowsRead": 216,
       "rowsWritten": 3
     },
     "1000:discord.board.move": {
       "statements": 10,
       "bindingCalls": 8,
-      "rowsRead": 186,
+      "rowsRead": 216,
       "rowsWritten": 10
     },
     "1000:discord.board.unmove": {
       "statements": 10,
       "bindingCalls": 8,
-      "rowsRead": 181,
+      "rowsRead": 211,
       "rowsWritten": 10
     },
     "1000:discord.board.move.no-op": {
@@ -520,151 +520,151 @@
     "1000:discord.raid.postpone.whole": {
       "statements": 12,
       "bindingCalls": 10,
-      "rowsRead": 195,
+      "rowsRead": 228,
       "rowsWritten": 14
     },
     "1000:discord.board.refresh": {
       "statements": 8,
       "bindingCalls": 7,
-      "rowsRead": 185,
+      "rowsRead": 217,
       "rowsWritten": 3
     },
     "1000:discord.board.refresh.removed-history": {
       "statements": 6,
       "bindingCalls": 5,
-      "rowsRead": 173,
+      "rowsRead": 203,
       "rowsWritten": 3
     },
     "1000:discord.board.refresh.concurrent-10": {
       "statements": 24,
       "bindingCalls": 23,
-      "rowsRead": 218,
+      "rowsRead": 248,
       "rowsWritten": 12
     },
     "1000:discord.board.refresh.concurrent-100": {
       "statements": 204,
       "bindingCalls": 203,
-      "rowsRead": 668,
+      "rowsRead": 698,
       "rowsWritten": 102
     },
     "1000:discord.raid.review": {
       "statements": 15,
       "bindingCalls": 12,
-      "rowsRead": 234,
+      "rowsRead": 267,
       "rowsWritten": 10
     },
     "1000:discord.raid.review.expired-leases-10": {
       "statements": 144,
       "bindingCalls": 123,
-      "rowsRead": 644,
+      "rowsRead": 694,
       "rowsWritten": 72
     },
     "1000:discord.raid.review.cancel": {
       "statements": 12,
       "bindingCalls": 10,
-      "rowsRead": 197,
+      "rowsRead": 230,
       "rowsWritten": 8
     },
     "1000:discord.raid.call-start.streamer": {
       "statements": 16,
       "bindingCalls": 14,
-      "rowsRead": 214,
+      "rowsRead": 250,
       "rowsWritten": 13
     },
     "1000:discord.requester.pull.candidates": {
       "statements": 16,
       "bindingCalls": 14,
-      "rowsRead": 223,
+      "rowsRead": 255,
       "rowsWritten": 7
     },
     "1000:discord.requester.pull.with-push": {
       "statements": 26,
       "bindingCalls": 19,
-      "rowsRead": 338,
+      "rowsRead": 384,
       "rowsWritten": 51
     },
     "1000:discord.requester.pull.active": {
       "statements": 26,
       "bindingCalls": 19,
-      "rowsRead": 324,
+      "rowsRead": 370,
       "rowsWritten": 51
     },
     "1000:discord.requester.pull.reserved-source": {
       "statements": 26,
       "bindingCalls": 19,
-      "rowsRead": 342,
+      "rowsRead": 388,
       "rowsWritten": 45
     },
     "1000:discord.requester.pull.navigate": {
       "statements": 8,
       "bindingCalls": 8,
-      "rowsRead": 28,
+      "rowsRead": 31,
       "rowsWritten": 3
     },
     "1000:discord.requester.pull.removed-history": {
       "statements": 26,
       "bindingCalls": 19,
-      "rowsRead": 338,
+      "rowsRead": 384,
       "rowsWritten": 51
     },
     "1000:discord.raid.result.helped": {
       "statements": 15,
       "bindingCalls": 10,
-      "rowsRead": 265,
+      "rowsRead": 298,
       "rowsWritten": 32
     },
     "1000:discord.requester.move.reviewed": {
       "statements": 24,
       "bindingCalls": 19,
-      "rowsRead": 254,
+      "rowsRead": 293,
       "rowsWritten": 26
     },
     "1000:discord.requester.move.no-destination": {
       "statements": 7,
       "bindingCalls": 7,
-      "rowsRead": 28,
+      "rowsRead": 32,
       "rowsWritten": 3
     },
     "1000:discord.requester.move.stale": {
       "statements": 7,
       "bindingCalls": 7,
-      "rowsRead": 30,
+      "rowsRead": 34,
       "rowsWritten": 3
     },
     "1000:discord.requester.postpone.remaining": {
       "statements": 29,
       "bindingCalls": 22,
-      "rowsRead": 242,
+      "rowsRead": 276,
       "rowsWritten": 40
     },
     "1000:discord.requester.postpone.last": {
       "statements": 25,
       "bindingCalls": 19,
-      "rowsRead": 231,
+      "rowsRead": 263,
       "rowsWritten": 34
     },
     "1000:discord.requester.postpone.removed-history": {
       "statements": 29,
       "bindingCalls": 22,
-      "rowsRead": 242,
+      "rowsRead": 276,
       "rowsWritten": 40
     },
     "1000:discord.requester.postpone.closed-follow-ups": {
       "statements": 29,
       "bindingCalls": 22,
-      "rowsRead": 242,
+      "rowsRead": 276,
       "rowsWritten": 40
     },
     "1000:discord.requester.remove.remaining": {
       "statements": 23,
       "bindingCalls": 17,
-      "rowsRead": 227,
+      "rowsRead": 263,
       "rowsWritten": 14
     },
     "1000:discord.requester.remove.last": {
       "statements": 20,
       "bindingCalls": 14,
-      "rowsRead": 213,
+      "rowsRead": 245,
       "rowsWritten": 16
     },
     "1000:discord.stats.all-time": {
@@ -700,7 +700,7 @@
     "1000:operator.legacy-repair.max-buckets": {
       "statements": 17,
       "bindingCalls": 5,
-      "rowsRead": 2269,
+      "rowsRead": 2349,
       "rowsWritten": 1185
     },
     "1000:operator.follow-up.close-history": {
@@ -724,7 +724,7 @@
     "10000:discord.request.submit.created": {
       "statements": 18,
       "bindingCalls": 6,
-      "rowsRead": 242,
+      "rowsRead": 304,
       "rowsWritten": 38
     },
     "10000:discord.request.submit.already-active": {
@@ -758,15 +758,15 @@
       "rowsWritten": 0
     },
     "10000:discord.activity.open": {
-      "statements": 9,
+      "statements": 10,
       "bindingCalls": 9,
-      "rowsRead": 67,
-      "rowsWritten": 15
+      "rowsRead": 72,
+      "rowsWritten": 17
     },
     "10000:discord.activity.take": {
       "statements": 14,
       "bindingCalls": 12,
-      "rowsRead": 227,
+      "rowsRead": 259,
       "rowsWritten": 22
     },
     "10000:discord.cancel": {
@@ -778,7 +778,7 @@
     "10000:twitch.activity": {
       "statements": 1,
       "bindingCalls": 1,
-      "rowsRead": 21,
+      "rowsRead": 28,
       "rowsWritten": 4
     },
     "10000:discord.link.self": {
@@ -790,7 +790,7 @@
     "10000:twitch.request.created": {
       "statements": 25,
       "bindingCalls": 13,
-      "rowsRead": 251,
+      "rowsRead": 310,
       "rowsWritten": 42
     },
     "10000:twitch.request.exact-replay": {
@@ -802,7 +802,7 @@
     "10000:twitch.request.already-active": {
       "statements": 21,
       "bindingCalls": 10,
-      "rowsRead": 61,
+      "rowsRead": 69,
       "rowsWritten": 11
     },
     "10000:twitch.request.invalid": {
@@ -814,67 +814,67 @@
     "10000:twitch.queue.p10": {
       "statements": 13,
       "bindingCalls": 11,
-      "rowsRead": 199,
+      "rowsRead": 206,
       "rowsWritten": 10
     },
     "10000:twitch.queue.p50": {
       "statements": 13,
       "bindingCalls": 11,
-      "rowsRead": 197,
+      "rowsRead": 204,
       "rowsWritten": 10
     },
     "10000:twitch.queue.p90": {
       "statements": 13,
       "bindingCalls": 11,
-      "rowsRead": 198,
+      "rowsRead": 205,
       "rowsWritten": 10
     },
     "10000:discord.board.create": {
       "statements": 5,
       "bindingCalls": 4,
-      "rowsRead": 170,
+      "rowsRead": 200,
       "rowsWritten": 2
     },
     "10000:discord.board.open": {
       "statements": 5,
       "bindingCalls": 4,
-      "rowsRead": 169,
+      "rowsRead": 199,
       "rowsWritten": 0
     },
     "10000:discord.board.page.first": {
       "statements": 6,
       "bindingCalls": 5,
-      "rowsRead": 187,
+      "rowsRead": 216,
       "rowsWritten": 3
     },
     "10000:discord.board.page.middle": {
       "statements": 6,
       "bindingCalls": 5,
-      "rowsRead": 187,
+      "rowsRead": 216,
       "rowsWritten": 3
     },
     "10000:discord.board.page.deep": {
       "statements": 6,
       "bindingCalls": 5,
-      "rowsRead": 31,
+      "rowsRead": 34,
       "rowsWritten": 3
     },
     "10000:discord.board.page.previous": {
       "statements": 6,
       "bindingCalls": 5,
-      "rowsRead": 187,
+      "rowsRead": 216,
       "rowsWritten": 3
     },
     "10000:discord.board.move": {
       "statements": 10,
       "bindingCalls": 8,
-      "rowsRead": 186,
+      "rowsRead": 216,
       "rowsWritten": 10
     },
     "10000:discord.board.unmove": {
       "statements": 10,
       "bindingCalls": 8,
-      "rowsRead": 181,
+      "rowsRead": 211,
       "rowsWritten": 10
     },
     "10000:discord.board.move.no-op": {
@@ -892,115 +892,115 @@
     "10000:discord.raid.postpone.whole": {
       "statements": 12,
       "bindingCalls": 10,
-      "rowsRead": 195,
+      "rowsRead": 228,
       "rowsWritten": 14
     },
     "10000:discord.board.refresh": {
       "statements": 8,
       "bindingCalls": 7,
-      "rowsRead": 185,
+      "rowsRead": 217,
       "rowsWritten": 3
     },
     "10000:discord.board.refresh.removed-history": {
       "statements": 6,
       "bindingCalls": 5,
-      "rowsRead": 173,
+      "rowsRead": 203,
       "rowsWritten": 3
     },
     "10000:discord.raid.review": {
       "statements": 15,
       "bindingCalls": 12,
-      "rowsRead": 234,
+      "rowsRead": 267,
       "rowsWritten": 10
     },
     "10000:discord.raid.review.cancel": {
       "statements": 12,
       "bindingCalls": 10,
-      "rowsRead": 197,
+      "rowsRead": 230,
       "rowsWritten": 8
     },
     "10000:discord.raid.call-start.streamer": {
       "statements": 16,
       "bindingCalls": 14,
-      "rowsRead": 214,
+      "rowsRead": 250,
       "rowsWritten": 13
     },
     "10000:discord.requester.pull.candidates": {
       "statements": 16,
       "bindingCalls": 14,
-      "rowsRead": 223,
+      "rowsRead": 255,
       "rowsWritten": 7
     },
     "10000:discord.requester.pull.with-push": {
       "statements": 26,
       "bindingCalls": 19,
-      "rowsRead": 338,
+      "rowsRead": 384,
       "rowsWritten": 51
     },
     "10000:discord.requester.pull.active": {
       "statements": 26,
       "bindingCalls": 19,
-      "rowsRead": 324,
+      "rowsRead": 370,
       "rowsWritten": 51
     },
     "10000:discord.requester.pull.reserved-source": {
       "statements": 26,
       "bindingCalls": 19,
-      "rowsRead": 342,
+      "rowsRead": 388,
       "rowsWritten": 45
     },
     "10000:discord.requester.pull.navigate": {
       "statements": 8,
       "bindingCalls": 8,
-      "rowsRead": 28,
+      "rowsRead": 31,
       "rowsWritten": 3
     },
     "10000:discord.raid.result.helped": {
       "statements": 15,
       "bindingCalls": 10,
-      "rowsRead": 265,
+      "rowsRead": 298,
       "rowsWritten": 32
     },
     "10000:discord.requester.move.reviewed": {
       "statements": 24,
       "bindingCalls": 19,
-      "rowsRead": 254,
+      "rowsRead": 293,
       "rowsWritten": 26
     },
     "10000:discord.requester.move.no-destination": {
       "statements": 7,
       "bindingCalls": 7,
-      "rowsRead": 28,
+      "rowsRead": 32,
       "rowsWritten": 3
     },
     "10000:discord.requester.move.stale": {
       "statements": 7,
       "bindingCalls": 7,
-      "rowsRead": 30,
+      "rowsRead": 34,
       "rowsWritten": 3
     },
     "10000:discord.requester.postpone.remaining": {
       "statements": 29,
       "bindingCalls": 22,
-      "rowsRead": 242,
+      "rowsRead": 276,
       "rowsWritten": 40
     },
     "10000:discord.requester.postpone.last": {
       "statements": 25,
       "bindingCalls": 19,
-      "rowsRead": 231,
+      "rowsRead": 263,
       "rowsWritten": 34
     },
     "10000:discord.requester.remove.remaining": {
       "statements": 23,
       "bindingCalls": 17,
-      "rowsRead": 227,
+      "rowsRead": 263,
       "rowsWritten": 14
     },
     "10000:discord.requester.remove.last": {
       "statements": 20,
       "bindingCalls": 14,
-      "rowsRead": 213,
+      "rowsRead": 245,
       "rowsWritten": 16
     },
     "10000:discord.stats.all-time": {
@@ -1048,7 +1048,7 @@
     "100000:discord.request.submit.created": {
       "statements": 18,
       "bindingCalls": 6,
-      "rowsRead": 242,
+      "rowsRead": 304,
       "rowsWritten": 38
     },
     "100000:discord.request.submit.already-active": {
@@ -1082,15 +1082,15 @@
       "rowsWritten": 0
     },
     "100000:discord.activity.open": {
-      "statements": 9,
+      "statements": 10,
       "bindingCalls": 9,
-      "rowsRead": 67,
-      "rowsWritten": 15
+      "rowsRead": 72,
+      "rowsWritten": 17
     },
     "100000:discord.activity.take": {
       "statements": 14,
       "bindingCalls": 12,
-      "rowsRead": 227,
+      "rowsRead": 259,
       "rowsWritten": 22
     },
     "100000:discord.cancel": {
@@ -1102,7 +1102,7 @@
     "100000:twitch.activity": {
       "statements": 1,
       "bindingCalls": 1,
-      "rowsRead": 21,
+      "rowsRead": 28,
       "rowsWritten": 4
     },
     "100000:discord.link.self": {
@@ -1114,7 +1114,7 @@
     "100000:twitch.request.created": {
       "statements": 25,
       "bindingCalls": 13,
-      "rowsRead": 251,
+      "rowsRead": 310,
       "rowsWritten": 42
     },
     "100000:twitch.request.exact-replay": {
@@ -1126,7 +1126,7 @@
     "100000:twitch.request.already-active": {
       "statements": 21,
       "bindingCalls": 10,
-      "rowsRead": 61,
+      "rowsRead": 69,
       "rowsWritten": 11
     },
     "100000:twitch.request.invalid": {
@@ -1138,67 +1138,67 @@
     "100000:twitch.queue.p10": {
       "statements": 13,
       "bindingCalls": 11,
-      "rowsRead": 199,
+      "rowsRead": 206,
       "rowsWritten": 10
     },
     "100000:twitch.queue.p50": {
       "statements": 13,
       "bindingCalls": 11,
-      "rowsRead": 199,
+      "rowsRead": 206,
       "rowsWritten": 10
     },
     "100000:twitch.queue.p90": {
       "statements": 13,
       "bindingCalls": 11,
-      "rowsRead": 197,
+      "rowsRead": 204,
       "rowsWritten": 10
     },
     "100000:discord.board.create": {
       "statements": 5,
       "bindingCalls": 4,
-      "rowsRead": 170,
+      "rowsRead": 200,
       "rowsWritten": 2
     },
     "100000:discord.board.open": {
       "statements": 5,
       "bindingCalls": 4,
-      "rowsRead": 169,
+      "rowsRead": 199,
       "rowsWritten": 0
     },
     "100000:discord.board.page.first": {
       "statements": 6,
       "bindingCalls": 5,
-      "rowsRead": 187,
+      "rowsRead": 216,
       "rowsWritten": 3
     },
     "100000:discord.board.page.middle": {
       "statements": 6,
       "bindingCalls": 5,
-      "rowsRead": 187,
+      "rowsRead": 216,
       "rowsWritten": 3
     },
     "100000:discord.board.page.deep": {
       "statements": 6,
       "bindingCalls": 5,
-      "rowsRead": 27,
+      "rowsRead": 28,
       "rowsWritten": 3
     },
     "100000:discord.board.page.previous": {
       "statements": 6,
       "bindingCalls": 5,
-      "rowsRead": 191,
+      "rowsRead": 221,
       "rowsWritten": 3
     },
     "100000:discord.board.move": {
       "statements": 10,
       "bindingCalls": 8,
-      "rowsRead": 186,
+      "rowsRead": 216,
       "rowsWritten": 10
     },
     "100000:discord.board.unmove": {
       "statements": 10,
       "bindingCalls": 8,
-      "rowsRead": 181,
+      "rowsRead": 211,
       "rowsWritten": 10
     },
     "100000:discord.board.move.no-op": {
@@ -1216,115 +1216,115 @@
     "100000:discord.raid.postpone.whole": {
       "statements": 12,
       "bindingCalls": 10,
-      "rowsRead": 195,
+      "rowsRead": 228,
       "rowsWritten": 14
     },
     "100000:discord.board.refresh": {
       "statements": 8,
       "bindingCalls": 7,
-      "rowsRead": 185,
+      "rowsRead": 217,
       "rowsWritten": 3
     },
     "100000:discord.board.refresh.removed-history": {
       "statements": 6,
       "bindingCalls": 5,
-      "rowsRead": 173,
+      "rowsRead": 203,
       "rowsWritten": 3
     },
     "100000:discord.raid.review": {
       "statements": 15,
       "bindingCalls": 12,
-      "rowsRead": 234,
+      "rowsRead": 267,
       "rowsWritten": 10
     },
     "100000:discord.raid.review.cancel": {
       "statements": 12,
       "bindingCalls": 10,
-      "rowsRead": 197,
+      "rowsRead": 230,
       "rowsWritten": 8
     },
     "100000:discord.raid.call-start.streamer": {
       "statements": 16,
       "bindingCalls": 14,
-      "rowsRead": 214,
+      "rowsRead": 250,
       "rowsWritten": 13
     },
     "100000:discord.requester.pull.candidates": {
       "statements": 16,
       "bindingCalls": 14,
-      "rowsRead": 223,
+      "rowsRead": 255,
       "rowsWritten": 7
     },
     "100000:discord.requester.pull.with-push": {
       "statements": 26,
       "bindingCalls": 19,
-      "rowsRead": 338,
+      "rowsRead": 384,
       "rowsWritten": 51
     },
     "100000:discord.requester.pull.active": {
       "statements": 26,
       "bindingCalls": 19,
-      "rowsRead": 324,
+      "rowsRead": 370,
       "rowsWritten": 51
     },
     "100000:discord.requester.pull.reserved-source": {
       "statements": 26,
       "bindingCalls": 19,
-      "rowsRead": 342,
+      "rowsRead": 388,
       "rowsWritten": 45
     },
     "100000:discord.requester.pull.navigate": {
       "statements": 8,
       "bindingCalls": 8,
-      "rowsRead": 28,
+      "rowsRead": 31,
       "rowsWritten": 3
     },
     "100000:discord.raid.result.helped": {
       "statements": 15,
       "bindingCalls": 10,
-      "rowsRead": 265,
+      "rowsRead": 298,
       "rowsWritten": 32
     },
     "100000:discord.requester.move.reviewed": {
       "statements": 24,
       "bindingCalls": 19,
-      "rowsRead": 254,
+      "rowsRead": 293,
       "rowsWritten": 26
     },
     "100000:discord.requester.move.no-destination": {
       "statements": 7,
       "bindingCalls": 7,
-      "rowsRead": 28,
+      "rowsRead": 32,
       "rowsWritten": 3
     },
     "100000:discord.requester.move.stale": {
       "statements": 7,
       "bindingCalls": 7,
-      "rowsRead": 30,
+      "rowsRead": 34,
       "rowsWritten": 3
     },
     "100000:discord.requester.postpone.remaining": {
       "statements": 29,
       "bindingCalls": 22,
-      "rowsRead": 242,
+      "rowsRead": 276,
       "rowsWritten": 40
     },
     "100000:discord.requester.postpone.last": {
       "statements": 25,
       "bindingCalls": 19,
-      "rowsRead": 231,
+      "rowsRead": 263,
       "rowsWritten": 34
     },
     "100000:discord.requester.remove.remaining": {
       "statements": 23,
       "bindingCalls": 17,
-      "rowsRead": 227,
+      "rowsRead": 263,
       "rowsWritten": 14
     },
     "100000:discord.requester.remove.last": {
       "statements": 20,
       "bindingCalls": 14,
-      "rowsRead": 213,
+      "rowsRead": 245,
       "rowsWritten": 16
     },
     "100000:discord.stats.all-time": {
@@ -1393,7 +1393,7 @@
       },
       "sql.e513b28a": {
         "statements": 1,
-        "rowsRead": 19,
+        "rowsRead": 27,
         "rowsWritten": 4
       },
       "assignment.intake_group": {
@@ -1403,7 +1403,7 @@
       },
       "assignment.intake_membership": {
         "statements": 1,
-        "rowsRead": 17,
+        "rowsRead": 41,
         "rowsWritten": 9
       },
       "sql.a9528c4c": {
@@ -1448,7 +1448,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 150,
+        "rowsRead": 180,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -1525,7 +1525,7 @@
       }
     },
     "100:discord.queue.p10": {
-      "sql.9669bd42": {
+      "sql.1954f1cf": {
         "statements": 1,
         "rowsRead": 9,
         "rowsWritten": 0
@@ -1542,7 +1542,7 @@
       }
     },
     "100:discord.queue.p50": {
-      "sql.9669bd42": {
+      "sql.1954f1cf": {
         "statements": 1,
         "rowsRead": 11,
         "rowsWritten": 0
@@ -1559,7 +1559,7 @@
       }
     },
     "100:discord.queue.p90": {
-      "sql.9669bd42": {
+      "sql.1954f1cf": {
         "statements": 1,
         "rowsRead": 10,
         "rowsWritten": 0
@@ -1576,9 +1576,14 @@
       }
     },
     "100:discord.activity.open": {
-      "sql.2d3be354": {
+      "sql.69f5ba25": {
         "statements": 1,
-        "rowsRead": 6,
+        "rowsRead": 2,
+        "rowsWritten": 2
+      },
+      "sql.64d44ca0": {
+        "statements": 1,
+        "rowsRead": 9,
         "rowsWritten": 6
       },
       "sql.7a275b84": {
@@ -1586,7 +1591,7 @@
         "rowsRead": 12,
         "rowsWritten": 3
       },
-      "sql.7efab11f": {
+      "sql.80b1fe38": {
         "statements": 3,
         "rowsRead": 40,
         "rowsWritten": 0
@@ -1603,9 +1608,9 @@
       }
     },
     "100:discord.activity.take": {
-      "sql.c9e2048a": {
+      "sql.9c7e691": {
         "statements": 1,
-        "rowsRead": 3,
+        "rowsRead": 5,
         "rowsWritten": 0
       },
       "sql.a507c292": {
@@ -1643,7 +1648,7 @@
         "rowsRead": 2,
         "rowsWritten": 1
       },
-      "sql.7efab11f": {
+      "sql.80b1fe38": {
         "statements": 1,
         "rowsRead": 4,
         "rowsWritten": 0
@@ -1660,7 +1665,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 150,
+        "rowsRead": 180,
         "rowsWritten": 0
       },
       "sql.b5bf3cce": {
@@ -1684,7 +1689,7 @@
     "100:twitch.activity": {
       "sql.a4f9d888": {
         "statements": 1,
-        "rowsRead": 21,
+        "rowsRead": 28,
         "rowsWritten": 4
       }
     },
@@ -1699,12 +1704,12 @@
         "rowsRead": 3,
         "rowsWritten": 2
       },
-      "sql.699cf98d": {
+      "sql.1226a1e3": {
         "statements": 1,
         "rowsRead": 0,
         "rowsWritten": 0
       },
-      "sql.22896c71": {
+      "sql.71c4cf97": {
         "statements": 1,
         "rowsRead": 0,
         "rowsWritten": 0
@@ -1731,7 +1736,7 @@
       },
       "sql.e513b28a": {
         "statements": 1,
-        "rowsRead": 17,
+        "rowsRead": 24,
         "rowsWritten": 4
       },
       "assignment.intake_group": {
@@ -1741,7 +1746,7 @@
       },
       "assignment.intake_membership": {
         "statements": 1,
-        "rowsRead": 17,
+        "rowsRead": 39,
         "rowsWritten": 9
       },
       "sql.a9528c4c": {
@@ -1806,7 +1811,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 150,
+        "rowsRead": 180,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -1834,12 +1839,12 @@
         "rowsRead": 3,
         "rowsWritten": 2
       },
-      "sql.699cf98d": {
+      "sql.1226a1e3": {
         "statements": 1,
         "rowsRead": 1,
         "rowsWritten": 0
       },
-      "sql.22896c71": {
+      "sql.71c4cf97": {
         "statements": 1,
         "rowsRead": 1,
         "rowsWritten": 0
@@ -1849,7 +1854,7 @@
         "rowsRead": 1,
         "rowsWritten": 1
       },
-      "sql.9669bd42": {
+      "sql.1954f1cf": {
         "statements": 1,
         "rowsRead": 9,
         "rowsWritten": 0
@@ -1866,7 +1871,7 @@
       },
       "sql.a4f9d888": {
         "statements": 1,
-        "rowsRead": 21,
+        "rowsRead": 28,
         "rowsWritten": 4
       },
       "sql.923af8e9": {
@@ -1901,12 +1906,12 @@
         "rowsRead": 3,
         "rowsWritten": 2
       },
-      "sql.699cf98d": {
+      "sql.1226a1e3": {
         "statements": 1,
         "rowsRead": 1,
         "rowsWritten": 0
       },
-      "sql.22896c71": {
+      "sql.71c4cf97": {
         "statements": 1,
         "rowsRead": 1,
         "rowsWritten": 0
@@ -1916,7 +1921,7 @@
         "rowsRead": 1,
         "rowsWritten": 1
       },
-      "sql.9669bd42": {
+      "sql.1954f1cf": {
         "statements": 1,
         "rowsRead": 11,
         "rowsWritten": 0
@@ -1933,7 +1938,7 @@
       },
       "sql.a4f9d888": {
         "statements": 1,
-        "rowsRead": 21,
+        "rowsRead": 28,
         "rowsWritten": 4
       },
       "sql.923af8e9": {
@@ -1968,12 +1973,12 @@
         "rowsRead": 3,
         "rowsWritten": 2
       },
-      "sql.699cf98d": {
+      "sql.1226a1e3": {
         "statements": 1,
         "rowsRead": 1,
         "rowsWritten": 0
       },
-      "sql.22896c71": {
+      "sql.71c4cf97": {
         "statements": 1,
         "rowsRead": 1,
         "rowsWritten": 0
@@ -1983,7 +1988,7 @@
         "rowsRead": 1,
         "rowsWritten": 1
       },
-      "sql.9669bd42": {
+      "sql.1954f1cf": {
         "statements": 1,
         "rowsRead": 10,
         "rowsWritten": 0
@@ -2000,7 +2005,7 @@
       },
       "sql.a4f9d888": {
         "statements": 1,
-        "rowsRead": 21,
+        "rowsRead": 28,
         "rowsWritten": 4
       },
       "sql.923af8e9": {
@@ -2047,7 +2052,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 146,
+        "rowsRead": 175,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -2079,7 +2084,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 146,
+        "rowsRead": 175,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -2111,7 +2116,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 59,
+        "rowsRead": 71,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -2143,7 +2148,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 146,
+        "rowsRead": 175,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -2195,7 +2200,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 153,
+        "rowsRead": 183,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -2247,7 +2252,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 150,
+        "rowsRead": 180,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -2323,7 +2328,7 @@
       },
       "raid.hydrate": {
         "statements": 2,
-        "rowsRead": 160,
+        "rowsRead": 193,
         "rowsWritten": 0
       },
       "sql.fd7e2e01": {
@@ -2390,7 +2395,7 @@
       },
       "raid.hydrate": {
         "statements": 2,
-        "rowsRead": 156,
+        "rowsRead": 188,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -2417,7 +2422,7 @@
       },
       "raid.hydrate": {
         "statements": 6,
-        "rowsRead": 211,
+        "rowsRead": 254,
         "rowsWritten": 0
       },
       "sql.be2c8edf": {
@@ -2437,7 +2442,7 @@
       },
       "sql.40651b62": {
         "statements": 1,
-        "rowsRead": 34,
+        "rowsRead": 36,
         "rowsWritten": 15
       },
       "sql.a1ce8b6c": {
@@ -2452,7 +2457,7 @@
       },
       "sql.698a4633": {
         "statements": 1,
-        "rowsRead": 28,
+        "rowsRead": 29,
         "rowsWritten": 7
       },
       "sql.eb6c2662": {
@@ -2504,7 +2509,7 @@
       },
       "raid.hydrate": {
         "statements": 6,
-        "rowsRead": 160,
+        "rowsRead": 193,
         "rowsWritten": 0
       },
       "sql.31990f55": {
@@ -2539,7 +2544,7 @@
       },
       "sql.9d3d612a": {
         "statements": 1,
-        "rowsRead": 16,
+        "rowsRead": 17,
         "rowsWritten": 9
       },
       "sql.178f4b2f": {
@@ -2638,7 +2643,7 @@
       },
       "sql.e513b28a": {
         "statements": 1,
-        "rowsRead": 19,
+        "rowsRead": 27,
         "rowsWritten": 4
       },
       "assignment.intake_group": {
@@ -2648,7 +2653,7 @@
       },
       "assignment.intake_membership": {
         "statements": 1,
-        "rowsRead": 17,
+        "rowsRead": 41,
         "rowsWritten": 9
       },
       "sql.a9528c4c": {
@@ -2693,7 +2698,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 150,
+        "rowsRead": 180,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -2770,7 +2775,7 @@
       }
     },
     "1000:discord.queue.p10": {
-      "sql.9669bd42": {
+      "sql.1954f1cf": {
         "statements": 1,
         "rowsRead": 11,
         "rowsWritten": 0
@@ -2787,7 +2792,7 @@
       }
     },
     "1000:discord.queue.p50": {
-      "sql.9669bd42": {
+      "sql.1954f1cf": {
         "statements": 1,
         "rowsRead": 11,
         "rowsWritten": 0
@@ -2804,7 +2809,7 @@
       }
     },
     "1000:discord.queue.p90": {
-      "sql.9669bd42": {
+      "sql.1954f1cf": {
         "statements": 1,
         "rowsRead": 10,
         "rowsWritten": 0
@@ -2821,9 +2826,14 @@
       }
     },
     "1000:discord.activity.open": {
-      "sql.2d3be354": {
+      "sql.69f5ba25": {
         "statements": 1,
-        "rowsRead": 6,
+        "rowsRead": 2,
+        "rowsWritten": 2
+      },
+      "sql.64d44ca0": {
+        "statements": 1,
+        "rowsRead": 9,
         "rowsWritten": 6
       },
       "sql.7a275b84": {
@@ -2831,7 +2841,7 @@
         "rowsRead": 12,
         "rowsWritten": 3
       },
-      "sql.7efab11f": {
+      "sql.80b1fe38": {
         "statements": 3,
         "rowsRead": 40,
         "rowsWritten": 0
@@ -2848,9 +2858,9 @@
       }
     },
     "1000:discord.activity.take": {
-      "sql.c9e2048a": {
+      "sql.9c7e691": {
         "statements": 1,
-        "rowsRead": 3,
+        "rowsRead": 5,
         "rowsWritten": 0
       },
       "sql.a507c292": {
@@ -2888,7 +2898,7 @@
         "rowsRead": 2,
         "rowsWritten": 1
       },
-      "sql.7efab11f": {
+      "sql.80b1fe38": {
         "statements": 1,
         "rowsRead": 4,
         "rowsWritten": 0
@@ -2905,7 +2915,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 150,
+        "rowsRead": 180,
         "rowsWritten": 0
       },
       "sql.b5bf3cce": {
@@ -2929,7 +2939,7 @@
     "1000:twitch.activity": {
       "sql.a4f9d888": {
         "statements": 1,
-        "rowsRead": 21,
+        "rowsRead": 28,
         "rowsWritten": 4
       }
     },
@@ -2944,12 +2954,12 @@
         "rowsRead": 3,
         "rowsWritten": 2
       },
-      "sql.699cf98d": {
+      "sql.1226a1e3": {
         "statements": 1,
         "rowsRead": 0,
         "rowsWritten": 0
       },
-      "sql.22896c71": {
+      "sql.71c4cf97": {
         "statements": 1,
         "rowsRead": 0,
         "rowsWritten": 0
@@ -2976,7 +2986,7 @@
       },
       "sql.e513b28a": {
         "statements": 1,
-        "rowsRead": 17,
+        "rowsRead": 24,
         "rowsWritten": 4
       },
       "assignment.intake_group": {
@@ -2986,7 +2996,7 @@
       },
       "assignment.intake_membership": {
         "statements": 1,
-        "rowsRead": 17,
+        "rowsRead": 39,
         "rowsWritten": 9
       },
       "sql.a9528c4c": {
@@ -3051,7 +3061,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 150,
+        "rowsRead": 180,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -3080,12 +3090,12 @@
         "rowsRead": 3,
         "rowsWritten": 2
       },
-      "sql.699cf98d": {
+      "sql.1226a1e3": {
         "statements": 1,
         "rowsRead": 0,
         "rowsWritten": 0
       },
-      "sql.22896c71": {
+      "sql.71c4cf97": {
         "statements": 1,
         "rowsRead": 0,
         "rowsWritten": 0
@@ -3105,7 +3115,7 @@
         "rowsRead": 0,
         "rowsWritten": 3
       },
-      "sql.9669bd42": {
+      "sql.1954f1cf": {
         "statements": 1,
         "rowsRead": 3,
         "rowsWritten": 0
@@ -3152,12 +3162,12 @@
         "rowsRead": 3,
         "rowsWritten": 2
       },
-      "sql.699cf98d": {
+      "sql.1226a1e3": {
         "statements": 1,
         "rowsRead": 1,
         "rowsWritten": 0
       },
-      "sql.22896c71": {
+      "sql.71c4cf97": {
         "statements": 1,
         "rowsRead": 1,
         "rowsWritten": 0
@@ -3167,7 +3177,7 @@
         "rowsRead": 1,
         "rowsWritten": 1
       },
-      "sql.9669bd42": {
+      "sql.1954f1cf": {
         "statements": 1,
         "rowsRead": 11,
         "rowsWritten": 0
@@ -3184,7 +3194,7 @@
       },
       "sql.a4f9d888": {
         "statements": 1,
-        "rowsRead": 21,
+        "rowsRead": 28,
         "rowsWritten": 4
       },
       "sql.923af8e9": {
@@ -3219,12 +3229,12 @@
         "rowsRead": 3,
         "rowsWritten": 2
       },
-      "sql.699cf98d": {
+      "sql.1226a1e3": {
         "statements": 1,
         "rowsRead": 1,
         "rowsWritten": 0
       },
-      "sql.22896c71": {
+      "sql.71c4cf97": {
         "statements": 1,
         "rowsRead": 1,
         "rowsWritten": 0
@@ -3234,7 +3244,7 @@
         "rowsRead": 1,
         "rowsWritten": 1
       },
-      "sql.9669bd42": {
+      "sql.1954f1cf": {
         "statements": 1,
         "rowsRead": 11,
         "rowsWritten": 0
@@ -3251,7 +3261,7 @@
       },
       "sql.a4f9d888": {
         "statements": 1,
-        "rowsRead": 21,
+        "rowsRead": 28,
         "rowsWritten": 4
       },
       "sql.923af8e9": {
@@ -3286,12 +3296,12 @@
         "rowsRead": 3,
         "rowsWritten": 2
       },
-      "sql.699cf98d": {
+      "sql.1226a1e3": {
         "statements": 1,
         "rowsRead": 1,
         "rowsWritten": 0
       },
-      "sql.22896c71": {
+      "sql.71c4cf97": {
         "statements": 1,
         "rowsRead": 1,
         "rowsWritten": 0
@@ -3301,7 +3311,7 @@
         "rowsRead": 1,
         "rowsWritten": 1
       },
-      "sql.9669bd42": {
+      "sql.1954f1cf": {
         "statements": 1,
         "rowsRead": 10,
         "rowsWritten": 0
@@ -3318,7 +3328,7 @@
       },
       "sql.a4f9d888": {
         "statements": 1,
-        "rowsRead": 21,
+        "rowsRead": 28,
         "rowsWritten": 4
       },
       "sql.923af8e9": {
@@ -3365,7 +3375,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 146,
+        "rowsRead": 175,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -3397,7 +3407,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 150,
+        "rowsRead": 180,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -3429,7 +3439,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 29,
+        "rowsRead": 35,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -3461,7 +3471,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 146,
+        "rowsRead": 175,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -3513,7 +3523,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 153,
+        "rowsRead": 183,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -3565,7 +3575,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 150,
+        "rowsRead": 180,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -3641,7 +3651,7 @@
       },
       "raid.hydrate": {
         "statements": 2,
-        "rowsRead": 160,
+        "rowsRead": 193,
         "rowsWritten": 0
       },
       "sql.fd7e2e01": {
@@ -3708,7 +3718,7 @@
       },
       "raid.hydrate": {
         "statements": 2,
-        "rowsRead": 156,
+        "rowsRead": 188,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -3735,7 +3745,7 @@
       },
       "raid.hydrate": {
         "statements": 6,
-        "rowsRead": 211,
+        "rowsRead": 254,
         "rowsWritten": 0
       },
       "sql.be2c8edf": {
@@ -3755,7 +3765,7 @@
       },
       "sql.40651b62": {
         "statements": 1,
-        "rowsRead": 34,
+        "rowsRead": 36,
         "rowsWritten": 15
       },
       "sql.a1ce8b6c": {
@@ -3770,7 +3780,7 @@
       },
       "sql.698a4633": {
         "statements": 1,
-        "rowsRead": 28,
+        "rowsRead": 29,
         "rowsWritten": 7
       },
       "sql.eb6c2662": {
@@ -3822,7 +3832,7 @@
       },
       "raid.hydrate": {
         "statements": 6,
-        "rowsRead": 211,
+        "rowsRead": 254,
         "rowsWritten": 0
       },
       "sql.be2c8edf": {
@@ -3842,7 +3852,7 @@
       },
       "sql.40651b62": {
         "statements": 1,
-        "rowsRead": 34,
+        "rowsRead": 36,
         "rowsWritten": 15
       },
       "sql.a1ce8b6c": {
@@ -3857,7 +3867,7 @@
       },
       "sql.698a4633": {
         "statements": 1,
-        "rowsRead": 28,
+        "rowsRead": 29,
         "rowsWritten": 7
       },
       "sql.eb6c2662": {
@@ -3909,7 +3919,7 @@
       },
       "raid.hydrate": {
         "statements": 6,
-        "rowsRead": 160,
+        "rowsRead": 193,
         "rowsWritten": 0
       },
       "sql.31990f55": {
@@ -3944,7 +3954,7 @@
       },
       "sql.9d3d612a": {
         "statements": 1,
-        "rowsRead": 16,
+        "rowsRead": 17,
         "rowsWritten": 9
       },
       "sql.178f4b2f": {
@@ -4011,7 +4021,7 @@
       },
       "raid.hydrate": {
         "statements": 6,
-        "rowsRead": 160,
+        "rowsRead": 193,
         "rowsWritten": 0
       },
       "sql.31990f55": {
@@ -4046,7 +4056,7 @@
       },
       "sql.9d3d612a": {
         "statements": 1,
-        "rowsRead": 16,
+        "rowsRead": 17,
         "rowsWritten": 9
       },
       "sql.178f4b2f": {
@@ -4113,7 +4123,7 @@
       },
       "raid.hydrate": {
         "statements": 6,
-        "rowsRead": 160,
+        "rowsRead": 193,
         "rowsWritten": 0
       },
       "sql.31990f55": {
@@ -4148,7 +4158,7 @@
       },
       "sql.9d3d612a": {
         "statements": 1,
-        "rowsRead": 16,
+        "rowsRead": 17,
         "rowsWritten": 9
       },
       "sql.178f4b2f": {
@@ -4225,7 +4235,7 @@
       },
       "assignment.legacy_membership_insert": {
         "statements": 1,
-        "rowsRead": 1639,
+        "rowsRead": 1719,
         "rowsWritten": 721
       },
       "sql.a9528c4c": {
@@ -4296,7 +4306,7 @@
       },
       "sql.e513b28a": {
         "statements": 1,
-        "rowsRead": 19,
+        "rowsRead": 27,
         "rowsWritten": 4
       },
       "assignment.intake_group": {
@@ -4306,7 +4316,7 @@
       },
       "assignment.intake_membership": {
         "statements": 1,
-        "rowsRead": 17,
+        "rowsRead": 41,
         "rowsWritten": 9
       },
       "sql.a9528c4c": {
@@ -4351,7 +4361,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 150,
+        "rowsRead": 180,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -4428,7 +4438,7 @@
       }
     },
     "10000:discord.queue.p10": {
-      "sql.9669bd42": {
+      "sql.1954f1cf": {
         "statements": 1,
         "rowsRead": 11,
         "rowsWritten": 0
@@ -4445,7 +4455,7 @@
       }
     },
     "10000:discord.queue.p50": {
-      "sql.9669bd42": {
+      "sql.1954f1cf": {
         "statements": 1,
         "rowsRead": 9,
         "rowsWritten": 0
@@ -4462,7 +4472,7 @@
       }
     },
     "10000:discord.queue.p90": {
-      "sql.9669bd42": {
+      "sql.1954f1cf": {
         "statements": 1,
         "rowsRead": 10,
         "rowsWritten": 0
@@ -4479,9 +4489,14 @@
       }
     },
     "10000:discord.activity.open": {
-      "sql.2d3be354": {
+      "sql.69f5ba25": {
         "statements": 1,
-        "rowsRead": 6,
+        "rowsRead": 2,
+        "rowsWritten": 2
+      },
+      "sql.64d44ca0": {
+        "statements": 1,
+        "rowsRead": 9,
         "rowsWritten": 6
       },
       "sql.7a275b84": {
@@ -4489,7 +4504,7 @@
         "rowsRead": 12,
         "rowsWritten": 3
       },
-      "sql.7efab11f": {
+      "sql.80b1fe38": {
         "statements": 3,
         "rowsRead": 40,
         "rowsWritten": 0
@@ -4506,9 +4521,9 @@
       }
     },
     "10000:discord.activity.take": {
-      "sql.c9e2048a": {
+      "sql.9c7e691": {
         "statements": 1,
-        "rowsRead": 3,
+        "rowsRead": 5,
         "rowsWritten": 0
       },
       "sql.a507c292": {
@@ -4546,7 +4561,7 @@
         "rowsRead": 2,
         "rowsWritten": 1
       },
-      "sql.7efab11f": {
+      "sql.80b1fe38": {
         "statements": 1,
         "rowsRead": 4,
         "rowsWritten": 0
@@ -4563,7 +4578,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 150,
+        "rowsRead": 180,
         "rowsWritten": 0
       },
       "sql.b5bf3cce": {
@@ -4587,7 +4602,7 @@
     "10000:twitch.activity": {
       "sql.a4f9d888": {
         "statements": 1,
-        "rowsRead": 21,
+        "rowsRead": 28,
         "rowsWritten": 4
       }
     },
@@ -4602,12 +4617,12 @@
         "rowsRead": 3,
         "rowsWritten": 2
       },
-      "sql.699cf98d": {
+      "sql.1226a1e3": {
         "statements": 1,
         "rowsRead": 0,
         "rowsWritten": 0
       },
-      "sql.22896c71": {
+      "sql.71c4cf97": {
         "statements": 1,
         "rowsRead": 0,
         "rowsWritten": 0
@@ -4634,7 +4649,7 @@
       },
       "sql.e513b28a": {
         "statements": 1,
-        "rowsRead": 17,
+        "rowsRead": 24,
         "rowsWritten": 4
       },
       "assignment.intake_group": {
@@ -4644,7 +4659,7 @@
       },
       "assignment.intake_membership": {
         "statements": 1,
-        "rowsRead": 17,
+        "rowsRead": 39,
         "rowsWritten": 9
       },
       "sql.a9528c4c": {
@@ -4709,7 +4724,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 150,
+        "rowsRead": 180,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -4737,12 +4752,12 @@
         "rowsRead": 3,
         "rowsWritten": 2
       },
-      "sql.699cf98d": {
+      "sql.1226a1e3": {
         "statements": 1,
         "rowsRead": 1,
         "rowsWritten": 0
       },
-      "sql.22896c71": {
+      "sql.71c4cf97": {
         "statements": 1,
         "rowsRead": 1,
         "rowsWritten": 0
@@ -4752,7 +4767,7 @@
         "rowsRead": 1,
         "rowsWritten": 1
       },
-      "sql.9669bd42": {
+      "sql.1954f1cf": {
         "statements": 1,
         "rowsRead": 11,
         "rowsWritten": 0
@@ -4769,7 +4784,7 @@
       },
       "sql.a4f9d888": {
         "statements": 1,
-        "rowsRead": 21,
+        "rowsRead": 28,
         "rowsWritten": 4
       },
       "sql.923af8e9": {
@@ -4804,12 +4819,12 @@
         "rowsRead": 3,
         "rowsWritten": 2
       },
-      "sql.699cf98d": {
+      "sql.1226a1e3": {
         "statements": 1,
         "rowsRead": 1,
         "rowsWritten": 0
       },
-      "sql.22896c71": {
+      "sql.71c4cf97": {
         "statements": 1,
         "rowsRead": 1,
         "rowsWritten": 0
@@ -4819,7 +4834,7 @@
         "rowsRead": 1,
         "rowsWritten": 1
       },
-      "sql.9669bd42": {
+      "sql.1954f1cf": {
         "statements": 1,
         "rowsRead": 9,
         "rowsWritten": 0
@@ -4836,7 +4851,7 @@
       },
       "sql.a4f9d888": {
         "statements": 1,
-        "rowsRead": 21,
+        "rowsRead": 28,
         "rowsWritten": 4
       },
       "sql.923af8e9": {
@@ -4871,12 +4886,12 @@
         "rowsRead": 3,
         "rowsWritten": 2
       },
-      "sql.699cf98d": {
+      "sql.1226a1e3": {
         "statements": 1,
         "rowsRead": 1,
         "rowsWritten": 0
       },
-      "sql.22896c71": {
+      "sql.71c4cf97": {
         "statements": 1,
         "rowsRead": 1,
         "rowsWritten": 0
@@ -4886,7 +4901,7 @@
         "rowsRead": 1,
         "rowsWritten": 1
       },
-      "sql.9669bd42": {
+      "sql.1954f1cf": {
         "statements": 1,
         "rowsRead": 10,
         "rowsWritten": 0
@@ -4903,7 +4918,7 @@
       },
       "sql.a4f9d888": {
         "statements": 1,
-        "rowsRead": 21,
+        "rowsRead": 28,
         "rowsWritten": 4
       },
       "sql.923af8e9": {
@@ -4950,7 +4965,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 146,
+        "rowsRead": 175,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -4982,7 +4997,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 146,
+        "rowsRead": 175,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -5014,7 +5029,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 10,
+        "rowsRead": 13,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -5046,7 +5061,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 146,
+        "rowsRead": 175,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -5098,7 +5113,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 153,
+        "rowsRead": 183,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -5150,7 +5165,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 150,
+        "rowsRead": 180,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -5226,7 +5241,7 @@
       },
       "raid.hydrate": {
         "statements": 2,
-        "rowsRead": 160,
+        "rowsRead": 193,
         "rowsWritten": 0
       },
       "sql.fd7e2e01": {
@@ -5293,7 +5308,7 @@
       },
       "raid.hydrate": {
         "statements": 2,
-        "rowsRead": 156,
+        "rowsRead": 188,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -5320,7 +5335,7 @@
       },
       "raid.hydrate": {
         "statements": 6,
-        "rowsRead": 211,
+        "rowsRead": 254,
         "rowsWritten": 0
       },
       "sql.be2c8edf": {
@@ -5340,7 +5355,7 @@
       },
       "sql.40651b62": {
         "statements": 1,
-        "rowsRead": 34,
+        "rowsRead": 36,
         "rowsWritten": 15
       },
       "sql.a1ce8b6c": {
@@ -5355,7 +5370,7 @@
       },
       "sql.698a4633": {
         "statements": 1,
-        "rowsRead": 28,
+        "rowsRead": 29,
         "rowsWritten": 7
       },
       "sql.eb6c2662": {
@@ -5407,7 +5422,7 @@
       },
       "raid.hydrate": {
         "statements": 6,
-        "rowsRead": 160,
+        "rowsRead": 193,
         "rowsWritten": 0
       },
       "sql.31990f55": {
@@ -5442,7 +5457,7 @@
       },
       "sql.9d3d612a": {
         "statements": 1,
-        "rowsRead": 16,
+        "rowsRead": 17,
         "rowsWritten": 9
       },
       "sql.178f4b2f": {
@@ -5541,7 +5556,7 @@
       },
       "sql.e513b28a": {
         "statements": 1,
-        "rowsRead": 19,
+        "rowsRead": 27,
         "rowsWritten": 4
       },
       "assignment.intake_group": {
@@ -5551,7 +5566,7 @@
       },
       "assignment.intake_membership": {
         "statements": 1,
-        "rowsRead": 17,
+        "rowsRead": 41,
         "rowsWritten": 9
       },
       "sql.a9528c4c": {
@@ -5596,7 +5611,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 150,
+        "rowsRead": 180,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -5673,7 +5688,7 @@
       }
     },
     "100000:discord.queue.p10": {
-      "sql.9669bd42": {
+      "sql.1954f1cf": {
         "statements": 1,
         "rowsRead": 11,
         "rowsWritten": 0
@@ -5690,7 +5705,7 @@
       }
     },
     "100000:discord.queue.p50": {
-      "sql.9669bd42": {
+      "sql.1954f1cf": {
         "statements": 1,
         "rowsRead": 11,
         "rowsWritten": 0
@@ -5707,7 +5722,7 @@
       }
     },
     "100000:discord.queue.p90": {
-      "sql.9669bd42": {
+      "sql.1954f1cf": {
         "statements": 1,
         "rowsRead": 9,
         "rowsWritten": 0
@@ -5724,9 +5739,14 @@
       }
     },
     "100000:discord.activity.open": {
-      "sql.2d3be354": {
+      "sql.69f5ba25": {
         "statements": 1,
-        "rowsRead": 6,
+        "rowsRead": 2,
+        "rowsWritten": 2
+      },
+      "sql.64d44ca0": {
+        "statements": 1,
+        "rowsRead": 9,
         "rowsWritten": 6
       },
       "sql.7a275b84": {
@@ -5734,7 +5754,7 @@
         "rowsRead": 12,
         "rowsWritten": 3
       },
-      "sql.7efab11f": {
+      "sql.80b1fe38": {
         "statements": 3,
         "rowsRead": 40,
         "rowsWritten": 0
@@ -5751,9 +5771,9 @@
       }
     },
     "100000:discord.activity.take": {
-      "sql.c9e2048a": {
+      "sql.9c7e691": {
         "statements": 1,
-        "rowsRead": 3,
+        "rowsRead": 5,
         "rowsWritten": 0
       },
       "sql.a507c292": {
@@ -5791,7 +5811,7 @@
         "rowsRead": 2,
         "rowsWritten": 1
       },
-      "sql.7efab11f": {
+      "sql.80b1fe38": {
         "statements": 1,
         "rowsRead": 4,
         "rowsWritten": 0
@@ -5808,7 +5828,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 150,
+        "rowsRead": 180,
         "rowsWritten": 0
       },
       "sql.b5bf3cce": {
@@ -5832,7 +5852,7 @@
     "100000:twitch.activity": {
       "sql.a4f9d888": {
         "statements": 1,
-        "rowsRead": 21,
+        "rowsRead": 28,
         "rowsWritten": 4
       }
     },
@@ -5847,12 +5867,12 @@
         "rowsRead": 3,
         "rowsWritten": 2
       },
-      "sql.699cf98d": {
+      "sql.1226a1e3": {
         "statements": 1,
         "rowsRead": 0,
         "rowsWritten": 0
       },
-      "sql.22896c71": {
+      "sql.71c4cf97": {
         "statements": 1,
         "rowsRead": 0,
         "rowsWritten": 0
@@ -5879,7 +5899,7 @@
       },
       "sql.e513b28a": {
         "statements": 1,
-        "rowsRead": 17,
+        "rowsRead": 24,
         "rowsWritten": 4
       },
       "assignment.intake_group": {
@@ -5889,7 +5909,7 @@
       },
       "assignment.intake_membership": {
         "statements": 1,
-        "rowsRead": 17,
+        "rowsRead": 39,
         "rowsWritten": 9
       },
       "sql.a9528c4c": {
@@ -5954,7 +5974,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 150,
+        "rowsRead": 180,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -5982,12 +6002,12 @@
         "rowsRead": 3,
         "rowsWritten": 2
       },
-      "sql.699cf98d": {
+      "sql.1226a1e3": {
         "statements": 1,
         "rowsRead": 1,
         "rowsWritten": 0
       },
-      "sql.22896c71": {
+      "sql.71c4cf97": {
         "statements": 1,
         "rowsRead": 1,
         "rowsWritten": 0
@@ -5997,7 +6017,7 @@
         "rowsRead": 1,
         "rowsWritten": 1
       },
-      "sql.9669bd42": {
+      "sql.1954f1cf": {
         "statements": 1,
         "rowsRead": 11,
         "rowsWritten": 0
@@ -6014,7 +6034,7 @@
       },
       "sql.a4f9d888": {
         "statements": 1,
-        "rowsRead": 21,
+        "rowsRead": 28,
         "rowsWritten": 4
       },
       "sql.923af8e9": {
@@ -6049,12 +6069,12 @@
         "rowsRead": 3,
         "rowsWritten": 2
       },
-      "sql.699cf98d": {
+      "sql.1226a1e3": {
         "statements": 1,
         "rowsRead": 1,
         "rowsWritten": 0
       },
-      "sql.22896c71": {
+      "sql.71c4cf97": {
         "statements": 1,
         "rowsRead": 1,
         "rowsWritten": 0
@@ -6064,7 +6084,7 @@
         "rowsRead": 1,
         "rowsWritten": 1
       },
-      "sql.9669bd42": {
+      "sql.1954f1cf": {
         "statements": 1,
         "rowsRead": 11,
         "rowsWritten": 0
@@ -6081,7 +6101,7 @@
       },
       "sql.a4f9d888": {
         "statements": 1,
-        "rowsRead": 21,
+        "rowsRead": 28,
         "rowsWritten": 4
       },
       "sql.923af8e9": {
@@ -6116,12 +6136,12 @@
         "rowsRead": 3,
         "rowsWritten": 2
       },
-      "sql.699cf98d": {
+      "sql.1226a1e3": {
         "statements": 1,
         "rowsRead": 1,
         "rowsWritten": 0
       },
-      "sql.22896c71": {
+      "sql.71c4cf97": {
         "statements": 1,
         "rowsRead": 1,
         "rowsWritten": 0
@@ -6131,7 +6151,7 @@
         "rowsRead": 1,
         "rowsWritten": 1
       },
-      "sql.9669bd42": {
+      "sql.1954f1cf": {
         "statements": 1,
         "rowsRead": 9,
         "rowsWritten": 0
@@ -6148,7 +6168,7 @@
       },
       "sql.a4f9d888": {
         "statements": 1,
-        "rowsRead": 21,
+        "rowsRead": 28,
         "rowsWritten": 4
       },
       "sql.923af8e9": {
@@ -6195,7 +6215,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 146,
+        "rowsRead": 175,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -6227,7 +6247,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 146,
+        "rowsRead": 175,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -6259,7 +6279,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 6,
+        "rowsRead": 7,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -6291,7 +6311,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 150,
+        "rowsRead": 180,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -6343,7 +6363,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 153,
+        "rowsRead": 183,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -6395,7 +6415,7 @@
       },
       "raid.hydrate": {
         "statements": 1,
-        "rowsRead": 150,
+        "rowsRead": 180,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -6471,7 +6491,7 @@
       },
       "raid.hydrate": {
         "statements": 2,
-        "rowsRead": 160,
+        "rowsRead": 193,
         "rowsWritten": 0
       },
       "sql.fd7e2e01": {
@@ -6538,7 +6558,7 @@
       },
       "raid.hydrate": {
         "statements": 2,
-        "rowsRead": 156,
+        "rowsRead": 188,
         "rowsWritten": 0
       },
       "sql.133cbde1": {
@@ -6565,7 +6585,7 @@
       },
       "raid.hydrate": {
         "statements": 6,
-        "rowsRead": 211,
+        "rowsRead": 254,
         "rowsWritten": 0
       },
       "sql.be2c8edf": {
@@ -6585,7 +6605,7 @@
       },
       "sql.40651b62": {
         "statements": 1,
-        "rowsRead": 34,
+        "rowsRead": 36,
         "rowsWritten": 15
       },
       "sql.a1ce8b6c": {
@@ -6600,7 +6620,7 @@
       },
       "sql.698a4633": {
         "statements": 1,
-        "rowsRead": 28,
+        "rowsRead": 29,
         "rowsWritten": 7
       },
       "sql.eb6c2662": {
@@ -6652,7 +6672,7 @@
       },
       "raid.hydrate": {
         "statements": 6,
-        "rowsRead": 160,
+        "rowsRead": 193,
         "rowsWritten": 0
       },
       "sql.31990f55": {
@@ -6687,7 +6707,7 @@
       },
       "sql.9d3d612a": {
         "statements": 1,
-        "rowsRead": 16,
+        "rowsRead": 17,
         "rowsWritten": 9
       },
       "sql.178f4b2f": {
