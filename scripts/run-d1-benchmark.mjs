@@ -89,10 +89,28 @@ function assertMaximumBudget(report) {
     const family = OPERATION_FAMILY_BY_ID[result.id];
     const familyBudget = budget.operationFamilies[family];
     if (familyBudget === undefined) fail(`${result.id} has no reviewed ${family} family budget`);
+    // Viewer commands also record presence. Keep the queue read-only and charge
+    // only the named observation to the existing activity write budget.
+    const observation =
+      family === "discord:queue" ? result.statementGroups?.["activity.observe"] : undefined;
+    if (family === "discord:queue") {
+      const limit = budget.operationFamilies["activity:chat"];
+      if (
+        !observation ||
+        observation.statements !== 1 ||
+        observation.rowsRead > limit.rowsRead ||
+        observation.rowsWritten > limit.rowsWritten
+      ) {
+        fail(`${result.id} must write only one bounded activity observation`);
+      }
+    }
     for (const counter of ["bindingCalls", "statements", "rowsRead", "rowsWritten"]) {
-      if (result.aggregate[counter].max > familyBudget[counter]) {
+      const measured =
+        result.aggregate[counter].max -
+        (counter === "rowsWritten" ? (observation?.rowsWritten ?? 0) : 0);
+      if (measured > familyBudget[counter]) {
         fail(
-          `${result.id} ${counter} ${String(result.aggregate[counter].max)} exceeds reviewed ${family} maximum ${String(familyBudget[counter])}`,
+          `${result.id} ${counter} ${String(measured)} exceeds reviewed ${family} maximum ${String(familyBudget[counter])}`,
         );
       }
     }

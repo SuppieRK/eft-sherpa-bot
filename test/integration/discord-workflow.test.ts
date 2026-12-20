@@ -3790,7 +3790,7 @@ it("activity list opens three staff messages with ten grouped rows and no duplic
   const completion = await deferredCompletion(await activityInteraction("open"), "open");
   const posts = outbound.filter((call) => call.method === "POST");
   expect(posts).toHaveLength(3);
-  expect(posts.map((call) => JSON.stringify(call.body).match(/## (.*?) · Activity/)?.[1])).toEqual([
+  expect(posts.map((call) => JSON.stringify(call.body).match(/## ([^"\\]+)/)?.[1])).toEqual([
     "PvE",
     "PvP Seasonal",
     "PvP",
@@ -3846,6 +3846,38 @@ it("activity list fences shared navigation, preserves the page on sweep and rese
   expect(JSON.stringify(latest())).toContain("Pull goal 11");
   await activityInteraction("refresh", activityButton(latest(), "Refresh"), "volunteer", boardId);
   expect(JSON.stringify(latest())).not.toContain("Pull goal 11");
+});
+
+it("privately explains the four-person limit when the streamer tries to take a fifth requester", async () => {
+  const repo = new D1MvpRepository(env.DB);
+  const actor = config.discord.streamerUserId;
+  for (let id = 1; id <= 5; id++) {
+    await createRepositoryRequest(repo, id);
+    if (id < 5)
+      expect(
+        await repo.changeAssignment({
+          action: "take",
+          requestId: id,
+          actor,
+          streamer: true,
+          revision: 0,
+          now: changedAt.getTime(),
+          recipientLimit: 4,
+        }),
+      ).toBe(true);
+  }
+  await activityInteraction("open");
+  const take = activityButton(outbound.find((call) => call.method === "POST")?.body, "Take");
+  const denied = await activityInteraction("fifth", take, actor);
+  expect(await denied.json()).toMatchObject({
+    type: 4,
+    data: { flags: 64, content: expect.stringContaining("four") },
+  });
+  expect(
+    await env.DB.prepare("SELECT taken_by_discord_user_id FROM help_requests WHERE id=5").first(
+      "taken_by_discord_user_id",
+    ),
+  ).toBeNull();
 });
 
 it("activity list takes silently and allows only the leader to manage without an override", async () => {
@@ -3917,6 +3949,109 @@ it("activity list sends one volunteer Ping per Manage panel and never renews act
   expect(
     await env.DB.prepare("SELECT last_active_at FROM recent_activity").first("last_active_at"),
   ).toBe(changedAt.getTime() + 1);
+});
+
+it.each(["queue", "cancel"])(
+  "refreshes idle verified requests immediately on /%s without replaying older activity",
+  async (name) => {
+    const repo = new D1MvpRepository(env.DB);
+    await createRepositoryRequest(repo, 1);
+    await env.DB.prepare(
+      "UPDATE user_mappings SET discord_user_id='requester',twitch_link_verified_at=1",
+    ).run();
+    await env.DB.prepare("DELETE FROM recent_activity").run();
+    await env.DB.prepare("UPDATE help_requests SET created_at=created_at-7200000").run();
+    await activityInteraction("open");
+    const invoke = async (id: string, age: number) => {
+      const execution = createExecutionContext();
+      const response = await worker.fetch(
+        await signedRequest(
+          context({ id, type: 2, data: { name, type: 1 } }),
+          String(Number(timestamp) - age),
+        ),
+        testEnvironment,
+        execution,
+      );
+      expect(await response.json()).toMatchObject({ type: 4, data: { flags: 64 } });
+      await waitOnExecutionContext(execution);
+    };
+    await invoke("fresh", 2);
+    const patches = () =>
+      outbound.filter((c) => c.method === "PATCH" && c.url.endsWith("/message-1"));
+    expect(JSON.stringify(patches().at(-1)?.body ?? {})).toContain(
+      `<t:${Number(timestamp) - 2}:R>`,
+    );
+    await invoke("older", 20);
+    expect(patches()).toHaveLength(1);
+    expect(
+      await env.DB.prepare("SELECT last_active_at FROM recent_activity WHERE platform=0").first(
+        "last_active_at",
+      ),
+    ).toBe(changedAt.getTime() - 2000);
+  },
+);
+
+it("refreshes remaining bookings at cancellation confirmation and forgets the final activity", async () => {
+  const repo = new D1MvpRepository(env.DB);
+  await seedVerifiedViewer();
+  for (const mapId of ["woods", "customs"])
+    await repo.createRequest({
+      sourcePlatform: "discord",
+      sourceDeliveryId: mapId,
+      discordUserId: "requester",
+      twitchLogin: "twitchviewer",
+      inGameName: "Player",
+      gameMode: "pve",
+      mapId,
+      objective: "Help",
+      recipientLimit: 4,
+      observedAt: new Date(changedAt.getTime() - 3_000_000),
+    });
+  await activityInteraction("open");
+  const cancel = async (id: string, age: number, customId?: string) => {
+    const execution = createExecutionContext();
+    const response = await worker.fetch(
+      await signedRequest(
+        context({
+          id,
+          ...(customId
+            ? { type: 3, data: { custom_id: customId, values: [] } }
+            : { type: 2, data: { name: "cancel", type: 1 } }),
+        }),
+        String(Number(timestamp) - age),
+      ),
+      testEnvironment,
+      execution,
+    );
+    await waitOnExecutionContext(execution);
+    return response.json();
+  };
+  const lastActive = () =>
+    env.DB.prepare("SELECT last_active_at FROM recent_activity WHERE platform=0").first(
+      "last_active_at",
+    );
+  const menu = await cancel("choose", 30);
+  expect(await lastActive()).toBe(changedAt.getTime() - 30000);
+  const panel = await cancel("select", 20, activityButton(menu, "PvE · Woods"));
+  await cancel("confirm", 10, activityButton(panel, "Confirm"));
+  expect(await lastActive()).toBe(changedAt.getTime() - 10000);
+  const edit = JSON.stringify(outbound.findLast((c) => c.url.endsWith("/message-1"))?.body);
+  expect(edit).toContain(`<t:${Number(timestamp) - 10}:R>`);
+  expect(edit).toContain("Customs");
+  expect(edit).not.toContain("Woods");
+  const final = await cancel("last", 5);
+  await cancel("end", 0, activityButton(final, "Confirm"));
+  expect(await lastActive()).toBeNull();
+  await cancel("empty", 0);
+  expect(await lastActive()).toBeNull();
+  const execution = createExecutionContext();
+  await worker.fetch(
+    await signedRequest(context({ id: "empty-queue", type: 2, data: { name: "queue", type: 1 } })),
+    testEnvironment,
+    execution,
+  );
+  await waitOnExecutionContext(execution);
+  expect(await lastActive()).toBeNull();
 });
 
 it("activity list stays private while /cancel lets a requester confirm their own withdrawal", async () => {

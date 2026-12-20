@@ -293,6 +293,13 @@ function operationDefinitions(input: {
                 : "More than 100 requests ahead";
             if (platform === "discord") {
               expect(await responseText(response)).toContain(expectedQueueText);
+              expect(
+                await env.DB.prepare(
+                  "SELECT 1 AS active FROM recent_activity WHERE platform=0 AND user_id=?",
+                )
+                  .bind(`bench-discord-${requestId}`)
+                  .first("active"),
+              ).toBe(1);
             } else {
               expect(twitchCalls.at(-1)?.body).toContain(expectedQueueText);
             }
@@ -469,14 +476,23 @@ function operationDefinitions(input: {
       id: "discord.cancel",
       label: "Discord /cancel confirmation for a verified owner",
       async prepare(seed, sample) {
+        // The last group can be frozen at some scales. Use a full automatic group at every scale.
+        const userId = "bench-discord-" + (seed.scale - 3);
         return {
           request: await command({
             id: OPERATION_PREFIX + "cancel-" + sample,
             name: "cancel",
-            userId: "bench-discord-" + seed.scale,
+            userId,
           }),
           async verify(response) {
             expect(await responseText(response)).toContain("withdraw:confirm:");
+            expect(
+              await env.DB.prepare(
+                "SELECT 1 AS active FROM recent_activity WHERE platform=0 AND user_id=?",
+              )
+                .bind(userId)
+                .first("active"),
+            ).toBe(1);
           },
         };
       },

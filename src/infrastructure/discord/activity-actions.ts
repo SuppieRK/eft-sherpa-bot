@@ -1,5 +1,6 @@
 import { resolveTarkovMap } from "../../domain/maps/catalog";
 import type { DiscordInteractionDependencies } from "../../index";
+import { recordActivity } from "../cloudflare/activity";
 import { sendTwitchChatMessage } from "../twitch/twitch-api";
 import { button, modeTitle, publishActivity, safeText } from "./activity-board";
 import type {
@@ -188,6 +189,10 @@ export async function activityAction(
       }),
   );
   if (result.outcome === "duplicate" || !result.value) return privateReply(stale);
+  if (result.value === "at_capacity")
+    return privateReply(
+      "You already have four active requests across all modes. Complete or release one before taking another.",
+    );
   context.waitUntilTask("discord.activity_update", async (background) => {
     await Promise.all([
       publishActivity(background, communityConfig),
@@ -207,6 +212,16 @@ export async function activityAction(
         [],
         true,
       );
+}
+
+export function observeViewerCommand(
+  actor: string,
+  { context, changedAt, communityConfig }: DiscordInteractionDependencies,
+) {
+  context.waitUntilTask("discord.viewer_activity", async (background) => {
+    const changed = await recordActivity(background.DB, 0, new Map([[actor, changedAt.getTime()]]));
+    if (changed) await publishActivity(background, communityConfig);
+  });
 }
 
 export async function withdrawRequest(
@@ -235,6 +250,7 @@ export async function withdrawRequest(
         staff_message_id: string | null;
       }>();
   if (!results.length) return privateReply("You have no open requests.", [], update);
+  if (!update) observeViewerCommand(actor, dependencies);
   const title = (row: (typeof results)[number]) =>
     `${modeTitle(row.game_mode)} · ${resolveTarkovMap(row.map_id)?.name ?? "Unknown map"}`;
   const single = !verb && results.length === 1;

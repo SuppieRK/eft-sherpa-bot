@@ -34,4 +34,4 @@ The one-minute poll SHALL affect only recent activity, list visibility, publicat
 #### Scenario: More than 36 Discord channels are available
 - **WHEN** the Worker samples 72 channels over two consecutive minutes
 - **THEN** each poll checks 36 channels and the two polls cover all 72 channels
-- **AND** the activity window remains 45 minutes
+- **AND** unassigned requests expire from the lists after 60 minutes of inactivity

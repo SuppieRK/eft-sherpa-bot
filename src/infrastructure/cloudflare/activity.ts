@@ -2,20 +2,23 @@ import { discoverActivityChannels, readChannelActivity } from "../discord/messag
 import { logDiagnostic } from "./diagnostics";
 import type { CloudflareEnvironment } from "./environment";
 
+export const ACTIVITY_WINDOW_MS = 60 * 60_000;
+
 export async function recordActivity(
   db: D1Database,
   platform: 0 | 1,
   observations: Map<string, number>,
-): Promise<void> {
-  if (!observations.size) return;
-  await db
-    .prepare(`INSERT INTO recent_activity(platform,user_id,last_active_at)
+): Promise<boolean> {
+  if (!observations.size) return false;
+  const result = await db
+    .prepare(`/* d1:activity.observe */ INSERT INTO recent_activity(platform,user_id,last_active_at)
     SELECT ?1, item.key, item.value FROM json_each(?2) item
     WHERE EXISTS (SELECT 1 FROM open_request_sources WHERE platform=?1 AND user_id=item.key)
     ON CONFLICT(platform,user_id) DO UPDATE SET last_active_at=excluded.last_active_at
     WHERE last_active_at<excluded.last_active_at`)
     .bind(platform, JSON.stringify(Object.fromEntries(observations)))
     .run();
+  return result.meta.changes > 0;
 }
 
 export async function sweepActivity(
@@ -23,7 +26,7 @@ export async function sweepActivity(
   now: number,
   guildId: string,
 ) {
-  const cutoff = now - 45 * 60_000;
+  const cutoff = now - ACTIVITY_WINDOW_MS;
   const channels = new Set(
     environment.DISCORD_ACTIVITY_CHANNEL_IDS === "*"
       ? await discoverActivityChannels(environment, guildId)

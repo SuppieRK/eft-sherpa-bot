@@ -22,7 +22,11 @@ import {
   observeWorkerRequest,
   type TrackedExecutionContext,
 } from "./infrastructure/cloudflare/telemetry";
-import { activityAction, withdrawRequest } from "./infrastructure/discord/activity-actions";
+import {
+  activityAction,
+  observeViewerCommand,
+  withdrawRequest,
+} from "./infrastructure/discord/activity-actions";
 import {
   navigateActivity,
   openActivity,
@@ -219,13 +223,12 @@ async function handleDiscordQueueCommand(
   interaction: DiscordApplicationCommandInteraction,
   dependencies: DiscordInteractionDependencies,
 ): Promise<Response> {
-  const { repository } = dependencies;
-  return discordEphemeralMessage(
-    renderQueueFacts(
-      await repository.getQueueFacts({ platform: "discord", userId: interaction.discordUserId }),
-      "discord",
-    ),
-  );
+  const facts = await dependencies.repository.getQueueFacts({
+    platform: "discord",
+    userId: interaction.discordUserId,
+  });
+  if (facts.caller) observeViewerCommand(interaction.discordUserId, dependencies);
+  return discordEphemeralMessage(renderQueueFacts(facts, "discord"));
 }
 
 async function handleDiscordApplicationCommand(

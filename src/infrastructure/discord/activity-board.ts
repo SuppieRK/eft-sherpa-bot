@@ -76,7 +76,7 @@ function render(
       ),
     });
   }
-  const title = `## ${modeTitle(mode)} · Activity${rows.length ? "" : "\nNo active requests."}`;
+  const title = `## ${modeTitle(mode)}${rows.length ? "" : "\nNo active requests."}`;
   return {
     flags: 32768,
     allowed_mentions: { parse: [] },

@@ -36,6 +36,7 @@ import {
   type UserDirectoryDirection,
 } from "../../domain/staff-user-directory";
 import { normalizeTwitchLogin } from "../../domain/user-identity";
+import { ACTIVITY_WINDOW_MS } from "./activity";
 import {
   D1IdentityTransitions,
   rethrowDiscordAttachmentConflict,
@@ -1300,7 +1301,7 @@ export class D1MvpRepository
     streamer: boolean;
     now: number;
     recipientLimit: number;
-  }): Promise<boolean> {
+  }): Promise<boolean | "at_capacity"> {
     const { actor, requestId, revision, now } = input;
     if (input.action === "withdraw" || input.action === "cancel") {
       const permission =
@@ -1318,7 +1319,21 @@ export class D1MvpRepository
           actor,
           ...(input.action === "withdraw" ? [] : [Number(input.streamer)]),
         );
-      const [result] = await this.database.batch([change, this.boardDirtyStatement(now, true)]);
+      const statements = [change, this.boardDirtyStatement(now, true)];
+      if (input.action === "withdraw") {
+        // The guarded board update changes one row only after a successful withdrawal.
+        // Observe the confirmation only if the requester still has another open booking.
+        statements.push(
+          this.database
+            .prepare(`INSERT INTO recent_activity(platform,user_id,last_active_at)
+          SELECT 0,?1,?2 WHERE changes()=1 AND EXISTS(
+            SELECT 1 FROM open_request_sources WHERE platform=0 AND user_id=?1)
+          ON CONFLICT(platform,user_id) DO UPDATE SET last_active_at=excluded.last_active_at
+          WHERE last_active_at<excluded.last_active_at`)
+            .bind(actor, now),
+        );
+      }
+      const [result] = await this.database.batch(statements);
       return Number(result?.meta.changes) > 0;
     }
     if (input.action === "complete") {
@@ -1340,7 +1355,7 @@ export class D1MvpRepository
           WHERE s.request_id=help_requests.id AND a.last_active_at>? LIMIT 1)
         WHERE id=? AND state=1 AND coalesce(action_revision,0)=?
           AND taken_by_discord_user_id IS NOT NULL AND (taken_by_discord_user_id=? OR ?)`)
-        .bind(now, now - 45 * 60_000, requestId, revision, actor, Number(input.streamer));
+        .bind(now, now - ACTIVITY_WINDOW_MS, requestId, revision, actor, Number(input.streamer));
       try {
         await this.database.batch([
           release,
@@ -1367,8 +1382,14 @@ export class D1MvpRepository
         AND EXISTS(SELECT 1 FROM open_request_sources WHERE request_id=help_requests.id AND (platform=0 OR ?))
         AND NOT EXISTS(SELECT 1 FROM unavailable_requesters WHERE request_id=help_requests.id)`)
       .bind(actor, now, requestId, revision, Number(input.streamer));
-    const [result] = await this.database.batch([change, this.boardDirtyStatement(now, true)]);
-    return Number(result?.meta.changes) > 0;
+    try {
+      const [result] = await this.database.batch([change, this.boardDirtyStatement(now, true)]);
+      return Number(result?.meta.changes) > 0;
+    } catch (error) {
+      if (error instanceof Error && error.message.includes("sherpa at capacity"))
+        return "at_capacity";
+      throw error;
+    }
   }
 
   private regroup(requestId: number, recipientLimit: number, now: number) {

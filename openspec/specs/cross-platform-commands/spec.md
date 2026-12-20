@@ -135,6 +135,11 @@ Valid Twitch request creation SHALL atomically store the request as planned with
 - **WHEN** a viewer invokes `!queue`
 - **THEN** the bot observes the caller's identity and reads bounded queue facts without materializing waiting requests
 
+#### Scenario: Viewer checks or cancels Discord bookings
+- **WHEN** an authenticated viewer with an open booking uses `/queue` or opens `/cancel` in the request channel
+- **THEN** the Worker records the command time if newer and publishes changed activity lists without waiting for the scheduled check
+- **AND** a successful cancellation updates activity for remaining bookings at confirmation time and removes activity when the last booking closes
+
 #### Scenario: Legacy waiting requests remain
 - **WHEN** an operator invokes the authenticated legacy repair path
 - **THEN** the existing bounded repair workflow assigns those requests without adding repair work to viewer commands

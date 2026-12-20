@@ -25,7 +25,7 @@ function book(id: string, at = now) {
 }
 
 it("shows new bookings, then expires only idle sources while one Discord channel is unavailable", async () => {
-  for (const id of ["verified", "manual", "silent"]) await book(id, now - 46 * 60_000);
+  for (const id of ["verified", "manual", "silent"]) await book(id, now - 61 * 60_000);
   expect(
     await db.prepare("SELECT count(*) FROM help_requests WHERE board_visible=1").first("count(*)"),
   ).toBe(3);
@@ -72,7 +72,7 @@ it("lets exactly one leader Take, even after expiry, and prevents intake replay 
     recipientLimit: 4,
   } as const;
   expect(await repo.changeAssignment({ ...input, streamer: false })).toBe(false);
-  await createWorker(testCommunityConfig).scheduled({ scheduledTime: now + 46 * 60_000 }, env);
+  await createWorker(testCommunityConfig).scheduled({ scheduledTime: now + 61 * 60_000 }, env);
   const claims = await Promise.all([
     repo.changeAssignment(input),
     repo.changeAssignment({ ...input, actor: "second" }),
@@ -129,7 +129,7 @@ it("releases without changing age or activity, fences old controls and rolls bac
     mapId: "woods",
     action: "release",
     revision: 1,
-    now: now + 1000,
+    now: now + 59 * 60_000,
   } as const;
   expect(await repo.changeAssignment({ ...release, actor: "other", streamer: false })).toBe(false);
   await db
@@ -158,13 +158,62 @@ it("releases without changing age or activity, fences old controls and rolls bac
   });
   expect(await repo.changeAssignment({ ...input, revision: 2 })).toBe(true);
   expect(await repo.changeAssignment(release)).toBe(false);
-  await createWorker(testCommunityConfig).scheduled({ scheduledTime: now + 46 * 60_000 }, env);
-  expect(await repo.changeAssignment({ ...release, revision: 3, now: now + 46 * 60_000 })).toBe(
+  await createWorker(testCommunityConfig).scheduled({ scheduledTime: now + 61 * 60_000 }, env);
+  expect(await repo.changeAssignment({ ...release, revision: 3, now: now + 61 * 60_000 })).toBe(
     true,
   );
   expect(await db.prepare("SELECT board_visible FROM help_requests").first()).toEqual({
     board_visible: null,
   });
+});
+
+it("limits each sherpa to four active requesters across modes even when two Take clicks race", async () => {
+  for (let id = 1; id <= 6; id++) {
+    await repo.createRequest({
+      sourcePlatform: "discord",
+      sourceDeliveryId: "booking-" + id,
+      discordUserId: "d-" + id,
+      twitchLogin: "viewer_" + id,
+      inGameName: "Player",
+      gameMode: id <= 2 ? "pvp" : id === 3 ? "pvp-seasonal" : "pve",
+      mapId: "woods",
+      objective: "Help",
+      recipientLimit: 4,
+      observedAt: new Date(now),
+    });
+  }
+  const input = { actor: "leader", streamer: false, now, recipientLimit: 4, revision: 0 } as const;
+  const take = (requestId: number, actor = "leader") =>
+    repo.changeAssignment({ ...input, action: "take", requestId, actor });
+  for (const id of [1, 2, 3]) expect(await take(id)).toBe(true);
+  const claims = await Promise.all([take(4), take(5)]);
+  expect(claims.filter((value) => value === true)).toHaveLength(1);
+  expect(claims).toContain("at_capacity");
+  const remaining = claims[0] === true ? 5 : 4;
+  expect(
+    await db
+      .prepare("SELECT count(*) n FROM raid_group_members WHERE request_id=? AND state=0")
+      .bind(remaining)
+      .first("n"),
+  ).toBe(1);
+  expect(await take(6, "another")).toBe(true);
+  expect(
+    await repo.changeAssignment({
+      ...input,
+      action: "release",
+      requestId: 1,
+      mapId: "woods",
+      revision: 1,
+    }),
+  ).toBe(true);
+  expect(await take(remaining)).toBe(true);
+  expect(
+    await db
+      .prepare(
+        "SELECT count(*) n FROM help_requests WHERE state=1 AND taken_by_discord_user_id='leader'",
+      )
+      .first("n"),
+  ).toBe(4);
 });
 
 it("credits the assigned sherpa once on streamer completion and drops the final observation", async () => {
@@ -200,6 +249,54 @@ it("credits the assigned sherpa once on streamer completion and drops the final 
   });
   await db.prepare("DELETE FROM help_requests").run();
   expect(await db.prepare("SELECT 1 FROM staff_leader_statistics").first()).toBeNull();
+});
+
+it("rolls back a withdrawal if the remaining request's activity cannot be saved", async () => {
+  for (const mapId of ["woods", "customs"]) {
+    await repo.createRequest({
+      sourcePlatform: "discord",
+      sourceDeliveryId: mapId,
+      discordUserId: "d",
+      twitchLogin: "viewer",
+      mapId,
+      gameMode: "pve",
+      objective: "Help",
+      inGameName: "Player",
+      recipientLimit: 4,
+      observedAt: new Date(now),
+    });
+  }
+  await db
+    .prepare(
+      "CREATE TRIGGER stop_activity BEFORE UPDATE ON recent_activity BEGIN SELECT RAISE(ABORT,'activity failed'); END",
+    )
+    .run();
+  const withdrawal = {
+    requestId: 1,
+    action: "withdraw",
+    revision: 0,
+    actor: "d",
+    streamer: false,
+    now: now + 1000,
+    recipientLimit: 4,
+  } as const;
+  await expect(repo.changeAssignment(withdrawal)).rejects.toThrow("activity failed");
+  expect(
+    await db
+      .prepare("SELECT count(*) n FROM help_requests WHERE state=1 AND board_visible=1")
+      .first("n"),
+  ).toBe(2);
+  expect(
+    await db.prepare("SELECT count(*) n FROM raid_group_members WHERE state=0").first("n"),
+  ).toBe(2);
+  await db.prepare("DROP TRIGGER stop_activity").run();
+  expect(await repo.changeAssignment(withdrawal)).toBe(true);
+  expect(await repo.changeAssignment({ ...withdrawal, now: now + 2000 })).toBe(false);
+  expect(
+    await db
+      .prepare("SELECT last_active_at FROM recent_activity WHERE platform=0")
+      .first("last_active_at"),
+  ).toBe(now + 1000);
 });
 
 it("allows only the verified requester to withdraw a reviewed booking and closes the last membership", async () => {
@@ -378,9 +475,9 @@ it("combines only verified observations, removes a revoked contact from a conven
   expect((await repo.getRaid(1))?.members[0]?.discordUserId).toBeUndefined();
 });
 
-it("rotates the 36-channel activity sample each minute and expires activity at 45 minutes", async () => {
+it("rotates the 36-channel activity sample each minute and expires activity at 60 minutes", async () => {
   const start = Date.UTC(2026, 0, 1, 12, 0);
-  await book("viewer", start - 44 * 60_000);
+  await book("viewer", start - 59 * 60_000);
   const channels = Array.from({ length: 72 }, (_, i) => String(10000 + i));
   const environment = { ...env, DISCORD_ACTIVITY_CHANNEL_IDS: channels.join(",") };
   const worker = createWorker(testCommunityConfig);
@@ -577,7 +674,7 @@ it("reconciles membership changes and first activity on a linked second source",
         .prepare(
           "INSERT INTO raid_group_members(group_id,request_id,position,created_at,updated_at) VALUES(?,1,1,?,?)",
         )
-        .bind(group, now, now),
+        .bind(group, now, now + 59 * 60_000),
     ]);
   await move(2);
   expect(await visible()).toBeNull();
@@ -694,7 +791,7 @@ it.each([null, "reserved"])(
     await repo.dismissRaidReview({
       groupId: 1,
       expectedMessageId: "review",
-      changedAt: new Date(now),
+      changedAt: new Date(now + 59 * 60_000),
     });
     expect(await visible()).toEqual([2, 3]);
     await db.prepare("UPDATE raid_groups SET state=1 WHERE id=1").run();

@@ -564,7 +564,8 @@ The activity workflow SHALL share bookings with conventional grouping. The rules
 
 #### Scenario: An activity page contains several maps
 - **WHEN** staff open or navigate an activity list
-- **THEN** each map heading appears above the first requester in a separate text display and each right-hand button belongs to a requester row
+- **THEN** the heading contains only the game mode name
+- **AND** each map heading appears above the first requester in a separate text display and each right-hand button belongs to a requester row
 - **AND** a full page fits eight to ten requests within 40 components in either direction
 
 #### Scenario: One activity message fails to update after Take
@@ -572,3 +573,9 @@ The activity workflow SHALL share bookings with conventional grouping. The rules
 - **THEN** the Worker retries only that edit once if the delay and request timeout fit the lease and the delay is at most five seconds
 - **AND** the Worker respects Discord's rate limit and leaves unsuccessful updates pending for the scheduled check
 - **AND** an old button cannot create a competing assignment
+
+#### Scenario: A sherpa takes a fourth requester
+- **WHEN** two Take actions compete for the last slot of a sherpa with three individual assignments
+- **THEN** only one succeeds across all modes and the rejected booking keeps its existing group
+- **AND** the limit applies to volunteers and the streamer, with a private explanation at capacity
+- **AND** earlier assignments remain valid and other sherpas can take available bookings

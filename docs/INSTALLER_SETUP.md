@@ -162,9 +162,11 @@ The technical installer must complete these steps before the first deployment wi
 3. In Twitch Developer Console, open **Applications** and **Manage**. Add the origin followed by `/oauth/twitch` to the redirect URLs. Keep the existing URLs. Save the change.
 4. Give the bot **View Channel** and **Read Message History** in the channels you select. Keep the staff channel private. Tell members which channels count for activity. The Worker needs no Gateway connection or Message Content intent.
 5. Check the two client secrets in the production environment. Keep Worker invocation logs off to exclude callback URLs. The bot uses each grant once. It stores the verified IDs and discards the access tokens.
-6. Record a D1 Time Travel bookmark and the open request and raid counts. Apply the numbered migrations in order. Check that the counts stay the same. Existing manual links need verification before Discord booking. The migration checks the latest 1,000 bookings. It uses only open requests from the last 45 minutes for initial activity.
+6. Record a D1 Time Travel bookmark and the open request and raid counts. Apply the numbered migrations in order. Check that the counts stay the same. Existing manual links need verification before Discord booking. Migration 0014 checks the latest 1,000 bookings for initial activity.
 
 Migration 0015 keeps all bookings and reservations. It restores eligible requests for viewers with activity in the last 45 minutes. It reuses existing staff messages in time order. After the next update, run `/activity` and check for PvE, PvP Seasonal and PvP in that order. Replace saved links. A Worker rollback alone keeps the new database rules and message assignments.
+
+Migration 0016 extends the activity window to 60 minutes. It checks the latest 1,000 bookings for open requests that are 45 to 60 minutes old. It keeps newer activity times and existing assignments. It cannot recover expired chat times. A sherpa with four or more assignments must finish or release requests before taking another. A Worker rollback alone leaves the database limit and the 60-minute rules in place. The previous Worker can still expire activity after 45 minutes.
 
 For a manual upgrade, set `triggers.crons` to `["* * * * *"]` in your local Wrangler configuration. After deployment, check that the Worker has one trigger that runs every minute.
 
