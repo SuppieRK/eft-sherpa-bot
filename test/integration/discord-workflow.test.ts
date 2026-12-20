@@ -3985,21 +3985,39 @@ it("activity list booking verifies Discord before Twitch, consumes each callback
   };
   expect(start.headers.get("location")).toContain("discord.com/oauth2/authorize");
   expect(cookie).toBeTruthy();
-  const api = vi
-    .spyOn(globalThis, "fetch")
-    .mockResolvedValueOnce(Response.json({ access_token: "discord-token" }))
-    .mockResolvedValueOnce(Response.json({ id: "requester" }))
-    .mockResolvedValueOnce(Response.json({ access_token: "twitch-token" }))
-    .mockResolvedValueOnce(
-      Response.json({ data: [{ id: "stable-twitch", login: "twitchviewer" }] }),
-    );
+  const replies = [
+    { access_token: "discord-token" },
+    { id: "requester" },
+    { access_token: "twitch-token" },
+    { data: [{ id: "stable-twitch", login: "twitchviewer" }] },
+  ];
+  const requests: Request[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+    // Let workerd validate each request before substituting the provider response.
+    requests.push(new Request(input, init));
+    return Promise.resolve(Response.json(replies.shift()));
+  });
   expect((await get(callback(start))).status).toBe(400);
   const twitch = await get(callback(start), cookie);
+  expect(twitch.status, await twitch.clone().text()).toBe(302);
   expect(twitch.headers.get("location")).toContain("id.twitch.tv/oauth2/authorize");
   expect((await get(callback(start), cookie)).status).toBe(400);
   expect((await get(callback(twitch), cookie)).status).toBe(200);
   expect((await get(callback(twitch), cookie)).status).toBe(400);
-  expect(api).toHaveBeenCalledTimes(4);
+  expect(requests.map((request) => request.redirect)).toEqual([
+    "manual",
+    "manual",
+    "manual",
+    "manual",
+  ]);
+  expect(
+    requests
+      .filter((request) => request.method === "POST")
+      .map((request) => request.headers.get("content-type")),
+  ).toEqual([
+    expect.stringContaining("application/x-www-form-urlencoded"),
+    expect.stringContaining("application/x-www-form-urlencoded"),
+  ]);
   expect(await env.DB.prepare("SELECT 1 FROM help_requests").first()).toBeNull();
   const modal = await worker.fetch(
     await signedRequest(

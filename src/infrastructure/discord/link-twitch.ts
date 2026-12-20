@@ -66,7 +66,8 @@ async function exchange(
     discord ? base + "/oauth2/token" : env.TWITCH_AUTH_BASE_URL + "/token",
     {
       method: "POST",
-      redirect: "error",
+      // This Workers compatibility date supports manual redirects. Reject 3xx via ok below.
+      redirect: "manual",
       signal: AbortSignal.timeout(8000),
       body: new URLSearchParams({
         client_id: client,
@@ -84,7 +85,7 @@ async function exchange(
   if (!discord) headers.set("Client-Id", client);
   const response = await fetch(discord ? base + "/users/@me" : env.TWITCH_API_BASE_URL + "/users", {
     headers,
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(8000),
   });
   if (!response.ok) throw new Error("Identity unavailable");
