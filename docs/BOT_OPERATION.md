@@ -25,11 +25,11 @@ The bot groups requests only when the mode and map are the same. One viewer can 
 
 ## Activity lists
 
-Use `/activity` in the private staff channel. The messages and links show **PvE**, **PvP Seasonal**, then **PvP**. Use this command again to get current links after an upgrade or a message replacement. Each message shows up to ten requests in map groups. **Previous** and **Next** change the page for all staff. **Refresh** returns to the first page. Automatic edits keep your place.
+Use `/activity` in the private staff channel. The messages and links show **PvE**, **PvP Seasonal**, then **PvP**. Use this command again to get current links after an upgrade or a message replacement. Each map has a separate heading. A full page shows eight to ten requests. More maps leave less space for requests. **Previous** and **Next** change the page for all staff. **Refresh** returns to the first page. Automatic edits keep your place.
 
 The bot looks for a booking or chat activity in the last 45 minutes. This does not guarantee that the viewer can join. Every minute, the bot checks up to 36 Discord channels. It rotates through larger lists. It reads up to 100 recent messages per channel and can miss messages in a busy channel. The list also uses Twitch chat. A verified link combines both sources.
 
-Select **Take** to lead one requester. This action is silent. You can take more than one person. Only the streamer can take a Twitch-only request. Assigned requests stay visible. `/queue` shows the leader. On Twitch, `!queue` and Ping show the leader’s verified Twitch name when available. Otherwise, check Discord for the leader.
+Select **Take** to lead one requester. This action is silent. You can take more than one person. Only the streamer can take a Twitch-only request. Assigned requests stay visible. The viewer’s other requests disappear from all activity lists. If an update fails, an old button can remain visible until the next check. It cannot assign the viewer again. `/queue` shows the leader. On Twitch, `!queue` and Ping show the leader’s verified Twitch name when available. Otherwise, check Discord for the leader.
 
 Select **Manage** to see private details.
 

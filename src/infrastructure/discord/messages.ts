@@ -8,6 +8,7 @@ export class DiscordApiError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
+    readonly retryAfterMs?: number,
   ) {
     super(`Discord API request failed: ${code} (${status})`);
     this.name = "DiscordApiError";
@@ -49,9 +50,11 @@ async function discordFetch(
   });
   if (!response.ok) {
     await response.body?.cancel();
+    const retryAfter = response.headers.get("Retry-After");
     throw new DiscordApiError(
       response.status,
       response.status === 404 ? "not_found" : "http_error",
+      retryAfter ? Math.ceil(Number(retryAfter) * 1000) : undefined,
     );
   }
   return response;

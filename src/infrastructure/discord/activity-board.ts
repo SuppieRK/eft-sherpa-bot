@@ -6,6 +6,7 @@ import type { CloudflareEnvironment } from "../cloudflare/environment";
 import type { DiscordApplicationCommandInteraction } from "./interactions";
 import {
   createDiscordMessage,
+  DISCORD_REQUEST_TIMEOUT_MS,
   DiscordApiError,
   deleteDiscordMessage,
   discordMessageUrl,
@@ -51,17 +52,20 @@ function render(
   previousPage: boolean,
   nextPage: boolean,
 ) {
-  let previous = "";
-  const sections = rows.map((row) => {
-    const heading =
-      row.map_id === previous ? "" : `### ${resolveTarkovMap(row.map_id)?.name ?? "Unknown map"}\n`;
-    previous = row.map_id;
+  const sections = [];
+  for (const [i, row] of rows.entries()) {
+    if (row.map_id !== rows[i - 1]?.map_id) {
+      sections.push({
+        type: 10,
+        content: `### ${resolveTarkovMap(row.map_id)?.name ?? "Unknown map"}`,
+      });
+    }
     const contact = row.contact ? ` · <@${row.contact}>` : " · Twitch only";
     const status = row.leader
       ? `With <@${row.leader}>`
       : `<t:${Math.floor((row.active ?? row.created_at) / 1000)}:R>`;
-    const content = `${heading}**${safeText(row.twitch_login, 55)}**${contact} · ${status}\n${safeText(row.objective, 155)}`;
-    return {
+    const content = `**${safeText(row.twitch_login, 55)}**${contact} · ${status}\n${safeText(row.objective, 155)}`;
+    sections.push({
       type: 9,
       components: [{ type: 10, content }],
       accessory: button(
@@ -70,8 +74,8 @@ function render(
         false,
         row.leader ? 2 : 1,
       ),
-    };
-  });
+    });
+  }
   const title = `## ${modeTitle(mode)} · Activity${rows.length ? "" : "\nNo active requests."}`;
   return {
     flags: 32768,
@@ -143,8 +147,16 @@ async function page(db: D1Database, board: Board) {
       ...(board.anchor_id === null ? [] : [board.anchor_map, board.anchor_time, board.anchor_id]),
     )
     .all<ActivityRow>();
-  const more = results.length > 10;
-  const rows = results.slice(0, 10);
+  // Discord counts the container, title, action row and three navigation buttons.
+  // Fit each heading and its first request together, including on backwards seeks.
+  let remaining = 40 - 6;
+  const rows: ActivityRow[] = [];
+  for (const row of results) {
+    remaining -= row.map_id === rows.at(-1)?.map_id ? 3 : 4;
+    if (remaining < 0 || rows.length === 10) break;
+    rows.push(row);
+  }
+  const more = results.length > rows.length;
   if (reverse) rows.reverse();
   return {
     rows,
@@ -224,6 +236,36 @@ export async function openActivity(
   );
 }
 
+// Retry only a failed edit. Replaying a POST or the staff action could duplicate it.
+async function editActivityPost(
+  environment: CloudflareEnvironment,
+  channel: string,
+  messageId: string,
+  payload: ReturnType<typeof render>,
+  leaseUntil: number,
+) {
+  try {
+    await updateDiscordMessage(environment, channel, messageId, payload);
+  } catch (error) {
+    let delay = 500;
+    if (error instanceof DiscordApiError) {
+      if (error.status === 429) delay = error.retryAfterMs ?? 0;
+      else if (error.status < 500) throw error;
+    } else if (
+      !(error instanceof TypeError || (error instanceof Error && error.name === "TimeoutError"))
+    )
+      throw error;
+    if (
+      !(delay > 0 && delay <= 5000) ||
+      Date.now() + delay + DISCORD_REQUEST_TIMEOUT_MS >= leaseUntil
+    )
+      throw error;
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    if (Date.now() + DISCORD_REQUEST_TIMEOUT_MS >= leaseUntil) throw error;
+    await updateDiscordMessage(environment, channel, messageId, payload);
+  }
+}
+
 export async function publishActivity(
   environment: CloudflareEnvironment,
   config: CommunityConfig,
@@ -232,10 +274,11 @@ export async function publishActivity(
   const db = environment.DB;
   const channel = config.discord.staffChannelId;
   const token = crypto.randomUUID();
+  const leaseUntil = Date.now() + 30000;
   const { results } = await db
     .prepare(`UPDATE activity_board_messages SET lease_token=?,lease_until=?
     WHERE rendered<version AND (lease_until IS NULL OR lease_until<=?) RETURNING *`)
-    .bind(token, Date.now() + 30000, Date.now())
+    .bind(token, leaseUntil, Date.now())
     .all<Board>();
   let changed = false;
   const firstPublication =
@@ -265,7 +308,7 @@ export async function publishActivity(
       );
       if (board.message_id) {
         try {
-          await updateDiscordMessage(environment, channel, board.message_id, payload);
+          await editActivityPost(environment, channel, board.message_id, payload, leaseUntil);
         } catch (error) {
           if (!(error instanceof DiscordApiError && error.status === 404)) throw error;
           board.message_id = null;
@@ -290,8 +333,11 @@ export async function publishActivity(
       if (saved === null) throw new Error("Lost publication lease");
       if (created && !firstPublication) replacement = true;
       if (saved !== board.version) changed = true;
-    } catch {
-      logDiagnostic("warn", "discord.activity_publish_failed");
+    } catch (error) {
+      logDiagnostic("warn", "discord.activity_publish_failed", {
+        mode: board.game_mode,
+        status: error instanceof DiscordApiError ? error.status : null,
+      });
       const stored = await db
         .prepare(`UPDATE activity_board_messages SET
           lease_token=iif(lease_token=?1,NULL,lease_token),lease_until=iif(lease_token=?1,NULL,lease_until),

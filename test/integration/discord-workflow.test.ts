@@ -4127,6 +4127,176 @@ it("activity list reset requires streamer confirmation and revokes pending callb
   expect(await env.DB.prepare("SELECT state FROM help_requests").first("state")).toBe(1);
 });
 
+it.each([200, 429, 503])(
+  "updates Seasonal after a PvE Take without waiting for cron (first edit %i)",
+  async (status) => {
+    const repo = new D1MvpRepository(env.DB);
+    await seedVerifiedViewer();
+    for (const gameMode of ["pve", "pvp-seasonal"] as const) {
+      await repo.createRequest({
+        sourcePlatform: "discord",
+        sourceDeliveryId: gameMode,
+        discordUserId: "requester",
+        twitchLogin: "twitchviewer",
+        gameMode,
+        mapId: "customs",
+        objective: "Help",
+        inGameName: "Player",
+        recipientLimit: 4,
+        observedAt: changedAt,
+      });
+    }
+    await activityInteraction("open");
+    const actor = config.discord.streamerUserId;
+    const posts = outbound.filter((call) => call.method === "POST");
+    const pve = activityButton(posts[0]?.body, "Take");
+    const seasonal = activityButton(posts[1]?.body, "Take");
+    const fetchMessage = discordFetcher.fetch.bind(discordFetcher);
+    let edits = 0;
+    vi.spyOn(discordFetcher, "fetch").mockImplementation(async (url, init) => {
+      if (
+        init?.method === "PATCH" &&
+        typeof url === "string" &&
+        url.endsWith("/messages/message-2")
+      ) {
+        edits++;
+        if (edits === 1 && status !== 200)
+          return new Response(null, { status, headers: { "Retry-After": "0.05" } });
+      }
+      return fetchMessage(url, init);
+    });
+    await activityInteraction("take-pve", pve, actor, "message-1");
+    expect(
+      await env.DB.prepare("SELECT count(*) n FROM help_requests WHERE board_visible=1").first("n"),
+    ).toBe(1);
+    const stale = await activityInteraction("stale-seasonal", seasonal, actor, "message-2");
+    expect(JSON.stringify(await stale.json())).toContain("This request changed");
+    expect(
+      await env.DB.prepare(
+        "SELECT count(*) n FROM help_requests WHERE taken_by_discord_user_id IS NOT NULL",
+      ).first("n"),
+    ).toBe(1);
+    const edited = (id: string) =>
+      JSON.stringify(
+        outbound.findLast((c) => c.method === "PATCH" && c.url.endsWith("/" + id))?.body ?? {},
+      );
+    expect(edited("message-1")).toContain("Manage");
+    expect(edited("message-2")).toContain("No active requests.");
+    expect(edits).toBe(status === 200 ? 1 : 2);
+  },
+);
+
+it.each([4, 5, 10])(
+  "keeps the first button with the requester and pages across %i maps",
+  async (groups) => {
+    const repo = new D1MvpRepository(env.DB);
+    const maps = [
+      "factory",
+      "customs",
+      "woods",
+      "lighthouse",
+      "shoreline",
+      "reserve",
+      "interchange",
+      "streets-of-tarkov",
+      "the-lab",
+      "ground-zero",
+    ];
+    for (const i of maps.keys()) await createRepositoryRequest(repo, i + 1, maps[i % groups]);
+    await activityInteraction("open");
+    const first = outbound.find((call) => call.method === "POST")?.body;
+    const payload = JSON.stringify(first);
+    expect(payload.match(/"type":\d+/g)?.length).toBeLessThanOrEqual(40);
+    const size = groups === 4 ? 10 : groups === 5 ? 9 : 8;
+    expect(payload.match(/"label":"Take"/g)).toHaveLength(size);
+    expect(payload.match(/"content":"### [^"]+"},{"type":9/g)).toHaveLength(Math.min(groups, size));
+    expect(payload).not.toContain('"type":9,"components":[{"type":10,"content":"###');
+    if (size === 10) return;
+    const latest = () => outbound.findLast((c) => c.url.endsWith("/message-1"))?.body;
+    await activityInteraction("next", activityButton(first, "Next"));
+    const last = JSON.stringify(latest());
+    expect(last.match(/"label":"Take"/g)).toHaveLength(10 - size);
+    const ids = (body: string) => body.match(/activity:take:\d+:\d+/g) ?? [];
+    expect(new Set([...ids(payload), ...ids(last)]).size).toBe(10);
+    await activityInteraction("prev", activityButton(latest(), "Previous"));
+    expect(ids(JSON.stringify(latest()))).toEqual(ids(payload));
+  },
+);
+
+it("drains a Seasonal refresh that was already publishing when PvE was taken", async () => {
+  const repo = new D1MvpRepository(env.DB);
+  await createRepositoryRequest(repo, 1);
+  await repo.createRequest({
+    sourcePlatform: "twitch",
+    sourceDeliveryId: "seasonal",
+    twitchUserId: "pull-twitch-1",
+    twitchLogin: "pull_viewer_1",
+    gameMode: "pvp-seasonal",
+    mapId: "woods",
+    objective: "Help",
+    inGameName: "Player",
+    recipientLimit: 4,
+    observedAt: changedAt,
+  });
+  await activityInteraction("open");
+  const posts = outbound.filter((c) => c.method === "POST");
+  const fetchMessage = discordFetcher.fetch.bind(discordFetcher);
+  const blocked = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  vi.spyOn(discordFetcher, "fetch").mockImplementation(async (url, init) => {
+    if (
+      init?.method === "PATCH" &&
+      typeof url === "string" &&
+      url.endsWith("/messages/message-2")
+    ) {
+      blocked.resolve();
+      await resume.promise;
+    }
+    return fetchMessage(url, init);
+  });
+  const refreshing = activityInteraction(
+    "refresh",
+    activityButton(posts[1]?.body, "Refresh"),
+    "volunteer",
+    "message-2",
+  );
+  await blocked.promise;
+  try {
+    await activityInteraction(
+      "take",
+      activityButton(posts[0]?.body, "Take"),
+      config.discord.streamerUserId,
+      "message-1",
+    );
+  } finally {
+    resume.resolve();
+  }
+  await refreshing;
+  const edits = outbound.filter((c) => c.method === "PATCH" && c.url.endsWith("/message-2"));
+  expect(edits).toHaveLength(2);
+  expect(JSON.stringify(edits.at(-1)?.body)).toContain("No active requests.");
+});
+
+it.each([403, 429, 503])(
+  "bounds retries for persistent activity edit failures (%i) and recovers on sweep",
+  async (status) => {
+    await activityInteraction("open");
+    messagePatchStatuses.set("message-2", status);
+    await activityInteraction("refresh-lists");
+    const seasonalEdits = () =>
+      outbound.filter((c) => c.method === "PATCH" && c.url.endsWith("/message-2"));
+    expect(seasonalEdits()).toHaveLength(status === 503 ? 2 : 1);
+    const pending = () =>
+      env.DB.prepare(
+        "SELECT game_mode FROM activity_board_messages WHERE rendered<version AND lease_token IS NULL",
+      ).all();
+    expect((await pending()).results).toEqual([{ game_mode: 0 }]);
+    messagePatchStatuses.clear();
+    await worker.scheduled({ scheduledTime: changedAt.getTime() + 60000 }, testEnvironment);
+    expect((await pending()).results).toEqual([]);
+  },
+);
+
 it("activity list reconciles deleted messages and cleans up posts on a failed save", async () => {
   await activityInteraction("open");
   const query = env.DB.prepare("SELECT message_id FROM activity_board_messages WHERE game_mode=2");
