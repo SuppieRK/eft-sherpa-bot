@@ -1,14 +1,9 @@
 import type { CommunityConfig } from "../../config/community";
 import { gameModeFromCode, gameModeLabel } from "../../domain/game-mode";
 import { resolveTarkovMap } from "../../domain/maps/catalog";
-import type { DiscordInteractionDependencies } from "../../index";
 import { logDiagnostic } from "../cloudflare/diagnostics";
 import type { CloudflareEnvironment } from "../cloudflare/environment";
-import { sendTwitchChatMessage } from "../twitch/twitch-api";
-import type {
-  DiscordApplicationCommandInteraction,
-  DiscordMessageComponentInteraction,
-} from "./interactions";
+import type { DiscordApplicationCommandInteraction } from "./interactions";
 import {
   createDiscordMessage,
   DiscordApiError,
@@ -17,12 +12,6 @@ import {
   updateDiscordInteractionResponse,
   updateDiscordMessage,
 } from "./messages";
-import { executeDiscordMutation } from "./mutation-lifecycle";
-import {
-  deleteRaidDetailMessage,
-  synchronizeCanonicalBoard,
-  synchronizeRaidDetails,
-} from "./raid-messages";
 
 interface ActivityRow {
   id: number;
@@ -36,7 +25,7 @@ interface ActivityRow {
   active: number | null;
 }
 
-function safeText(value: string, limit: number) {
+export function safeText(value: string, limit: number) {
   const escaped = value.replaceAll(/\s+/gu, " ").replaceAll(/([\\`*_~|><[\]#])/g, "\\$1");
   return escaped.length > limit
     ? escaped
@@ -46,11 +35,11 @@ function safeText(value: string, limit: number) {
     : escaped;
 }
 
-function button(label: string, custom_id: string, disabled = false, style = 2) {
+export function button(label: string, custom_id: string, disabled = false, style = 2) {
   return { type: 2, style, label, custom_id, disabled };
 }
 
-function modeTitle(mode: number) {
+export function modeTitle(mode: number) {
   return gameModeLabel(gameModeFromCode(mode) ?? "pve");
 }
 
@@ -140,10 +129,13 @@ async function page(db: D1Database, board: Board) {
   const { results } = await db
     .prepare(`SELECT r.id,r.map_id,r.created_at,r.objective,r.twitch_login,
     coalesce(r.action_revision,0) revision,r.taken_by_discord_user_id leader,
-    (SELECT user_id FROM open_request_sources WHERE request_id=r.id AND platform=0 LIMIT 1) contact,
-    (SELECT max(last_active_at) FROM open_request_sources s JOIN recent_activity a USING(platform,user_id)
-      WHERE s.request_id=r.id) active
+    iif(r.source_platform=0,r.discord_user_id,t.discord_user_id) contact,
+    max(coalesce(discord.last_active_at,0),coalesce(twitch.last_active_at,0),r.created_at) active
     FROM (${ids}) p JOIN help_requests r ON r.id=p.id
+    LEFT JOIN user_mappings t ON r.source_platform=1 AND t.twitch_user_id=r.twitch_user_id AND t.twitch_link_verified_at IS NOT NULL
+    LEFT JOIN user_mappings d ON r.source_platform=0 AND d.discord_user_id=r.discord_user_id AND d.twitch_link_verified_at IS NOT NULL
+    LEFT JOIN recent_activity discord ON discord.platform=0 AND discord.user_id=iif(r.source_platform=0,r.discord_user_id,t.discord_user_id)
+    LEFT JOIN recent_activity twitch ON twitch.platform=1 AND twitch.user_id=iif(r.source_platform=1,r.twitch_user_id,d.twitch_user_id)
     ORDER BY p.map_id ${dir},p.created_at ${dir},p.id ${dir}`)
     .bind(
       board.game_mode,
@@ -168,7 +160,8 @@ export async function openActivity(
   const db = environment.DB;
   const { staffChannelId, guildId } = config.discord;
   await db
-    .prepare("INSERT OR IGNORE INTO activity_board_messages(game_mode) VALUES (2),(1),(0)")
+    .prepare(`INSERT INTO activity_board_messages(game_mode) VALUES (2),(1),(0)
+    ON CONFLICT(game_mode) DO UPDATE SET version=version+1 WHERE version=rendered`)
     .run();
   await publishActivity(environment, config);
   const boards = await db
@@ -191,7 +184,11 @@ export async function openActivity(
   );
 }
 
-export async function publishActivity(environment: CloudflareEnvironment, config: CommunityConfig) {
+export async function publishActivity(
+  environment: CloudflareEnvironment,
+  config: CommunityConfig,
+  retry = true,
+) {
   const db = environment.DB;
   const channel = config.discord.staffChannelId;
   const token = crypto.randomUUID();
@@ -200,6 +197,7 @@ export async function publishActivity(environment: CloudflareEnvironment, config
     WHERE rendered<version AND (lease_until IS NULL OR lease_until<=?) RETURNING *`)
     .bind(token, Date.now() + 30000, Date.now())
     .all<Board>();
+  let changed = false;
   await Promise.all(
     results.map(async (board) => {
       let created: string | undefined;
@@ -237,7 +235,7 @@ export async function publishActivity(environment: CloudflareEnvironment, config
         }
         const saved = await db
           .prepare(`UPDATE activity_board_messages SET message_id=?,rendered=?,lease_until=NULL,lease_token=NULL,
-        direction=?,anchor_id=? WHERE game_mode=? AND lease_token=?`)
+        direction=CASE WHEN version=?2 THEN ? ELSE direction END,anchor_id=CASE WHEN version=?2 THEN ? ELSE anchor_id END WHERE game_mode=? AND lease_token=? RETURNING version`)
           .bind(
             board.message_id,
             board.version,
@@ -246,20 +244,24 @@ export async function publishActivity(environment: CloudflareEnvironment, config
             board.game_mode,
             token,
           )
-          .run();
-        if (!saved.meta.changes && created)
-          await deleteDiscordMessage(environment, channel, created);
+          .first<number>("version");
+        if (saved === null) throw new Error("Lost publication lease");
+        if (saved !== board.version) changed = true;
       } catch {
         logDiagnostic("warn", "discord.activity_publish_failed");
-        await db
-          .prepare(
-            "UPDATE activity_board_messages SET lease_token=NULL,lease_until=NULL WHERE game_mode=? AND lease_token=?",
-          )
-          .bind(board.game_mode, token)
-          .run();
+        const stored = await db
+          .prepare(`UPDATE activity_board_messages SET
+          lease_token=iif(lease_token=?1,NULL,lease_token),lease_until=iif(lease_token=?1,NULL,lease_until),
+          version=version+(version=rendered) WHERE game_mode=?2 RETURNING message_id`)
+          .bind(token, board.game_mode)
+          .first<{ message_id: string | null }>();
+        if (created && stored && stored.message_id !== created)
+          await deleteDiscordMessage(environment, channel, created);
       }
     }),
   );
+  // Drain one concurrent change. The next scheduled sweep handles further churn.
+  if (changed && retry) await publishActivity(environment, config, false);
 }
 
 export async function navigateActivity(
@@ -297,288 +299,4 @@ export async function navigateActivity(
     )
     .run();
   return changed.meta.changes === 1;
-}
-
-function privateReply(content: string, buttons: ReturnType<typeof button>[] = [], update = false) {
-  return Response.json({
-    type: update ? 7 : 4,
-    data: {
-      content,
-      allowed_mentions: { parse: [] },
-      ...(update ? {} : { flags: 64 }),
-      components: buttons.length ? [{ type: 1, components: buttons }] : [],
-    },
-  });
-}
-
-export async function activityAction(
-  interaction: DiscordMessageComponentInteraction,
-  dependencies: DiscordInteractionDependencies,
-) {
-  const { environment, communityConfig, repository, context, changedAt } = dependencies;
-  const [, verb, id, version, confirmation, panel] = interaction.customId.split(":");
-  const requestId = Number(id),
-    revision = Number(version);
-  const stale = "This request changed. Use the current activity board.";
-  if (!Number.isSafeInteger(requestId) || !Number.isSafeInteger(revision))
-    return privateReply(stale);
-  const row =
-    await environment.DB.prepare(`SELECT r.game_mode,r.map_id,r.twitch_login,r.objective,r.notes,r.in_game_name,
-    r.taken_by_discord_user_id leader,b.message_id,
-    (SELECT user_id FROM open_request_sources WHERE request_id=r.id AND platform=0 LIMIT 1) contact
-    FROM help_requests r JOIN activity_board_messages b USING(game_mode)
-    WHERE r.id=? AND coalesce(r.action_revision,0)=? AND r.state IN (0,1)`)
-      .bind(requestId, revision)
-      .first<
-        ActivityRow & {
-          game_mode: number;
-          message_id: string;
-          notes: string | null;
-          in_game_name: string;
-        }
-      >();
-  if (!row || ((verb === "take" || verb === "manage") && interaction.messageId !== row.message_id))
-    return privateReply(stale);
-  const actor = interaction.discordUserId;
-  const streamer = actor === communityConfig.discord.streamerUserId;
-  const override = row.leader !== null && row.leader !== actor;
-  const title = `**${safeText(row.twitch_login, 55)}** · ${modeTitle(row.game_mode)} · ${resolveTarkovMap(row.map_id)?.name ?? "Unknown map"}`;
-  if (override && !streamer) return privateReply(`${title} is with <@${row.leader}>.`);
-  const control = (name: string) => `activity:${name}:${requestId}:${revision}`;
-  if (verb !== "take" && !row.leader) return privateReply(stale);
-  if (verb === "manage" || verb === "back") {
-    const details = [
-      title,
-      `Sherpa <@${row.leader}> · EFT ${safeText(row.in_game_name, 130)}`,
-      safeText(row.objective, 300),
-      safeText(row.notes ?? "", 500),
-      streamer ? "Ping sends to Discord and Twitch." : "Ping sends to Discord.",
-    ]
-      .filter(Boolean)
-      .join("\n");
-    return privateReply(
-      details,
-      [
-        button(
-          "Ping",
-          control("ping") + ":send:" + interaction.interactionId,
-          !row.contact && !streamer,
-        ),
-        button("Complete", control("complete"), false, 3),
-        button("Release", control("release")),
-        button("Cancel request", control("cancel"), false, 4),
-      ],
-      verb === "back",
-    );
-  }
-  if (
-    verb !== "take" &&
-    verb !== "complete" &&
-    verb !== "cancel" &&
-    verb !== "release" &&
-    verb !== "ping"
-  )
-    return privateReply(stale);
-  if (verb === "take" && !row.contact && !streamer)
-    return privateReply("Only the streamer can take a Twitch-only request.");
-  if ((override || verb === "complete" || verb === "cancel") && confirmation !== "confirm") {
-    return privateReply(
-      `${title}\nConfirm ${verb} for <@${row.leader}>?`,
-      [
-        button(
-          "Confirm",
-          control(verb) + ":confirm" + (panel ? ":" + panel : ""),
-          false,
-          verb === "cancel" ? 4 : 1,
-        ),
-        button("Back", control("back")),
-      ],
-      true,
-    );
-  }
-  if (verb === "ping") {
-    if (!panel || (!row.contact && !streamer)) return privateReply(stale);
-    // Consume this panel before delivery. Reopening Manage gives an intentional repeat a new ID.
-    const consumed = await environment.DB.prepare(`INSERT OR IGNORE INTO event_receipts
-      (platform,delivery_id,event_type,received_at,discord_mutation_status)
-      SELECT 0,?,'activity:ping',?,1 FROM help_requests r WHERE r.id=? AND r.state=1 AND r.action_revision=?
-        AND r.taken_by_discord_user_id=? AND (SELECT user_id FROM open_request_sources WHERE request_id=r.id AND platform=0 LIMIT 1) IS ?`)
-      .bind("ping:" + panel, changedAt.getTime(), requestId, revision, row.leader, row.contact)
-      .run();
-    if (!consumed.meta.changes)
-      return privateReply("This Ping was already sent or the request changed.");
-    context.waitUntilTask("discord.activity_ping", async (background) => {
-      const leader = `<@${row.leader}>`;
-      const map = resolveTarkovMap(row.map_id)?.name ?? "raid";
-      const call = `Your sherpa ${leader} is ready for ${map}.`;
-      const discord = createDiscordMessage(background, communityConfig.discord.requestChannelId, {
-        content: `${row.contact ? `<@${row.contact}>` : safeText(row.twitch_login, 55)} · ${call}`,
-        allowed_mentions: { parse: [], users: row.contact ? [row.contact] : [] },
-      });
-      const twitch = streamer
-        ? sendTwitchChatMessage(background, communityConfig.twitch, {
-            broadcasterId: communityConfig.twitch.broadcasterUserId,
-            message: `@${row.twitch_login} Your sherpa (Discord ${row.leader}) is ready for ${map}. Check Discord.`,
-          })
-        : undefined;
-      const outcomes = await Promise.allSettled(twitch ? [discord, twitch] : [discord]);
-      const status = outcomes
-        .map(
-          (item, index) =>
-            `${index ? "Twitch" : "Discord"} ${item.status === "fulfilled" ? "sent" : "failed"}`,
-        )
-        .join(" · ");
-      await updateDiscordInteractionResponse(
-        background,
-        interaction.applicationId,
-        interaction.interactionToken,
-        {
-          content: `${title}\n${status}. Reopen Manage to ping again.`,
-          allowed_mentions: { parse: [] },
-          components: [
-            {
-              type: 1,
-              components: [
-                button("Ping", interaction.customId, true),
-                button("Complete", control("complete"), false, 3),
-                button("Release", control("release")),
-                button("Cancel request", control("cancel"), false, 4),
-              ],
-            },
-          ],
-        },
-      );
-    });
-    return Response.json({ type: 6 });
-  }
-  const result = await executeDiscordMutation(
-    { ...dependencies, deliveryId: interaction.interactionId, eventType: "activity:" + verb },
-    () =>
-      repository.changeAssignment({
-        action: verb,
-        requestId,
-        revision,
-        actor,
-        streamer,
-        now: changedAt.getTime(),
-        recipientLimit: communityConfig.policies.recipientLimit,
-      }),
-  );
-  if (result.outcome === "duplicate" || !result.value) return privateReply(stale);
-  context.waitUntilTask("discord.activity_update", async (background) => {
-    await Promise.all([
-      publishActivity(background, communityConfig),
-      synchronizeCanonicalBoard({
-        environment: background,
-        communityConfig,
-        changedAt,
-        context,
-        createIfMissing: false,
-      }),
-    ]);
-  });
-  return verb === "take"
-    ? Response.json({ type: 6 })
-    : privateReply(
-        `${title} · ${verb === "complete" ? "Completed" : verb === "release" ? "Released" : "Canceled"}`,
-        [],
-        true,
-      );
-}
-
-export async function withdrawRequest(
-  interaction: DiscordApplicationCommandInteraction | DiscordMessageComponentInteraction,
-  dependencies: DiscordInteractionDependencies,
-) {
-  const { communityConfig, environment, context, changedAt, repository } = dependencies;
-  if (interaction.channelId !== communityConfig.discord.requestChannelId)
-    return privateReply("Use /cancel in the request channel.");
-  const actor = interaction.discordUserId;
-  const update = interaction.type === "message_component";
-  const [, verb, id, version] = update ? interaction.customId.split(":") : [];
-  const { results } =
-    await environment.DB.prepare(`SELECT r.id,r.game_mode,r.map_id,r.objective,coalesce(r.action_revision,0) revision,
-    m.group_id,g.staff_message_id FROM help_requests r LEFT JOIN raid_group_members m ON m.request_id=r.id AND m.state=0
-    LEFT JOIN raid_groups g ON g.id=m.group_id WHERE r.id IN
-      (SELECT request_id FROM open_request_sources WHERE platform=0 AND user_id=?) ORDER BY r.id LIMIT 39`)
-      .bind(actor)
-      .all<{
-        id: number;
-        game_mode: number;
-        map_id: string;
-        objective: string;
-        revision: number;
-        group_id: number | null;
-        staff_message_id: string | null;
-      }>();
-  if (!results.length) return privateReply("You have no open requests.", [], update);
-  const title = (row: (typeof results)[number]) =>
-    `${modeTitle(row.game_mode)} · ${resolveTarkovMap(row.map_id)?.name ?? "Unknown map"}`;
-  if (!verb || verb === "page") {
-    const start = Number(id ?? 0);
-    const buttons = results
-      .slice(start, start + 10)
-      .map((row) => button(title(row), `withdraw:select:${row.id}:${row.revision}`));
-    const components = [];
-    for (let i = 0; i < buttons.length; i += 3)
-      components.push({ type: 1, components: buttons.slice(i, i + 3) });
-    if (results.length > 10)
-      components.push({
-        type: 1,
-        components: [
-          button("Previous", "withdraw:page:" + Math.max(0, start - 10), !start),
-          button("Next", "withdraw:page:" + (start + 10), start + 10 >= results.length),
-        ],
-      });
-    return Response.json({
-      type: update ? 7 : 4,
-      data: {
-        content: "Which request do you want to cancel?",
-        ...(update ? {} : { flags: 64 }),
-        allowed_mentions: { parse: [] },
-        components,
-      },
-    });
-  }
-  const row = results.find((item) => item.id === Number(id) && item.revision === Number(version));
-  const stale = "Your requests changed. Open /cancel again.";
-  if (!row) return privateReply(stale, [], true);
-  if (verb === "select")
-    return privateReply(
-      `Permanently cancel **${title(row)}**?\n${safeText(row.objective, 300)}`,
-      [
-        button("Confirm", `withdraw:confirm:${id}:${version}`, false, 4),
-        button("Back", "withdraw:page:0"),
-      ],
-      true,
-    );
-  if (verb !== "confirm") return privateReply(stale, [], true);
-  const result = await executeDiscordMutation(
-    { ...dependencies, deliveryId: interaction.interactionId, eventType: "activity:withdraw" },
-    () =>
-      repository.changeAssignment({
-        action: "withdraw",
-        requestId: row.id,
-        revision: row.revision,
-        actor,
-        streamer: false,
-        now: changedAt.getTime(),
-        recipientLimit: communityConfig.policies.recipientLimit,
-      }),
-  );
-  if (result.outcome === "duplicate" || !result.value) return privateReply(stale, [], true);
-  context.waitUntilTask("discord.withdraw", async (background) => {
-    const input = { environment: background, communityConfig, changedAt, context };
-    await Promise.all([
-      publishActivity(background, communityConfig),
-      synchronizeCanonicalBoard({ ...input, createIfMissing: false }),
-    ]);
-    if (row.group_id && row.staff_message_id) {
-      const raid = await repository.getRaid(row.group_id);
-      if (!raid || raid.state === "canceled")
-        await deleteRaidDetailMessage(input, row.staff_message_id);
-      else await synchronizeRaidDetails({ ...input, repository, raid, reason: "refresh" });
-    }
-  });
-  return privateReply(`Canceled ${title(row)}.`, [], true);
 }

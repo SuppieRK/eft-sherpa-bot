@@ -553,3 +553,6 @@ Starting SHALL activate the reviewed raid and call its current members once. Hel
 #### Scenario: A source contains historical removed membership
 - **WHEN** Helped completes a raid after one requester was postponed out of it
 - **THEN** only current completed memberships close their requests and the postponed request stays active in its follow-up raid
+
+### Requirement: Staff activity workflow
+The activity workflow SHALL share bookings with conventional grouping. The rules for taking, releasing, resolving, grouping and paging requests in `docs/activity-board.md` apply. Active and reserved conventional raids SHALL prevent a competing assignment.

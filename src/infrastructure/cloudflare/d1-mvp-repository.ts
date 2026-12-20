@@ -422,8 +422,8 @@ function raidSelectSql(where: string, memberState?: number): string {
                  member.request_id AS requestId,
                  coalesce(stable_mapping.twitch_login, request.twitch_login) AS twitchLogin,
                  request.in_game_name AS inGameName,
-                 coalesce(request.discord_user_id, stable_mapping.discord_user_id,
-                          login_mapping.discord_user_id) AS discordUserId,
+                 CASE WHEN request.source_platform=0 THEN request.discord_user_id
+                      WHEN stable_mapping.twitch_link_verified_at IS NOT NULL THEN stable_mapping.discord_user_id END AS discordUserId,
                  request.objective, request.notes, member.position AS memberPosition
           FROM raid_groups AS raid
           LEFT JOIN raid_group_members AS member
@@ -432,8 +432,6 @@ function raidSelectSql(where: string, memberState?: number): string {
           LEFT JOIN help_requests AS request ON request.id = member.request_id
           LEFT JOIN user_mappings AS stable_mapping
             ON stable_mapping.twitch_user_id = request.twitch_user_id
-          LEFT JOIN user_mappings AS login_mapping
-            ON login_mapping.twitch_login = request.twitch_login
           ${where}
           ORDER BY raid.service_lane, raid.service_key, raid.id, member.position`;
 }
@@ -829,14 +827,19 @@ export class D1MvpRepository
         )
         .bind(timestamp, timestamp, platform, input.sourceDeliveryId),
     );
+    const requestFields = `${requestProjection()}, source_platform AS sourcePlatform,
+      source_delivery_id AS sourceDeliveryId${
+        platform === 1
+          ? `,
+      EXISTS(SELECT 1 FROM user_mappings WHERE twitch_user_id=help_requests.twitch_user_id
+        AND twitch_link_verified_at IS NOT NULL) AS linked`
+          : ""
+      }`;
     const deliverySelectedIndex = statements.length;
     statements.push(
       this.database
         .prepare(
-          `SELECT ${requestProjection()}, source_platform AS sourcePlatform,
-                  source_delivery_id AS sourceDeliveryId,
-                  EXISTS(SELECT 1 FROM user_mappings WHERE twitch_user_id=help_requests.twitch_user_id
-                    AND twitch_link_verified_at IS NOT NULL) AS linked
+          `SELECT ${requestFields}
            FROM help_requests
            WHERE source_platform = ? AND source_delivery_id = ?`,
         )
@@ -846,10 +849,7 @@ export class D1MvpRepository
     statements.push(
       this.database
         .prepare(
-          `SELECT ${requestProjection()}, source_platform AS sourcePlatform,
-                  source_delivery_id AS sourceDeliveryId,
-                  EXISTS(SELECT 1 FROM user_mappings WHERE twitch_user_id=help_requests.twitch_user_id
-                    AND twitch_link_verified_at IS NOT NULL) AS linked
+          `SELECT ${requestFields}
            FROM help_requests
            WHERE twitch_user_id = coalesce(?, (
                    SELECT twitch_user_id FROM user_mappings WHERE twitch_login = ?
@@ -863,10 +863,7 @@ export class D1MvpRepository
     statements.push(
       this.database
         .prepare(
-          `SELECT ${requestProjection()}, source_platform AS sourcePlatform,
-                  source_delivery_id AS sourceDeliveryId,
-                  EXISTS(SELECT 1 FROM user_mappings WHERE twitch_user_id=help_requests.twitch_user_id
-                    AND twitch_link_verified_at IS NOT NULL) AS linked
+          `SELECT ${requestFields}
            FROM help_requests
            WHERE twitch_login = ? AND game_mode = ? AND map_id = ? AND state IN (0, 1)
            ORDER BY id LIMIT 1`,
@@ -1808,28 +1805,34 @@ export class D1MvpRepository
     changedAt: Date;
   }): Promise<StaffBoardRaid> {
     const timestamp = epoch(input.changedAt);
-    const [result] = await this.database.batch([
-      this.database
-        .prepare(
-          `UPDATE raid_groups SET state = 1, leader_discord_user_id = ?, leader_type = ?,
+    const [result] = await this.database
+      .batch([
+        this.database
+          .prepare(
+            `UPDATE raid_groups SET state = 1, leader_discord_user_id = ?, leader_type = ?,
            manual_order = 0, discord_call_status = 0, twitch_call_status = ?,
            started_at = ?, updated_at = ?
            WHERE id = ? AND state = 0 AND automatic_fill = 0 AND staff_message_id IS NOT NULL
              AND (leader_discord_user_id IS NULL OR leader_discord_user_id = ? OR ? = 1)`,
-        )
-        .bind(
-          input.leaderDiscordUserId,
-          LEADER_TYPE[input.leaderType],
-          input.requestTwitchCall ? CALL_STATUS.pending : CALL_STATUS.not_requested,
-          timestamp,
-          timestamp,
-          input.groupId,
-          input.leaderDiscordUserId,
-          input.canOverrideReservedLeader === true ? 1 : 0,
-        ),
-      this.boardDirtyStatement(timestamp),
-    ]);
-    if (Number(result?.meta.changes ?? 0) !== 1)
+          )
+          .bind(
+            input.leaderDiscordUserId,
+            LEADER_TYPE[input.leaderType],
+            input.requestTwitchCall ? CALL_STATUS.pending : CALL_STATUS.not_requested,
+            timestamp,
+            timestamp,
+            input.groupId,
+            input.leaderDiscordUserId,
+            input.canOverrideReservedLeader === true ? 1 : 0,
+          ),
+        this.boardDirtyStatement(timestamp, true),
+      ])
+      .catch((error) => {
+        if (error instanceof Error && error.message.includes("requester taken"))
+          throw new RepositoryInvariantError("A requester already has a sherpa.");
+        throw error;
+      });
+    if (!result?.meta.changes)
       throw new RepositoryInvariantError("That raid is no longer available to start.");
     const raid = await this.getRaid(input.groupId);
     if (raid === undefined) throw new RepositoryInvariantError("The started raid was not found.");

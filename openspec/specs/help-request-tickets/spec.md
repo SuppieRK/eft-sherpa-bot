@@ -28,19 +28,19 @@ The system SHALL accept `!request [mode] [map] [goal]`, use authenticated Twitch
 - **THEN** no request is created and the reply gives the 150-character limit
 
 ### Requirement: Discord-native request intake
-The system SHALL expose `/request` with a game-mode choice of PvP Seasonal, PvP, or PvE registered with `required: true` before it opens the existing Discord modal. Discord SHALL NOT submit the command or open the modal until the viewer selects a mode. The modal SHALL require Twitch name, in-game name, supported map, and objective and SHALL accept optional notes. Objective SHALL be 1–150 characters. Notes SHALL be absent or 1–250 characters. The form SHALL state both limits. The selected mode SHALL be carried in versioned modal state and SHALL NOT consume a sixth modal component. A valid legacy version-one modal submission that was opened before deployment SHALL be treated as PvE.
+The system SHALL expose `/request` with a game-mode choice of PvP Seasonal, PvP, or PvE registered with `required: true` before it opens the existing Discord modal. Discord SHALL NOT submit the command or open the modal until the viewer selects a mode. The Worker SHALL request account verification before the form and recheck it at submission. The modal SHALL require in-game name, supported map, and objective and SHALL accept optional notes. Objective SHALL be 1–150 characters. Notes SHALL be absent or 1–250 characters. The form SHALL state both limits. The selected mode SHALL be carried in versioned modal state and SHALL NOT consume a sixth modal component. A valid legacy version-one modal submission that was opened before deployment SHALL be treated as PvE.
 
 #### Scenario: Discord request is opened without a mode
 - **WHEN** a viewer attempts to invoke `/request` without selecting a game mode
 - **THEN** Discord blocks command submission and the bot does not open a request modal
 
 #### Scenario: Known caller opens the form
-- **WHEN** the Discord caller selects a mode and has a Twitch-first mapping
-- **THEN** the modal retains the selected mode while the Twitch and stored in-game names are prefilled and remain editable
+- **WHEN** the Discord caller selects a mode and has a verified pair
+- **THEN** the modal retains the selected mode while the stored in-game name is prefilled and editable. The Twitch identity comes from the verified pair
 
 #### Scenario: Legacy form is submitted during deployment
 - **WHEN** Discord submits a valid version-one request modal without encoded mode
-- **THEN** the request is validated and persisted as PvE
+- **THEN** the request requires verification, ignores any typed login and uses PvE
 
 #### Scenario: New modal state has no valid mode
 - **WHEN** Discord submits a new-version request modal with missing or unknown mode state

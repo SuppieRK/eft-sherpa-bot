@@ -3937,7 +3937,7 @@ it("activity list stays private while /cancel lets a requester confirm their own
   const choices = await withdraw("choose");
   expect(choices).toMatchObject({ type: 4, data: { flags: 64 } });
   expect(JSON.stringify(choices)).not.toContain("Take");
-  const confirm = await withdraw("selected", activityButton(choices, "PvE · Customs"));
+  const confirm = choices;
   expect(JSON.stringify(confirm)).toContain("Pull goal 1");
   const button = activityButton(confirm, "Confirm");
   await withdraw("wrong", button, "other");
@@ -3971,6 +3971,7 @@ it("activity list booking verifies Discord before Twitch, consumes each callback
   }>();
   expect(prompt).toMatchObject({ type: 4, data: { flags: 64 } });
   const link = prompt.data.components[0]?.components[0]?.url ?? "";
+  expect(JSON.stringify(await (await request()).json())).not.toContain("/oauth/start");
   const get = (url: string, cookie = "") =>
     worker.fetch(new Request(url, { headers: { cookie } }), runtime, createExecutionContext());
   const start = await get(link);
@@ -4092,4 +4093,20 @@ it("activity list reset requires streamer confirmation and revokes pending callb
   ).toEqual({ twitch_link_verified_at: null, discord_user_id: null });
   expect(await env.DB.prepare("SELECT 1 FROM twitch_link_attempts").first()).toBeNull();
   expect(await env.DB.prepare("SELECT state FROM help_requests").first("state")).toBe(1);
+});
+
+it("activity list reconciles deleted messages and cleans up posts on a failed save", async () => {
+  await activityInteraction("open");
+  const query = env.DB.prepare("SELECT message_id FROM activity_board_messages WHERE game_mode=2");
+  const id = (await query.first<string>("message_id")) ?? "";
+  messagePatchStatuses.set(id, 404);
+  await env.DB.prepare(
+    "CREATE TRIGGER reject_board BEFORE UPDATE OF rendered ON activity_board_messages WHEN NEW.game_mode=2 BEGIN SELECT RAISE(ABORT,'save failed'); END",
+  ).run();
+  await activityInteraction("retry");
+  expect(outbound.filter((c) => c.method === "DELETE")).toHaveLength(1);
+  expect(await query.first("message_id")).toBe(id);
+  await env.DB.prepare("DROP TRIGGER reject_board").run();
+  await activityInteraction("recover");
+  expect(await query.first("message_id")).not.toBe(id);
 });

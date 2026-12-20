@@ -5,6 +5,10 @@ export const QUEUE_PERCENTILES = [10, 50, 90] as const;
 
 export const USER_OPERATION_IDS = [
   "discord.request.form.prefilled",
+  "discord.activity.open",
+  "discord.activity.take",
+  "discord.cancel",
+  "twitch.activity",
   "discord.request.submit.created",
   "discord.request.submit.already-active",
   "discord.request.submit.exact-replay",
@@ -71,6 +75,10 @@ export const USER_OPERATION_IDS = [
 export type UserOperationId = (typeof USER_OPERATION_IDS)[number];
 
 export const FOCUSED_D1_OPERATION_IDS = [
+  "discord.activity.open",
+  "discord.activity.take",
+  "discord.cancel",
+  "twitch.activity",
   "discord.request.submit.created",
   "discord.request.submit.exact-replay",
   "twitch.request.created",
@@ -140,6 +148,9 @@ export const BENCHMARK_SAMPLE_OVERRIDE: Readonly<
 export const BENCHMARK_OPERATION_FAMILIES = [
   "discord:request",
   "discord:queue",
+  "activity:open",
+  "activity:take",
+  "activity:chat",
   "discord:link-twitch",
   "twitch:request",
   "twitch:queue",
@@ -176,6 +187,10 @@ export const OPERATION_FAMILY_BY_ID: Readonly<Record<UserOperationId, BenchmarkO
   "discord.queue.p10": "discord:queue",
   "discord.queue.p50": "discord:queue",
   "discord.queue.p90": "discord:queue",
+  "discord.activity.open": "activity:open",
+  "discord.activity.take": "activity:take",
+  "discord.cancel": "discord:queue",
+  "twitch.activity": "activity:chat",
   "discord.link.self": "discord:link-twitch",
   "twitch.request.created": "twitch:request",
   "twitch.request.already-active": "twitch:request",

@@ -1,3 +1,4 @@
+import { logDiagnostic } from "../cloudflare/diagnostics";
 import type { CloudflareEnvironment } from "../cloudflare/environment";
 import { requireEnvironmentValue } from "../cloudflare/environment";
 
@@ -47,6 +48,7 @@ async function discordFetch(
     signal: init.signal == null ? timeoutSignal : AbortSignal.any([init.signal, timeoutSignal]),
   });
   if (!response.ok) {
+    await response.body?.cancel();
     throw new DiscordApiError(
       response.status,
       response.status === 404 ? "not_found" : "http_error",
@@ -129,4 +131,31 @@ export async function readChannelActivity(environment: CloudflareEnvironment, ch
       webhook_id?: string;
     }[]
   >();
+}
+
+export async function discoverActivityChannels(
+  environment: CloudflareEnvironment,
+  guildId: string,
+) {
+  type Channel = { id: string; type: number; last_message_id?: string | null };
+  const base = `/guilds/${guildId}`;
+  const [channels, active] = await Promise.allSettled([
+    discordFetch(environment, base + "/channels", { method: "GET" }).then((response) =>
+      response.json<Channel[]>(),
+    ),
+    discordFetch(environment, base + "/threads/active", { method: "GET" }).then((response) =>
+      response.json<{ threads: Channel[] }>(),
+    ),
+  ]);
+  if (channels.status === "rejected" || active.status === "rejected")
+    logDiagnostic("warn", "discord.activity_discovery_incomplete");
+  return [
+    ...(channels.status === "fulfilled" ? channels.value : []),
+    ...(active.status === "fulfilled" ? active.value.threads : []),
+  ]
+    .filter(
+      (channel) =>
+        [0, 2, 5, 10, 11, 12, 13].includes(channel.type) && channel.last_message_id !== null,
+    )
+    .map((channel) => channel.id);
 }

@@ -27,3 +27,6 @@ The Worker SHALL NOT expose `/internal/schedule/refresh` and SHALL NOT register 
 #### Scenario: Removed route is requested
 - **WHEN** an operator posts to `/internal/schedule/refresh`
 - **THEN** the Worker returns not found
+
+### Requirement: Staff activity workflow
+The five-minute poll SHALL affect only recent activity, list visibility, publication and expired authorization attempts. Expiry SHALL NOT release a leader, cancel a request, or reorder a raid.

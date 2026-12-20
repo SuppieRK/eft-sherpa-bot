@@ -21,14 +21,22 @@ export function verifiedProfile(db: D1Database, actor: string) {
     .first<{ twitch_login: string; twitch_user_id: string; in_game_name: string | null }>();
 }
 
-export async function beginLink(env: CloudflareEnvironment, actor: string) {
+export async function beginLink(env: CloudflareEnvironment, actor: string, interactionId: string) {
   if (!env.DISCORD_CLIENT_SECRET || !env.TWITCH_CLIENT_SECRET || !env.OAUTH_ORIGIN) return;
   const state = crypto.randomUUID();
-  await env.DB.prepare(`INSERT INTO twitch_link_attempts(discord_user_id,state_digest,phase,expires_at)
-    VALUES(?,?,'start',?) ON CONFLICT(discord_user_id) DO UPDATE SET state_digest=excluded.state_digest,
-      phase='start',browser_digest=NULL,expires_at=excluded.expires_at`)
-    .bind(actor, await digest(state), Date.now() + ttl * 1000)
-    .run();
+  const now = Date.now();
+  const [, attempt] = await env.DB.batch([
+    env.DB.prepare(`INSERT OR IGNORE INTO event_receipts(platform,delivery_id,event_type,received_at,discord_mutation_status)
+      VALUES(0,?,'link',?,1)`).bind(interactionId, now),
+    env.DB.prepare(`INSERT INTO twitch_link_attempts(discord_user_id,state_digest,phase,expires_at)
+    SELECT ?,?,'start',? WHERE changes()=1 ON CONFLICT(discord_user_id) DO UPDATE SET state_digest=excluded.state_digest,
+      phase='start',browser_digest=NULL,expires_at=excluded.expires_at`).bind(
+      actor,
+      await digest(state),
+      now + ttl * 1000,
+    ),
+  ]);
+  if (!attempt?.meta.changes) return;
   return `${env.OAUTH_ORIGIN}/oauth/start?state=${state}`;
 }
 
@@ -181,6 +189,11 @@ export async function authorize(
       }
     }
   } catch (error) {
+    if (error instanceof Error && error.message.includes("assignment conflict"))
+      return outcome(
+        "Both accounts have reserved or assigned requests. Ask the streamer to resolve them before linking.",
+        409,
+      );
     if (error instanceof Error && error.message.includes("malformed JSON"))
       return outcome("Link unavailable. Check your accounts with the streamer and try again.", 409);
     return outcome("Could not verify the accounts. Return to Discord and try again.", 503);

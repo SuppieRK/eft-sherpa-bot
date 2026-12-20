@@ -411,6 +411,99 @@ function operationDefinitions(input: {
     },
     ...queueDefinitions("discord"),
     {
+      id: "discord.activity.open",
+      label: "Discord /activity with ten visible requests",
+      async prepare(_seed, sample) {
+        await env.DB.prepare("UPDATE help_requests SET board_visible=1 WHERE id<=10").run();
+        return {
+          request: await command({
+            id: OPERATION_PREFIX + "activity-" + sample,
+            name: "activity",
+            staff: true,
+            userId: streamerId,
+          }),
+          verify(response) {
+            expect(response.status).toBe(200);
+            expect(discordMock.calls.filter((c) => c.method === "POST")).toHaveLength(3);
+            expect(JSON.stringify(discordMock.calls).match(/activity:take:/g)).toHaveLength(10);
+          },
+        };
+      },
+    },
+    {
+      id: "discord.activity.take",
+      label: "Discord Take from an automatic group",
+      async prepare(seed, sample) {
+        const raid = await seedOperationRaid({
+          seed,
+          suffix: "take",
+          memberCount: 3,
+          state: "planned",
+          streamerDiscordUserId: streamerId,
+          automaticFill: true,
+        });
+        const id = raid.requestIds[0] as number;
+        await env.DB.prepare(
+          "INSERT INTO activity_board_messages(game_mode,message_id,rendered) VALUES(2,'activity',1)",
+        ).run();
+        return {
+          request: await component({
+            id: OPERATION_PREFIX + "take-" + sample,
+            customId: "activity:take:" + id + ":0",
+            messageId: "activity",
+          }),
+          async verify(response) {
+            expect(response.status).toBe(200);
+            expect(
+              await env.DB.prepare(
+                "SELECT taken_by_discord_user_id leader FROM help_requests WHERE id=?",
+              )
+                .bind(id)
+                .first("leader"),
+            ).toBe(streamerId);
+          },
+        };
+      },
+    },
+    {
+      id: "discord.cancel",
+      label: "Discord /cancel confirmation for a verified owner",
+      async prepare(seed, sample) {
+        return {
+          request: await command({
+            id: OPERATION_PREFIX + "cancel-" + sample,
+            name: "cancel",
+            userId: "bench-discord-" + seed.scale,
+          }),
+          async verify(response) {
+            expect(await responseText(response)).toContain("withdraw:confirm:");
+          },
+        };
+      },
+    },
+    {
+      id: "twitch.activity",
+      label: "Twitch activity on an open booking",
+      async prepare(_seed, sample) {
+        return {
+          request: await twitch({
+            text: "hello",
+            deliveryId: OPERATION_PREFIX + "chat-" + sample,
+            twitchUserId: "bench-twitch-1",
+            twitchLogin: "bench_000001",
+          }),
+          async verify(response) {
+            expect(response.status).toBe(204);
+            expect(
+              await env.DB.prepare(
+                "SELECT board_visible visible FROM help_requests WHERE id=1",
+              ).first("visible"),
+            ).toBe(1);
+          },
+        };
+      },
+    },
+    {
       id: "discord.link.self",
       label: "Discord /link-twitch self-link",
       async prepare(_seed, sample) {

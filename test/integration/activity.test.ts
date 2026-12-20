@@ -329,3 +329,206 @@ it("shows the assigned leader and other bookings only to an authenticated owner"
   await db.prepare("UPDATE user_mappings SET twitch_link_verified_at=1").run();
   expect(await repo.getQueueFacts({ platform: "discord", userId: "manual" })).toEqual(facts);
 });
+
+it("combines only verified observations, removes a revoked contact from a conventional call and fences old actions", async () => {
+  await book("viewer");
+  await db.prepare("DELETE FROM recent_activity").run();
+  await db.prepare("UPDATE user_mappings SET discord_user_id='discord'").run();
+  await db.prepare("INSERT INTO recent_activity VALUES(0,'discord',?)").bind(now).run();
+  expect(
+    await db.prepare("SELECT board_visible FROM help_requests").first("board_visible"),
+  ).toBeNull();
+  await db.prepare("UPDATE user_mappings SET twitch_link_verified_at=?").bind(now).run();
+  expect(await db.prepare("SELECT board_visible FROM help_requests").first("board_visible")).toBe(
+    1,
+  );
+  const input = {
+    requestId: 1,
+    revision: 0,
+    action: "take",
+    streamer: false,
+    actor: "leader",
+    now,
+    recipientLimit: 4,
+  } as const;
+  expect(await repo.changeAssignment(input)).toBe(false);
+  await db.prepare("UPDATE help_requests SET discord_user_id='discord'").run();
+  await db
+    .prepare("UPDATE user_mappings SET discord_user_id=NULL,twitch_link_verified_at=NULL")
+    .run();
+  expect(
+    await db.prepare("SELECT board_visible FROM help_requests").first("board_visible"),
+  ).toBeNull();
+  expect((await repo.getRaid(1))?.members[0]?.discordUserId).toBeUndefined();
+});
+
+it("discovers server text channels, announcements and active threads without retaining bodies or bot activity", async () => {
+  const api = vi.spyOn(globalThis, "fetch").mockImplementation((url) => {
+    const path = new URL(url instanceof Request ? url.url : url).pathname;
+    if (path.endsWith("/threads/active"))
+      return Promise.resolve(Response.json({ threads: [{ id: "12347", type: 11 }] }));
+    if (path.includes("/guilds/"))
+      return Promise.resolve(
+        Response.json([
+          { id: "12345", type: 0 },
+          { id: "12346", type: 5 },
+          { id: "12348", type: 4 },
+        ]),
+      );
+    return Promise.resolve(
+      Response.json([
+        { type: 0, author: { id: "viewer", bot: true }, timestamp: new Date(now).toISOString() },
+      ]),
+    );
+  });
+  await createWorker(testCommunityConfig).scheduled(
+    { scheduledTime: now },
+    { ...env, DISCORD_ACTIVITY_CHANNEL_IDS: "*" },
+  );
+  const paths = api.mock.calls.map(
+    ([url]) => new URL(url instanceof Request ? url.url : url).pathname,
+  );
+  expect(paths.filter((path) => path.endsWith("/messages")).sort()).toEqual([
+    "/api/v10/channels/12345/messages",
+    "/api/v10/channels/12346/messages",
+    "/api/v10/channels/12347/messages",
+  ]);
+});
+
+it("prevents a competing conventional pull and start while an assignment is live", async () => {
+  await book("viewer");
+  await book("other");
+  await db
+    .prepare("UPDATE raid_groups SET automatic_fill=0,staff_message_id='review' WHERE id=1")
+    .run();
+  await book("third");
+  await repo.createRequest({
+    sourcePlatform: "twitch",
+    sourceDeliveryId: "next",
+    twitchUserId: "third",
+    twitchLogin: "third",
+    gameMode: "pvp",
+    mapId: "customs",
+    objective: "Help",
+    inGameName: "Player",
+    recipientLimit: 4,
+    observedAt: new Date(now),
+  });
+  expect(
+    await repo.changeAssignment({
+      requestId: 4,
+      revision: 0,
+      action: "take",
+      streamer: true,
+      actor: "leader",
+      now,
+      recipientLimit: 4,
+    }),
+  ).toBe(true);
+  await expect(
+    db
+      .prepare("UPDATE raid_group_members SET group_id=1,position=3 WHERE request_id=3 AND state=0")
+      .run(),
+  ).rejects.toThrow("requester taken");
+  await expect(db.prepare("UPDATE raid_groups SET state=1 WHERE id=2").run()).rejects.toThrow(
+    "requester taken",
+  );
+  expect(
+    await db
+      .prepare("SELECT group_id FROM raid_group_members WHERE request_id=3 AND state=0")
+      .first("group_id"),
+  ).toBe(2);
+});
+
+it("resolves verified duplicate bookings by protection and age, deferring two live assignments", async () => {
+  for (const name of ["oldest", "protected", "both"]) {
+    await repo.createRequest({
+      sourcePlatform: "discord",
+      sourceDeliveryId: "discord-" + name,
+      discordUserId: "d-" + name,
+      twitchLogin: "manual_" + name,
+      gameMode: "pve",
+      mapId: "woods",
+      objective: "Help",
+      inGameName: "Player",
+      recipientLimit: 1,
+      observedAt: new Date(now - 1),
+    });
+    await book(name);
+  }
+  for (const requestId of [4, 5, 6]) {
+    expect(
+      await repo.changeAssignment({
+        requestId,
+        revision: 0,
+        action: "take",
+        streamer: true,
+        actor: "leader",
+        now,
+        recipientLimit: 4,
+      }),
+    ).toBe(true);
+  }
+  const link = async (name: string) =>
+    db.batch([
+      db
+        .prepare("UPDATE user_mappings SET discord_user_id=NULL WHERE discord_user_id=?")
+        .bind("d-" + name),
+      db
+        .prepare(
+          "UPDATE user_mappings SET discord_user_id=?,twitch_link_verified_at=? WHERE twitch_user_id=?",
+        )
+        .bind("d-" + name, now, name),
+    ]);
+  await link("oldest");
+  await link("protected");
+  await expect(link("both")).rejects.toThrow("assignment conflict");
+  expect(
+    (await db.prepare("SELECT id FROM help_requests WHERE state=3 ORDER BY id").all()).results,
+  ).toEqual([{ id: 2 }, { id: 3 }]);
+  expect(
+    await db
+      .prepare(
+        "SELECT count(*) n FROM help_requests WHERE taken_by_discord_user_id IS NOT NULL AND state=1",
+      )
+      .first("n"),
+  ).toBe(3);
+});
+
+it("updates the activity time on a clean board and drains a burst of expired observations", async () => {
+  await book("renewed");
+  await db.prepare("INSERT INTO activity_board_messages(game_mode,rendered) VALUES(2,1)").run();
+  await db.prepare("UPDATE recent_activity SET last_active_at=last_active_at+100").run();
+  expect(await db.prepare("SELECT version FROM activity_board_messages").first("version")).toBe(2);
+  await db.prepare("DELETE FROM activity_board_messages").run();
+  await db
+    .prepare("INSERT INTO recent_activity SELECT 0,key,1 FROM json_each(?)")
+    .bind(JSON.stringify(Array(101).fill(1)))
+    .run();
+  await createWorker(testCommunityConfig).scheduled({ scheduledTime: now }, env);
+  expect(await db.prepare("SELECT count(*) n FROM recent_activity").first("n")).toBe(1);
+});
+
+it("restores other recent requests when a conventional review ends in withdrawal", async () => {
+  await book("viewer");
+  await repo.createRequest({
+    sourcePlatform: "twitch",
+    sourceDeliveryId: "next",
+    twitchUserId: "viewer",
+    twitchLogin: "viewer",
+    gameMode: "pvp",
+    mapId: "woods",
+    objective: "Help",
+    inGameName: "Player",
+    recipientLimit: 4,
+    observedAt: new Date(now),
+  });
+  await repo.reviewRaid({ groupId: 1, changedAt: new Date(now) });
+  expect(
+    await db.prepare("SELECT count(*) n FROM help_requests WHERE board_visible=1").first("n"),
+  ).toBe(0);
+  await db.prepare("UPDATE help_requests SET state=3 WHERE id=1").run();
+  expect(await db.prepare("SELECT board_visible v FROM help_requests WHERE id=2").first("v")).toBe(
+    1,
+  );
+});

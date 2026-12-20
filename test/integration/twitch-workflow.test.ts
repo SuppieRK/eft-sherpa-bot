@@ -260,29 +260,39 @@ describe("Twitch private-pilot commands", () => {
     ).toEqual({ gameMode, mapId: "customs", objective, state: 1, memberState: 0 });
   });
 
-  it("uses the signed chat time only for the open requester, even on delayed replay", async () => {
-    const id = await seedLegacyWaitingRequest({
-      deliveryId: "legacy",
-      gameMode: 2,
-      mapId: "woods",
-      twitchLogin: "viewer",
-      twitchUserId: "twitch-viewer",
-    });
-    const older = await eventSubRequest("earlier", "older");
-    const latest = await eventSubRequest("hello", "newer");
-    const timestamp = Date.parse(latest.headers.get("Twitch-Eventsub-Message-Timestamp") ?? "");
-    for (const request of [latest, older]) {
+  it.each(["hello", "!queue", "!request pve woods help"])(
+    "uses the signed chat time of %s only for the open requester, even on delayed replay",
+    async (text) => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValue(
+        Response.json({ data: [{ message_id: "activity", is_sent: true }] }),
+      );
+      const id = await seedLegacyWaitingRequest({
+        deliveryId: "legacy",
+        gameMode: 2,
+        mapId: "woods",
+        twitchLogin: "viewer",
+        twitchUserId: "twitch-viewer",
+      });
+      const older = await eventSubRequest("earlier", "older");
+      const latest = await eventSubRequest(text, "newer");
+      const timestamp = Date.parse(latest.headers.get("Twitch-Eventsub-Message-Timestamp") ?? "");
       const context = createExecutionContext();
-      await worker.fetch(request, testEnvironment, context);
+      await worker.fetch(latest, testEnvironment, context);
       await waitOnExecutionContext(context);
-    }
-    expect((await env.DB.prepare("SELECT * FROM recent_activity").all()).results).toEqual([
-      { platform: 1, user_id: "twitch-viewer", last_active_at: timestamp },
-    ]);
-    expect(
-      await env.DB.prepare("SELECT board_visible FROM help_requests WHERE id=?").bind(id).first(),
-    ).toEqual({ board_visible: 1 });
-  });
+      expect((await env.DB.prepare("SELECT * FROM recent_activity").all()).results).toEqual([
+        { platform: 1, user_id: "twitch-viewer", last_active_at: timestamp },
+      ]);
+      const delayed = createExecutionContext();
+      await worker.fetch(older, testEnvironment, delayed);
+      await waitOnExecutionContext(delayed);
+      expect(await env.DB.prepare("SELECT last_active_at t FROM recent_activity").first("t")).toBe(
+        timestamp,
+      );
+      expect(
+        await env.DB.prepare("SELECT board_visible FROM help_requests WHERE id=?").bind(id).first(),
+      ).toEqual({ board_visible: 1 });
+    },
+  );
 
   it.each(["ordinary chat", "!queue customs", "!position", "!stats"])(
     "discards %s from a non-requester with one guarded observation and no writes",

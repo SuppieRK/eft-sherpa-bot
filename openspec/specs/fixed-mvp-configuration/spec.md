@@ -76,3 +76,6 @@ All outstanding work SHALL remain durable. The shared board SHALL display ten ra
 #### Scenario: Backlog grows
 - **WHEN** the local benchmark reaches 100,000 requests
 - **THEN** query statements and writes remain bounded and page reads do not grow in proportion to page depth
+
+### Requirement: Staff activity workflow
+The installer SHALL supply both provider client secrets, a public HTTPS origin and an optional channel selection. `*` selects readable guild conversations and accessible active threads. Empty selection disables Discord polling.

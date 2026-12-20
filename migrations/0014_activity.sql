@@ -63,6 +63,10 @@ END;
 
 CREATE TRIGGER activity_renewal AFTER UPDATE ON recent_activity
 BEGIN
+  UPDATE activity_board_messages SET version=version+1
+    WHERE version=rendered AND game_mode IN (SELECT game_mode FROM help_requests
+      WHERE board_visible=1 AND taken_by_discord_user_id IS NULL AND id IN (
+        SELECT request_id FROM open_request_sources WHERE platform=NEW.platform AND user_id=NEW.user_id));
   UPDATE help_requests SET board_visible=1
   WHERE id IN (SELECT request_id FROM open_request_sources
                WHERE platform=NEW.platform AND user_id=NEW.user_id)
@@ -127,18 +131,24 @@ BEGIN
     WHERE discord_user_id=OLD.taken_by_discord_user_id;
 END;
 
-CREATE TRIGGER activity_closed BEFORE UPDATE OF state ON help_requests
+CREATE TRIGGER activity_closed AFTER UPDATE OF state ON help_requests
 WHEN OLD.state IN (0,1) AND NEW.state IN (2,3)
 BEGIN
+  UPDATE help_requests SET board_visible=NULL WHERE id=NEW.id AND board_visible=1;
   DELETE FROM recent_activity WHERE (platform,user_id) IN
-    (SELECT platform,user_id FROM open_request_sources WHERE request_id=OLD.id)
+    (SELECT OLD.source_platform,iif(OLD.source_platform=0,OLD.discord_user_id,OLD.twitch_user_id)
+     UNION ALL SELECT 1,twitch_user_id FROM user_mappings WHERE OLD.source_platform=0
+       AND discord_user_id=OLD.discord_user_id AND twitch_link_verified_at IS NOT NULL
+     UNION ALL SELECT 0,discord_user_id FROM user_mappings WHERE OLD.source_platform=1
+       AND twitch_user_id=OLD.twitch_user_id AND twitch_link_verified_at IS NOT NULL)
     AND NOT EXISTS(SELECT 1 FROM open_request_sources s
       WHERE s.platform=recent_activity.platform AND s.user_id=recent_activity.user_id AND s.request_id<>OLD.id);
 END;
 
+CREATE INDEX live_assignments ON help_requests(id) WHERE state=1 AND taken_by_discord_user_id IS NOT NULL;
 CREATE VIEW individually_busy AS
 SELECT related.request_id FROM related_open_requests related
-JOIN help_requests r ON r.id=related.related_id WHERE r.taken_by_discord_user_id IS NOT NULL;
+JOIN help_requests r ON r.id=related.related_id WHERE r.taken_by_discord_user_id IS NOT NULL AND r.state=1;
 
 CREATE TRIGGER activity_take AFTER UPDATE OF taken_by_discord_user_id ON help_requests
 WHEN OLD.taken_by_discord_user_id IS NULL AND NEW.taken_by_discord_user_id IS NOT NULL
@@ -149,7 +159,8 @@ BEGIN
 END;
 
 CREATE TRIGGER activity_release AFTER UPDATE OF taken_by_discord_user_id,state ON help_requests
-WHEN OLD.taken_by_discord_user_id IS NOT NULL AND OLD.state=1 AND (NEW.taken_by_discord_user_id IS NULL OR NEW.state<>1)
+WHEN OLD.state IN (0,1) AND (NEW.state IN (2,3) OR
+  (OLD.taken_by_discord_user_id IS NOT NULL AND NEW.taken_by_discord_user_id IS NULL))
 BEGIN
   UPDATE help_requests SET board_visible=1
   WHERE id IN (SELECT request_id FROM open_request_sources WHERE platform=OLD.source_platform
@@ -160,22 +171,23 @@ BEGIN
     AND NOT EXISTS(SELECT 1 FROM unavailable_requesters WHERE request_id=help_requests.id);
 END;
 
-CREATE TRIGGER activity_review AFTER UPDATE OF automatic_fill ON raid_groups
-WHEN OLD.automatic_fill=1 AND NEW.automatic_fill=0
+CREATE TRIGGER activity_review AFTER UPDATE OF automatic_fill,state,leader_discord_user_id ON raid_groups
+WHEN (OLD.automatic_fill=1 AND NEW.automatic_fill=0) OR (NEW.state=1 AND OLD.state=0)
+  OR (NEW.state=0 AND NEW.leader_discord_user_id IS NOT NULL AND OLD.leader_discord_user_id IS NULL)
 BEGIN
-  SELECT CASE WHEN EXISTS(
+  SELECT CASE WHEN EXISTS(SELECT 1 FROM help_requests WHERE state=1 AND taken_by_discord_user_id IS NOT NULL) AND EXISTS(
     SELECT 1 FROM raid_group_members m WHERE group_id=NEW.id AND state=0
       AND EXISTS(SELECT 1 FROM individually_busy WHERE request_id=m.request_id)
   ) THEN RAISE(ABORT,'requester taken') END;
   UPDATE help_requests SET board_visible=NULL,action_revision=coalesce(action_revision,0)+1
-  WHERE id IN (SELECT related_id FROM related_open_requests WHERE request_id IN
+  WHERE OLD.automatic_fill=1 AND id IN (SELECT related_id FROM related_open_requests WHERE request_id IN
     (SELECT request_id FROM raid_group_members WHERE group_id=NEW.id AND state=0))
     AND board_visible=1;
 END;
 
 CREATE INDEX activity_page ON help_requests(game_mode,map_id,created_at,id) WHERE board_visible=1;
-CREATE TRIGGER activity_dirty AFTER UPDATE OF board_visible,taken_by_discord_user_id ON help_requests
-WHEN NEW.board_visible IS NOT OLD.board_visible OR NEW.taken_by_discord_user_id IS NOT OLD.taken_by_discord_user_id
+CREATE TRIGGER activity_dirty AFTER UPDATE OF board_visible,taken_by_discord_user_id,action_revision ON help_requests
+WHEN NEW.board_visible IS NOT OLD.board_visible OR (NEW.board_visible=1 AND NEW.action_revision IS NOT OLD.action_revision)
 BEGIN
   UPDATE activity_board_messages SET version=version+1 WHERE game_mode=NEW.game_mode;
 END;
@@ -191,4 +203,60 @@ BEGIN
         AND user_id=iif(platform=0,help_requests.discord_user_id,help_requests.twitch_user_id))),1,NULL)
     WHERE id IN (SELECT id FROM help_requests WHERE source_platform=0 AND state IN (0,1) AND discord_user_id=OLD.discord_user_id
       UNION ALL SELECT id FROM help_requests WHERE source_platform=1 AND state IN (0,1) AND twitch_user_id=OLD.twitch_user_id);
+END;
+
+CREATE VIEW open_booking_protection AS
+SELECT r.id,r.game_mode,r.map_id,r.created_at,r.taken_by_discord_user_id,
+  (r.taken_by_discord_user_id IS NOT NULL OR coalesce(g.state=1 OR g.automatic_fill=0
+    OR g.leader_discord_user_id IS NOT NULL OR g.staff_message_id IS NOT NULL,0)) AS protected
+FROM help_requests r LEFT JOIN raid_group_members m ON m.request_id=r.id AND m.state=0
+LEFT JOIN raid_groups g ON g.id=m.group_id WHERE r.state IN (0,1);
+
+CREATE TRIGGER verify_link AFTER UPDATE OF twitch_link_verified_at ON user_mappings
+WHEN NEW.twitch_link_verified_at IS NOT NULL AND OLD.twitch_link_verified_at IS NULL
+BEGIN
+  SELECT CASE WHEN NEW.discord_user_id IS NULL OR NEW.twitch_user_id IS NULL
+    THEN RAISE(ABORT,'missing verified identity') END;
+  SELECT CASE WHEN EXISTS(
+    SELECT 1 FROM open_booking_protection p
+    WHERE p.id IN (SELECT request_id FROM open_request_sources WHERE platform=0 AND user_id=NEW.discord_user_id)
+      AND p.protected=1 GROUP BY game_mode,map_id HAVING count(*)>1
+  ) OR EXISTS(
+    SELECT count(*) FROM open_booking_protection p
+    WHERE p.id IN (SELECT request_id FROM open_request_sources WHERE platform=0 AND user_id=NEW.discord_user_id)
+      AND p.protected=1 HAVING count(*)>1 AND count(taken_by_discord_user_id)>0
+  ) THEN RAISE(ABORT,'assignment conflict') END;
+  UPDATE help_requests SET state=3,board_visible=NULL,action_revision=coalesce(action_revision,0)+1,
+    updated_at=NEW.twitch_link_verified_at
+  WHERE id IN (SELECT id FROM (
+    SELECT id,row_number() OVER (PARTITION BY game_mode,map_id ORDER BY protected DESC,created_at,id) AS position
+    FROM open_booking_protection WHERE id IN
+      (SELECT request_id FROM open_request_sources WHERE platform=0 AND user_id=NEW.discord_user_id)
+  ) WHERE position>1);
+  UPDATE community_state SET board_dirty_version=board_dirty_version+1,board_page_number=1,board_page_direction=0,
+    board_page_lane=0,board_page_key=0,board_page_id=0 WHERE changes()>0;
+  UPDATE help_requests SET action_revision=coalesce(action_revision,0)+1,
+    board_visible=iif(taken_by_discord_user_id IS NOT NULL OR (
+      EXISTS(SELECT 1 FROM open_request_sources s JOIN recent_activity a USING(platform,user_id)
+        WHERE s.request_id=help_requests.id AND a.last_active_at>NEW.twitch_link_verified_at-2700000)
+      AND NOT EXISTS(SELECT 1 FROM unavailable_requesters WHERE request_id=help_requests.id)),1,NULL)
+    WHERE id IN (SELECT request_id FROM open_request_sources WHERE platform=0 AND user_id=NEW.discord_user_id);
+END;
+
+CREATE TRIGGER guard_taken_insert BEFORE INSERT ON raid_group_members
+WHEN NEW.state=0 AND EXISTS(SELECT 1 FROM help_requests WHERE state=1 AND taken_by_discord_user_id IS NOT NULL)
+ AND (EXISTS(SELECT 1 FROM help_requests WHERE id=NEW.request_id AND taken_by_discord_user_id IS NOT NULL)
+   OR (EXISTS(SELECT 1 FROM raid_groups WHERE id=NEW.group_id AND (state=1 OR automatic_fill=0 OR leader_discord_user_id IS NOT NULL))
+      AND EXISTS(SELECT 1 FROM individually_busy WHERE request_id=NEW.request_id)))
+BEGIN
+  SELECT RAISE(ABORT,'requester taken');
+END;
+
+CREATE TRIGGER guard_taken_move BEFORE UPDATE OF group_id,request_id,state ON raid_group_members
+WHEN NEW.state=0 AND EXISTS(SELECT 1 FROM help_requests WHERE state=1 AND taken_by_discord_user_id IS NOT NULL)
+ AND (EXISTS(SELECT 1 FROM help_requests WHERE id=NEW.request_id AND taken_by_discord_user_id IS NOT NULL)
+   OR (EXISTS(SELECT 1 FROM raid_groups WHERE id=NEW.group_id AND (state=1 OR automatic_fill=0 OR leader_discord_user_id IS NOT NULL))
+      AND EXISTS(SELECT 1 FROM individually_busy WHERE request_id=NEW.request_id)))
+BEGIN
+  SELECT RAISE(ABORT,'requester taken');
 END;

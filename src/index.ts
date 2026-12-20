@@ -22,12 +22,11 @@ import {
   observeWorkerRequest,
   type TrackedExecutionContext,
 } from "./infrastructure/cloudflare/telemetry";
+import { activityAction, withdrawRequest } from "./infrastructure/discord/activity-actions";
 import {
-  activityAction,
   navigateActivity,
   openActivity,
   publishActivity,
-  withdrawRequest,
 } from "./infrastructure/discord/activity-board";
 import {
   DISCORD_EPHEMERAL_MESSAGE_FLAG,
@@ -193,7 +192,7 @@ async function bookingPrompt(
       return discordEphemeralMessage(
         "Connect Twitch first. Use /request again if your link expired.",
       );
-    const url = await beginLink(environment, interaction.discordUserId);
+    const url = await beginLink(environment, interaction.discordUserId, interaction.interactionId);
     if (!url) return discordEphemeralMessage("Account linking is unavailable. Try again later.");
     const controls: unknown[] = [{ type: 2, style: 5, label: "Connect Twitch", url }];
     if (gameMode)
@@ -875,6 +874,10 @@ async function handleTwitchEventSub(
     communityConfig,
     claimToken: commandClaim.claimToken,
   });
+  if (!commandResult.boardChanged)
+    context.waitUntilTask("twitch.activity", ({ DB }) =>
+      recordActivity(DB, 1, new Map([[event.chatterUserId, observedAt.getTime()]])),
+    );
   await repository.completeTwitchCommand({
     deliveryId: verification.headers.messageId,
     claimToken: commandClaim.claimToken,
@@ -1049,11 +1052,9 @@ export function createWorker(communityConfigOverride?: CommunityConfig) {
       { scheduledTime }: Pick<ScheduledController, "scheduledTime">,
       environment: CloudflareEnvironment,
     ) {
-      await sweepActivity(environment, scheduledTime);
-      await publishActivity(
-        environment,
-        communityConfigOverride ?? communityConfigFromEnvironment(environment),
-      );
+      const config = communityConfigOverride ?? communityConfigFromEnvironment(environment);
+      await sweepActivity(environment, scheduledTime, config.discord.guildId);
+      await publishActivity(environment, config);
     },
     async fetch(
       request: Request,
