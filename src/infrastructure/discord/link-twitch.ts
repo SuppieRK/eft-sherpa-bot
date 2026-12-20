@@ -2,6 +2,7 @@ import type { CommunityConfig } from "../../config/community";
 import { normalizeTwitchLogin } from "../../domain/user-identity";
 import { D1IdentityTransitions } from "../cloudflare/d1-identity-transitions";
 import type { CloudflareEnvironment } from "../cloudflare/environment";
+import { discordReceipt } from "./mutation-lifecycle";
 
 export const DISCORD_LINK_TWITCH_COMMAND = "link-twitch";
 
@@ -26,8 +27,7 @@ export async function beginLink(env: CloudflareEnvironment, actor: string, inter
   const state = crypto.randomUUID();
   const now = Date.now();
   const [, attempt] = await env.DB.batch([
-    env.DB.prepare(`INSERT OR IGNORE INTO event_receipts(platform,delivery_id,event_type,received_at,discord_mutation_status)
-      VALUES(0,?,'link',?,1)`).bind(interactionId, now),
+    discordReceipt(env.DB, interactionId, "link"),
     env.DB.prepare(`INSERT INTO twitch_link_attempts(discord_user_id,state_digest,phase,expires_at)
     SELECT ?,?,'start',? WHERE changes()=1 ON CONFLICT(discord_user_id) DO UPDATE SET state_digest=excluded.state_digest,
       phase='start',browser_digest=NULL,expires_at=excluded.expires_at`).bind(

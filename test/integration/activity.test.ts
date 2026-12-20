@@ -124,7 +124,13 @@ it("releases without changing age or activity, fences old controls and rolls bac
     recipientLimit: 4,
   } as const;
   expect(await repo.changeAssignment(input)).toBe(true);
-  const release = { ...input, action: "release", revision: 1, now: now + 1000 } as const;
+  const release = {
+    ...input,
+    mapId: "woods",
+    action: "release",
+    revision: 1,
+    now: now + 1000,
+  } as const;
   expect(await repo.changeAssignment({ ...release, actor: "other", streamer: false })).toBe(false);
   await db
     .prepare(
@@ -286,7 +292,9 @@ it("isolates a busy person across modes and moves only that person during mixed 
   expect(await db.prepare("SELECT board_visible FROM help_requests WHERE id=3").first()).toEqual({
     board_visible: null,
   });
-  expect(await repo.changeAssignment({ ...input, action: "release", revision: 1 })).toBe(true);
+  expect(
+    await repo.changeAssignment({ ...input, mapId: "woods", action: "release", revision: 1 }),
+  ).toBe(true);
   expect(await db.prepare("SELECT board_visible FROM help_requests WHERE id=2").first()).toEqual({
     board_visible: 1,
   });
@@ -507,6 +515,31 @@ it("updates the activity time on a clean board and drains a burst of expired obs
     .run();
   await createWorker(testCommunityConfig).scheduled({ scheduledTime: now }, env);
   expect(await db.prepare("SELECT count(*) n FROM recent_activity").first("n")).toBe(1);
+});
+
+it("reconciles membership changes and first activity on a linked second source", async () => {
+  await book("viewer");
+  await db
+    .prepare("UPDATE user_mappings SET discord_user_id='viewer',twitch_link_verified_at=?")
+    .bind(now)
+    .run();
+  await db.prepare("INSERT INTO activity_board_messages(game_mode,rendered) VALUES(2,1)").run();
+  await db
+    .prepare("INSERT INTO recent_activity VALUES(0,'viewer',?)")
+    .bind(now + 1)
+    .run();
+  expect(await db.prepare("SELECT version FROM activity_board_messages").first("version")).toBe(2);
+  await db
+    .prepare(
+      "INSERT INTO raid_groups(sort_key,map_id,requester_capacity,automatic_fill,created_at,updated_at) VALUES(987654,'woods',4,0,?,?)",
+    )
+    .bind(now, now)
+    .run();
+  const visible = () => db.prepare("SELECT board_visible v FROM help_requests").first("v");
+  await db.prepare("UPDATE raid_group_members SET group_id=2 WHERE request_id=1").run();
+  expect(await visible()).toBeNull();
+  await db.prepare("UPDATE raid_group_members SET group_id=1 WHERE request_id=1").run();
+  expect(await visible()).toBe(1);
 });
 
 it("restores other recent requests when a conventional review ends in withdrawal", async () => {

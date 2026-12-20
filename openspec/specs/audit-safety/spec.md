@@ -44,12 +44,8 @@ Twitch queue replies SHALL fit 500 characters and retain the primary request pos
 - **THEN** the Discord payload stays within field and message limits without losing goals or notes
 
 ### Requirement: Safe public Discord attachment
-Both Discord request submission and linking SHALL permit self-service attachment to an unlinked Twitch mapping and updates to the same Discord member. Only trusted staff SHALL replace an existing different Discord member. Denial SHALL leave identity and request data unchanged.
+The Worker SHALL require proof of both accounts for self-service linking. A verified identity may replace an unverified manual association. It SHALL NOT displace a different verified pair. Only the streamer can confirm a reset. Every caller retains ownership of bookings from their own platform.
 
-#### Scenario: Public caller attempts replacement
-- **WHEN** a non-staff caller submits another member's linked Twitch login
-- **THEN** the command rejects the replacement and asks for staff help
-
-#### Scenario: Staff correct a link
-- **WHEN** the streamer or a volunteer replaces a Discord member
-- **THEN** the mapping changes and retains existing uniqueness rules
+#### Scenario: An existing verified pair conflicts
+- **WHEN** another Discord account tries to link the same Twitch ID
+- **THEN** the bot refuses the change and keeps all bookings and verified identities intact

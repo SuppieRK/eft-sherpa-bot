@@ -12,6 +12,7 @@ import {
   updateDiscordInteractionResponse,
   updateDiscordMessage,
 } from "./messages";
+import { discordReceipt } from "./mutation-lifecycle";
 
 interface ActivityRow {
   id: number;
@@ -127,7 +128,7 @@ async function page(db: D1Database, board: Board) {
       )
       .join(" UNION ALL ") + order;
   const { results } = await db
-    .prepare(`SELECT r.id,r.map_id,r.created_at,r.objective,r.twitch_login,
+    .prepare(`SELECT r.id,r.map_id,r.created_at,r.objective,coalesce(t.twitch_login,d.twitch_login,r.twitch_login) twitch_login,
     coalesce(r.action_revision,0) revision,r.taken_by_discord_user_id leader,
     iif(r.source_platform=0,r.discord_user_id,t.discord_user_id) contact,
     max(coalesce(discord.last_active_at,0),coalesce(twitch.last_active_at,0),r.created_at) active
@@ -159,10 +160,12 @@ export async function openActivity(
 ) {
   const db = environment.DB;
   const { staffChannelId, guildId } = config.discord;
-  await db
-    .prepare(`INSERT INTO activity_board_messages(game_mode) VALUES (2),(1),(0)
-    ON CONFLICT(game_mode) DO UPDATE SET version=version+1 WHERE version=rendered`)
-    .run();
+  const [receipt] = await db.batch([
+    discordReceipt(db, interaction.interactionId, "activity"),
+    db.prepare(`INSERT INTO activity_board_messages(game_mode) SELECT value FROM json_each('[2,1,0]') WHERE changes()=1
+    ON CONFLICT(game_mode) DO UPDATE SET version=version+1 WHERE version=rendered`),
+  ]);
+  if (!receipt?.meta.changes) return;
   await publishActivity(environment, config);
   const boards = await db
     .prepare(
@@ -270,6 +273,7 @@ export async function navigateActivity(
   mode: number,
   version: number,
   messageId: string,
+  interactionId: string,
 ) {
   const board = await db
     .prepare(
@@ -285,18 +289,20 @@ export async function navigateActivity(
     if (!(direction === 1 ? current.next : current.previous)) return false;
     anchor = current.rows.at(direction === 1 ? -1 : 0);
   }
-  const changed = await db
-    .prepare(`UPDATE activity_board_messages SET direction=?,anchor_map=?,anchor_time=?,anchor_id=?,version=version+1
-    WHERE game_mode=? AND message_id=? AND version=?`)
-    .bind(
-      direction,
-      anchor?.map_id ?? null,
-      anchor?.created_at ?? null,
-      anchor?.id ?? null,
-      mode,
-      messageId,
-      version,
-    )
-    .run();
-  return changed.meta.changes === 1;
+  const [, changed] = await db.batch([
+    discordReceipt(db, interactionId, "activity:page"),
+    db
+      .prepare(`UPDATE activity_board_messages SET direction=?,anchor_map=?,anchor_time=?,anchor_id=?,version=version+1
+    WHERE game_mode=? AND message_id=? AND version=? AND changes()=1`)
+      .bind(
+        direction,
+        anchor?.map_id ?? null,
+        anchor?.created_at ?? null,
+        anchor?.id ?? null,
+        mode,
+        messageId,
+        version,
+      ),
+  ]);
+  return changed?.meta.changes === 1;
 }

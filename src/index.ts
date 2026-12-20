@@ -47,7 +47,10 @@ import {
   DISCORD_LINK_TWITCH_COMMAND,
   verifiedProfile,
 } from "./infrastructure/discord/link-twitch";
-import { executeDiscordMutation } from "./infrastructure/discord/mutation-lifecycle";
+import {
+  discordReceipt,
+  executeDiscordMutation,
+} from "./infrastructure/discord/mutation-lifecycle";
 import { synchronizeCanonicalBoard } from "./infrastructure/discord/raid-messages";
 import {
   buildDiscordRequestCreatedReply,
@@ -349,17 +352,22 @@ async function handleDiscordMessageComponent(
         ],
       );
     }
-    const result =
-      await environment.DB.prepare(`UPDATE user_mappings SET discord_user_id=NULL,discord_display_name=NULL,twitch_link_verified_at=NULL,updated_at=?
-      WHERE twitch_login=? AND discord_user_id=? AND coalesce(twitch_link_verified_at,0)=?`)
-        .bind(dependencies.changedAt.getTime(), login, actor, Number(stamp))
-        .run();
-    if (result.meta.changes)
+    const [, result] = await environment.DB.batch([
+      discordReceipt(environment.DB, interaction.interactionId, "reset"),
+      environment.DB.prepare(`UPDATE user_mappings SET discord_user_id=NULL,discord_display_name=NULL,twitch_link_verified_at=NULL,updated_at=?
+      WHERE twitch_login=? AND discord_user_id=? AND coalesce(twitch_link_verified_at,0)=? AND changes()=1`).bind(
+        dependencies.changedAt.getTime(),
+        login,
+        actor,
+        Number(stamp),
+      ),
+    ]);
+    if (result?.meta.changes)
       dependencies.context.waitUntilTask("discord.reset", (background) =>
         publishActivity(background, communityConfig),
       );
     return discordEphemeralMessage(
-      result.meta.changes
+      result?.meta.changes
         ? "Twitch link reset. Use /link-twitch to reconnect."
         : "Open /users again.",
     );
@@ -376,6 +384,7 @@ async function handleDiscordMessageComponent(
       Number(nav[2]),
       Number(nav[3]),
       interaction.messageId ?? "",
+      interaction.interactionId,
     );
     dependencies.context.waitUntilTask("discord.activity", (environment) =>
       publishActivity(environment, dependencies.communityConfig),
@@ -1023,7 +1032,21 @@ async function handleWorkerRequest(input: {
     input.communityConfigOverride ?? communityConfigFromEnvironment(input.environment);
   const configurationErrors = validateCommunityConfig(communityConfig);
   if (input.request.method === "GET" && new URL(input.request.url).pathname.startsWith("/oauth/")) {
-    return authorize(input.request, input.environment, communityConfig);
+    const response = await authorize(input.request, input.environment, communityConfig);
+    if (response.status === 200)
+      input.context.waitUntilTask("discord.account_link", async (environment) => {
+        await Promise.all([
+          publishActivity(environment, communityConfig),
+          synchronizeCanonicalBoard({
+            environment,
+            communityConfig,
+            context: input.context,
+            changedAt: new Date(),
+            createIfMissing: false,
+          }),
+        ]);
+      });
+    return response;
   }
   const route = workerRoute(input.request, new URL(input.request.url));
   if (route === "health") {

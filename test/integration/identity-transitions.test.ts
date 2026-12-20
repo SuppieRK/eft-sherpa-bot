@@ -185,3 +185,25 @@ it("rolls back the identity merge when request assignment fails", async () => {
     await env.DB.prepare("DROP TRIGGER test_identity_assignment_failure").run();
   }
 });
+
+it.each(paths)(
+  "keeps a verified pair on same-ID rename over a manual mapping through %s",
+  async (path) => {
+    const { repository } = await seedIdentity(true);
+    await env.DB.prepare(
+      "UPDATE user_mappings SET twitch_link_verified_at=? WHERE twitch_login='old_name'",
+    )
+      .bind(originalTime.getTime())
+      .run();
+    await observe(repository, path);
+    expect(
+      await env.DB.prepare(
+        "SELECT twitch_login,discord_user_id,twitch_link_verified_at FROM user_mappings WHERE twitch_user_id='stable-viewer'",
+      ).first(),
+    ).toEqual({
+      twitch_login: "new_name",
+      discord_user_id: "old-discord",
+      twitch_link_verified_at: originalTime.getTime(),
+    });
+  },
+);

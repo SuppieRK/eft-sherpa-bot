@@ -22,7 +22,21 @@ it("preserves a manual link and active raid without treating either as verified 
       "INSERT INTO raid_group_members (group_id,request_id,position,created_at,updated_at) VALUES (1,1,1,1,1)",
     ),
   ]);
+  await db
+    .prepare("INSERT INTO user_mappings(twitch_login,created_at,updated_at) VALUES('fresh',1,1)")
+    .run();
+  await db
+    .prepare(
+      "INSERT INTO help_requests (source_platform,source_delivery_id,twitch_login,discord_user_id,in_game_name,map_id,objective,created_at,updated_at) VALUES (0,'fresh','fresh','fresh','Fresh','woods','Extract',?,?)",
+    )
+    .bind(Date.now() - 1000, Date.now())
+    .run();
   await applyD1Migrations(db, migrations.slice(13, 14));
+  expect(
+    await db
+      .prepare("SELECT board_visible v FROM help_requests WHERE source_delivery_id='fresh'")
+      .first("v"),
+  ).toBe(1);
   expect(
     await db
       .prepare(`SELECT u.discord_user_id, u.twitch_link_verified_at, r.board_visible, r.action_revision,

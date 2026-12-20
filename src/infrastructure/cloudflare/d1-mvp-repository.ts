@@ -94,6 +94,7 @@ interface RaidRow {
   memberState: number | null;
   requestId: number | null;
   twitchLogin: string | null;
+  skipTwitchCall: number;
   inGameName: string | null;
   discordUserId: string | null;
   objective: string | null;
@@ -360,6 +361,7 @@ function memberFromRow(row: RaidRow): StaffBoardMember | undefined {
     id: row.memberId,
     requestId: row.requestId,
     twitchLogin: row.twitchLogin,
+    ...(row.skipTwitchCall ? { skipTwitchCall: true } : {}),
     inGameName: row.inGameName,
     ...(row.discordUserId === null ? {} : { discordUserId: row.discordUserId }),
     objective: row.objective,
@@ -421,6 +423,7 @@ function raidSelectSql(where: string, memberState?: number): string {
                  member.id AS memberId, member.state AS memberState,
                  member.request_id AS requestId,
                  coalesce(stable_mapping.twitch_login, request.twitch_login) AS twitchLogin,
+                 request.source_platform=0 AND stable_mapping.twitch_link_verified_at IS NULL AS skipTwitchCall,
                  request.in_game_name AS inGameName,
                  CASE WHEN request.source_platform=0 THEN request.discord_user_id
                       WHEN stable_mapping.twitch_link_verified_at IS NOT NULL THEN stable_mapping.discord_user_id END AS discordUserId,
@@ -431,7 +434,8 @@ function raidSelectSql(where: string, memberState?: number): string {
            ${memberState === undefined ? "" : `AND member.state = ${memberState}`}
           LEFT JOIN help_requests AS request ON request.id = member.request_id
           LEFT JOIN user_mappings AS stable_mapping
-            ON stable_mapping.twitch_user_id = request.twitch_user_id
+            ON (request.source_platform=1 AND stable_mapping.twitch_user_id=request.twitch_user_id)
+              OR (request.source_platform=0 AND stable_mapping.discord_user_id=request.discord_user_id AND stable_mapping.twitch_link_verified_at IS NOT NULL)
           ${where}
           ORDER BY raid.service_lane, raid.service_key, raid.id, member.position`;
 }
@@ -1281,6 +1285,7 @@ export class D1MvpRepository
 
   async changeAssignment(input: {
     action: "take" | "release" | "complete" | "cancel" | "withdraw";
+    mapId?: string;
     requestId: number;
     revision: number;
     actor: string;
@@ -1319,6 +1324,7 @@ export class D1MvpRepository
       return result.meta.changes > 0;
     }
     if (input.action === "release") {
+      if (!input.mapId) return false;
       const release = this.database
         .prepare(`UPDATE help_requests SET taken_by_discord_user_id=NULL,
         action_revision=coalesce(action_revision,0)+1,updated_at=?,
@@ -1333,7 +1339,11 @@ export class D1MvpRepository
           this.database.prepare(
             "SELECT json(CASE WHEN changes()=1 THEN 'true' ELSE 'stale assignment' END)",
           ),
-          ...this.regroup(requestId, input.recipientLimit, now),
+          ...this.regroup(
+            requestId,
+            this.requesterCapacity(input.mapId, input.recipientLimit),
+            now,
+          ),
           this.boardDirtyStatement(now),
         ]);
         return true;
@@ -1361,7 +1371,7 @@ export class D1MvpRepository
         .prepare(`INSERT INTO raid_groups
         (game_mode,sort_key,map_id,requester_capacity,created_at,updated_at)
         SELECT game_mode,coalesce((SELECT max(sort_key) FROM raid_groups WHERE state IN (0,1)),0)+?,
-          map_id,min(?,CASE map_id WHEN 'icebreaker' THEN 2 ELSE 4 END),?,?
+          map_id,?,?,?
         FROM help_requests r WHERE r.id=? AND NOT EXISTS(SELECT 1 FROM raid_groups g WHERE ${compatible})`)
         .bind(SORT_STEP, recipientLimit, now, now, requestId),
       this.database

@@ -27,11 +27,10 @@ export function renderQueueFacts(facts: QueueFacts, platform: "discord" | "twitc
   const raidName = formatModeMap(facts.caller.gameMode, facts.caller.mapName);
   let primary: string;
   if ("leaderDiscordUserId" in facts.caller) {
-    const leader =
+    primary =
       platform === "discord"
-        ? `<@${facts.caller.leaderDiscordUserId}>`
-        : `Discord user ${facts.caller.leaderDiscordUserId}`;
-    primary = `${raidName} · Your sherpa is ${leader}.`;
+        ? `${raidName} · Your sherpa is <@${facts.caller.leaderDiscordUserId}>.`
+        : `${raidName} · A sherpa has taken your request. Check Discord for details.`;
   } else {
     let ahead: string;
     if (facts.caller.raidsAhead.kind === "more_than") {

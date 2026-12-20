@@ -18,6 +18,7 @@ export interface StaffBoardMember {
   id: number;
   requestId: number;
   twitchLogin: string;
+  skipTwitchCall?: boolean;
   inGameName: string;
   discordUserId?: string;
   objective: string;

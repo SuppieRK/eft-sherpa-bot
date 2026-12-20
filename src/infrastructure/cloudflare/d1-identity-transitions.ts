@@ -12,6 +12,7 @@ export interface UserMappingRow {
   discordDisplayName: string | null;
   inGameName: string | null;
   twitchObservedAt?: number;
+  verifiedAt?: number | null;
 }
 
 interface MappingInput {
@@ -32,7 +33,7 @@ interface IdentityObservation {
 
 const mappingProjection = `twitch_login AS twitchLogin, twitch_user_id AS twitchUserId,
   discord_user_id AS discordUserId, discord_display_name AS discordDisplayName,
-  in_game_name AS inGameName, twitch_observed_at AS twitchObservedAt`;
+  in_game_name AS inGameName, twitch_observed_at AS twitchObservedAt,twitch_link_verified_at AS verifiedAt`;
 
 function isOlderObservation(stable: UserMappingRow | undefined, timestamp: number): boolean {
   return stable !== undefined && Number(stable.twitchObservedAt ?? 0) > timestamp;
@@ -196,8 +197,14 @@ export class D1IdentityTransitions {
     target: UserMappingRow,
   ): D1PreparedStatement[] {
     const { twitchLogin, timestamp } = input;
-    const discordUserId = target.discordUserId ?? stable.discordUserId;
-    const discordDisplayName = target.discordDisplayName ?? stable.discordDisplayName;
+    const discordUserId =
+      stable.verifiedAt != null
+        ? stable.discordUserId
+        : (target.discordUserId ?? stable.discordUserId);
+    const discordDisplayName =
+      stable.verifiedAt != null
+        ? stable.discordDisplayName
+        : (target.discordDisplayName ?? stable.discordDisplayName);
     const inGameName = target.inGameName ?? stable.inGameName;
     return [
       this.database
@@ -205,15 +212,24 @@ export class D1IdentityTransitions {
           `UPDATE user_mappings
              SET twitch_user_id = NULL, discord_user_id = NULL,
                  discord_display_name = NULL, in_game_name = NULL, updated_at = ?
-             WHERE twitch_login = ? AND twitch_user_id = ? AND twitch_observed_at <= ?`,
+             WHERE twitch_login = ? AND twitch_user_id = ? AND twitch_observed_at <= ? AND twitch_link_verified_at IS ?`,
         )
-        .bind(timestamp, stable.twitchLogin, input.twitchUserId, timestamp),
+        .bind(
+          timestamp,
+          stable.twitchLogin,
+          input.twitchUserId,
+          timestamp,
+          stable.verifiedAt ?? null,
+        ),
+      this.database.prepare(
+        "SELECT json(CASE WHEN changes()=1 THEN 'true' ELSE 'identity changed' END)",
+      ),
       this.database
         .prepare(
           `UPDATE user_mappings
              SET twitch_user_id = ?, discord_user_id = ?, discord_display_name = ?,
                  in_game_name = ?, twitch_observed_at = ?, updated_at = max(updated_at, ?)
-             WHERE twitch_login = ? AND twitch_observed_at <= ?`,
+             WHERE twitch_login = ? AND twitch_observed_at <= ? AND twitch_user_id IS NULL`,
         )
         .bind(
           input.twitchUserId,
@@ -225,6 +241,18 @@ export class D1IdentityTransitions {
           twitchLogin,
           timestamp,
         ),
+      this.database.prepare(
+        "SELECT json(CASE WHEN changes()=1 THEN 'true' ELSE 'identity changed' END)",
+      ),
+      ...(stable.verifiedAt == null
+        ? []
+        : [
+            this.database
+              .prepare(
+                "UPDATE user_mappings SET twitch_link_verified_at=? WHERE twitch_user_id=? AND discord_user_id=?",
+              )
+              .bind(stable.verifiedAt, input.twitchUserId, discordUserId),
+          ]),
       this.database
         .prepare(
           `UPDATE help_requests AS request

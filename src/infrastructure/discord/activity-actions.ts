@@ -38,15 +38,19 @@ export async function activityAction(
   if (!Number.isSafeInteger(requestId) || !Number.isSafeInteger(revision))
     return privateReply(stale);
   const row =
-    await environment.DB.prepare(`SELECT r.game_mode,r.map_id,r.twitch_login,r.objective,r.notes,r.in_game_name,
+    await environment.DB.prepare(`SELECT r.game_mode,r.map_id,coalesce(u.twitch_login,r.twitch_login) twitch_login,r.objective,r.notes,r.in_game_name,
+    (r.source_platform=1 OR u.twitch_link_verified_at IS NOT NULL) twitch_contact,
     r.taken_by_discord_user_id leader,b.message_id,
     (SELECT user_id FROM open_request_sources WHERE request_id=r.id AND platform=0 LIMIT 1) contact
     FROM help_requests r JOIN activity_board_messages b USING(game_mode)
+    LEFT JOIN user_mappings u ON (r.source_platform=1 AND u.twitch_user_id=r.twitch_user_id)
+       OR (r.source_platform=0 AND u.discord_user_id=r.discord_user_id AND u.twitch_link_verified_at IS NOT NULL)
     WHERE r.id=? AND coalesce(r.action_revision,0)=? AND r.state IN (0,1)`)
       .bind(requestId, revision)
       .first<{
         map_id: string;
         twitch_login: string;
+        twitch_contact: number;
         objective: string;
         leader: string | null;
         contact: string | null;
@@ -76,7 +80,9 @@ export async function activityAction(
       `Sherpa <@${row.leader}> · EFT ${safeText(row.in_game_name, 130)}`,
       safeText(row.objective, 300),
       safeText(row.notes ?? "", 500),
-      streamer ? "Ping sends to Discord and Twitch." : "Ping sends to Discord.",
+      streamer && row.twitch_contact
+        ? "Ping sends to Discord and Twitch."
+        : "Ping sends to Discord.",
     ]
       .filter(Boolean)
       .join("\n");
@@ -133,12 +139,13 @@ export async function activityAction(
         content: `${row.contact ? `<@${row.contact}>` : safeText(row.twitch_login, 55)} · ${call}`,
         allowed_mentions: { parse: [], users: row.contact ? [row.contact] : [] },
       });
-      const twitch = streamer
-        ? sendTwitchChatMessage(background, communityConfig.twitch, {
-            broadcasterId: communityConfig.twitch.broadcasterUserId,
-            message: `@${row.twitch_login} Your sherpa (Discord ${row.leader}) is ready for ${map}. Check Discord.`,
-          })
-        : undefined;
+      const twitch =
+        streamer && row.twitch_contact
+          ? sendTwitchChatMessage(background, communityConfig.twitch, {
+              broadcasterId: communityConfig.twitch.broadcasterUserId,
+              message: `@${row.twitch_login} Your sherpa is ready for ${map}. Check Discord.`,
+            })
+          : undefined;
       const outcomes = await Promise.allSettled(twitch ? [discord, twitch] : [discord]);
       const status = outcomes
         .map(
@@ -169,6 +176,7 @@ export async function activityAction(
     () =>
       repository.changeAssignment({
         action: verb,
+        mapId: row.map_id,
         requestId,
         revision,
         actor,

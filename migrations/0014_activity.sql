@@ -55,6 +55,10 @@ WHERE u.twitch_link_verified_at IS NOT NULL AND r.state IN (0,1);
 
 CREATE TRIGGER activity_arrival AFTER INSERT ON recent_activity
 BEGIN
+  UPDATE activity_board_messages SET version=version+1
+    WHERE version=rendered AND game_mode IN (SELECT game_mode FROM help_requests
+      WHERE board_visible=1 AND taken_by_discord_user_id IS NULL AND id IN (
+        SELECT request_id FROM open_request_sources WHERE platform=NEW.platform AND user_id=NEW.user_id));
   UPDATE help_requests SET board_visible=1
   WHERE id IN (SELECT request_id FROM open_request_sources
                WHERE platform=NEW.platform AND user_id=NEW.user_id)
@@ -260,3 +264,42 @@ WHEN NEW.state=0 AND EXISTS(SELECT 1 FROM help_requests WHERE state=1 AND taken_
 BEGIN
   SELECT RAISE(ABORT,'requester taken');
 END;
+
+CREATE TRIGGER activity_member_arrived AFTER INSERT ON raid_group_members
+WHEN NEW.state=0 AND EXISTS(SELECT 1 FROM recent_activity)
+BEGIN
+  UPDATE help_requests SET board_visible=NULL,action_revision=coalesce(action_revision,0)+1
+  WHERE EXISTS (SELECT 1 FROM raid_groups WHERE id=NEW.group_id AND
+    (automatic_fill=0 OR state=1 OR leader_discord_user_id IS NOT NULL OR staff_message_id IS NOT NULL))
+    AND id IN (SELECT related_id FROM related_open_requests WHERE request_id=NEW.request_id)
+    AND board_visible=1 AND taken_by_discord_user_id IS NULL;
+  UPDATE help_requests SET board_visible=1
+  WHERE id IN (SELECT related_id FROM related_open_requests WHERE request_id=NEW.request_id)
+    AND board_visible IS NULL AND EXISTS (SELECT 1 FROM open_request_sources s JOIN recent_activity a USING(platform,user_id)
+      WHERE s.request_id=help_requests.id AND a.last_active_at>NEW.updated_at-2700000)
+    AND NOT EXISTS(SELECT 1 FROM unavailable_requesters WHERE request_id=help_requests.id);
+END;
+
+CREATE TRIGGER activity_member_moved AFTER UPDATE OF group_id ON raid_group_members
+WHEN NEW.state=0 AND EXISTS(SELECT 1 FROM recent_activity)
+BEGIN
+  UPDATE help_requests SET board_visible=NULL,action_revision=coalesce(action_revision,0)+1
+  WHERE EXISTS (SELECT 1 FROM raid_groups WHERE id=NEW.group_id AND
+    (automatic_fill=0 OR state=1 OR leader_discord_user_id IS NOT NULL OR staff_message_id IS NOT NULL))
+    AND id IN (SELECT related_id FROM related_open_requests WHERE request_id=NEW.request_id)
+    AND board_visible=1 AND taken_by_discord_user_id IS NULL;
+  UPDATE help_requests SET board_visible=1
+  WHERE id IN (SELECT related_id FROM related_open_requests WHERE request_id=NEW.request_id)
+    AND board_visible IS NULL AND EXISTS (SELECT 1 FROM open_request_sources s JOIN recent_activity a USING(platform,user_id)
+      WHERE s.request_id=help_requests.id AND a.last_active_at>NEW.updated_at-2700000)
+    AND NOT EXISTS(SELECT 1 FROM unavailable_requesters WHERE request_id=help_requests.id);
+END;
+
+-- Bound the one-time backfill to the latest 1,000 bookings. Manual links do not supply a second source.
+INSERT INTO recent_activity(platform,user_id,last_active_at)
+SELECT source_platform,owner,max(created_at) FROM (
+  SELECT state,source_platform,iif(source_platform=0,discord_user_id,twitch_user_id) owner,created_at
+  FROM help_requests ORDER BY id DESC LIMIT 1000
+) WHERE owner IS NOT NULL AND state IN (0,1)
+  AND created_at BETWEEN unixepoch('now')*1000-2699999 AND unixepoch('now')*1000+999
+GROUP BY source_platform,owner;

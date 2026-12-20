@@ -115,7 +115,10 @@ async function sendRaidCalls(
     .filter((member) => member.discordUserId === undefined)
     .map((member) => `@${member.twitchLogin}`);
   const discordMentions = [...uniqueUsers.map((id) => `<@${id}>`), ...unlinkedNames].join(" ");
-  const twitchMentions = raid.members.map((member) => `@${member.twitchLogin}`).join(" ");
+  const twitchMentions = raid.members
+    .filter((member) => !member.skipTwitchCall)
+    .map((member) => `@${member.twitchLogin}`)
+    .join(" ");
   const startedAt = raid.startedAt;
   if (startedAt === undefined) {
     throw new RepositoryInvariantError("The active raid start time is missing.");
@@ -160,7 +163,7 @@ async function sendRaidCalls(
       {
         broadcasterId: communityConfig.twitch.broadcasterUserId,
         message: appendRaidBringSuffix(
-          `Starting ${raidName}: ${twitchMentions}. Check Discord for details.`,
+          `Starting ${raidName}${twitchMentions ? ": " + twitchMentions : ""}. Check Discord for details.`,
           resolvedMap,
         ),
       },

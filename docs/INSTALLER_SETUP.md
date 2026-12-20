@@ -162,7 +162,7 @@ The technical installer must complete these steps before the first deployment wi
 3. In Twitch Developer Console, open **Applications** and **Manage**. Add the origin followed by `/oauth/twitch` to the redirect URLs. Keep the existing URLs. Save the change.
 4. Give the bot **View Channel** and **Read Message History** in the channels you select. Keep the staff channel private. Tell members which channels count for activity. The Worker needs no Gateway connection or Message Content intent.
 5. Check the two client secrets in the production environment. Keep Worker invocation logs off to exclude callback URLs. The bot uses each grant once. It stores the verified IDs and discards the access tokens.
-6. Record a D1 Time Travel bookmark and the open request and raid counts. Apply the numbered migrations in order. Check that the counts stay the same. Existing manual links need verification before Discord booking.
+6. Record a D1 Time Travel bookmark and the open request and raid counts. Apply the numbered migrations in order. Check that the counts stay the same. Existing manual links need verification before Discord booking. The migration checks the latest 1,000 bookings. It uses only open requests from the last 45 minutes for initial activity.
 
 Every five minutes the Worker reads up to 100 recent messages per selected channel. With `*`, it discovers text, announcement, voice and stage channels and accessible active threads. It checks up to 36 channels per run and rotates through larger lists. It can miss older messages in busy channels. It stores only the latest activity time and source ID for open requesters. Messages from bots and webhooks do not count.
 

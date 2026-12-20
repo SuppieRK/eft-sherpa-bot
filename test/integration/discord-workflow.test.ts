@@ -3800,6 +3800,9 @@ it("activity list opens three staff messages with ten grouped rows and no duplic
   expect(payload).toContain(":R>");
   expect(payload).toContain("Next");
   expect(JSON.stringify(completion).match(/discord.com\/channels/g)).toHaveLength(3);
+  const sent = outbound.length;
+  await activityInteraction("open");
+  expect(outbound).toHaveLength(sent);
   await activityInteraction("again");
   expect(outbound.filter((call) => call.method === "POST")).toHaveLength(3);
 });
@@ -4088,6 +4091,11 @@ it("activity list reset requires streamer confirmation and revokes pending callb
   await activityInteraction("confirm", confirm, streamer);
   expect(
     await env.DB.prepare(
+      "SELECT discord_mutation_status status FROM event_receipts WHERE delivery_id='confirm'",
+    ).first("status"),
+  ).toBe(1);
+  expect(
+    await env.DB.prepare(
       "SELECT twitch_link_verified_at,discord_user_id FROM user_mappings",
     ).first(),
   ).toEqual({ twitch_link_verified_at: null, discord_user_id: null });
@@ -4109,4 +4117,30 @@ it("activity list reconciles deleted messages and cleans up posts on a failed sa
   await env.DB.prepare("DROP TRIGGER reject_board").run();
   await activityInteraction("recover");
   expect(await query.first("message_id")).not.toBe(id);
+});
+
+it("activity list streamer Ping skips a revoked Twitch contact on a Discord booking", async () => {
+  const repo = new D1MvpRepository(env.DB);
+  await createRepositoryRequest(repo, 1);
+  await env.DB.prepare("UPDATE help_requests SET source_platform=0,discord_user_id='viewer'").run();
+  await env.DB.prepare("INSERT INTO recent_activity VALUES(0,'viewer',?)").bind(Date.now()).run();
+  await env.DB.prepare(
+    "UPDATE user_mappings SET discord_user_id='viewer',twitch_link_verified_at=1",
+  ).run();
+  await env.DB.prepare("UPDATE user_mappings SET discord_user_id=NULL").run();
+  expect((await repo.getRaid(1))?.members[0]?.skipTwitchCall).toBe(true);
+  await activityInteraction("open");
+  const board =
+    (await env.DB.prepare(
+      "SELECT message_id id FROM activity_board_messages WHERE game_mode=2",
+    ).first<string>("id")) ?? "";
+  const first = outbound.find((c) => JSON.stringify(c.body).includes("PvE"))?.body;
+  const actor = config.discord.streamerUserId;
+  await activityInteraction("take", activityButton(first, "Take"), actor, board);
+  const manage = activityButton(
+    outbound.findLast((c) => c.url.endsWith("/" + board))?.body,
+    "Manage",
+  );
+  const panel = await (await activityInteraction("manage", manage, actor, board)).json();
+  expect(JSON.stringify(panel)).toContain("Ping sends to Discord.");
 });
