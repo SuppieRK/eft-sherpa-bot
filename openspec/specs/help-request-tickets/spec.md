@@ -56,6 +56,12 @@ The database SHALL enforce at most one waiting or planned request per stable Twi
 #### Scenario: Active mode and map are requested again
 - **WHEN** the same stable Twitch user requests an active mode-and-map pair again under the same or a different login
 - **THEN** the existing request and queue order remain unchanged
+- **AND** the reply identifies the mode and map, states that no new request was created and the original goal and place are unchanged, and directs the viewer to the queue command
+- **AND** a new Discord submission counts as viewer activity and shows the original booking date privately
+
+#### Scenario: An existing request belongs to a frozen or reserved plan
+- **WHEN** a viewer submits a new Discord request for the same mode and map as a booking in a planned raid with automatic filling off or a reserved leader and no open review
+- **THEN** the private reply explains why that booking stays off the activity list and the planned membership is preserved
 
 #### Scenario: Twitch login changes before queue lookup
 - **WHEN** Twitch authenticates the same stable user ID with a new login after that user created an active request

@@ -30,7 +30,13 @@ export interface CreateHelpRequest {
 export type CreateHelpRequestOutcome =
   | { outcome: "created"; queueChanged: true; request: HelpRequestRecord }
   | { outcome: "duplicate_delivery"; queueChanged: boolean; request: HelpRequestRecord }
-  | { outcome: "already_active"; queueChanged: false; request: HelpRequestRecord };
+  | {
+      outcome: "already_active";
+      queueChanged: false;
+      request: HelpRequestRecord;
+      createdAt: number;
+      protectedPlan: boolean;
+    };
 
 export interface UserMapping {
   twitchLogin: string;

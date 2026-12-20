@@ -384,7 +384,7 @@ function operationDefinitions(input: {
           ),
           async verify(response) {
             expect(response.status).toBe(200);
-            expect(await responseText(response)).toContain("already queued");
+            expect(await responseText(response)).toContain("No new request was created");
           },
         };
       },
@@ -647,7 +647,7 @@ function operationDefinitions(input: {
           }),
           verify(response) {
             expect(response.status).toBe(204);
-            expect(twitchCalls.at(-1)?.body).toContain("already queued");
+            expect(twitchCalls.at(-1)?.body).toContain("No new request was created");
           },
         };
       },

@@ -23,6 +23,10 @@ The form asks for an Escape from Tarkov name, a map, a goal, and optional notes.
 
 The bot groups requests only when the mode and map are the same. One viewer can have one active request for each mode and map. Queue position is for the selected mode. The raids-ahead value uses the same service order as the staff board.
 
+If you request the same mode and map again, the bot keeps your original goal and queue position. Discord shows the date of the first request. Use `/queue` in Discord or `!queue` in Twitch to check it. If the raid has a reserved leader or automatic filling is off, staff can find the request on the raid board. It stays off the activity list.
+
+**Warning** — If you confirm `/cancel`, you lose your place. To replace a request, cancel only that mode and map. Then use `/request` again.
+
 ## Activity lists
 
 Use `/activity` in the private staff channel. The messages and links show **PvE**, **PvP Seasonal**, then **PvP**. Use this command again to get current links after an upgrade or a message replacement. Each map has a separate heading. A full page shows eight to ten requests. More maps leave less space for requests. **Previous** and **Next** change the page for all staff. **Refresh** returns to the first page. Automatic edits keep your place.

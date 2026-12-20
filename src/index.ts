@@ -57,8 +57,8 @@ import {
 } from "./infrastructure/discord/mutation-lifecycle";
 import { synchronizeCanonicalBoard } from "./infrastructure/discord/raid-messages";
 import {
-  buildDiscordRequestCreatedReply,
   buildDiscordRequestModal,
+  buildDiscordRequestReply,
   buildDiscordRequestValidationReply,
   DISCORD_REQUEST_COMMAND,
   DISCORD_REQUEST_MODAL_V2_PREFIX,
@@ -484,10 +484,12 @@ async function handleDiscordRequestModal(
     recipientLimit: communityConfig.policies.recipientLimit,
     observedAt: changedAt,
   });
-  if (created.queueChanged) {
+  if (created.queueChanged || created.outcome === "already_active") {
     context.waitUntilTask("discord.activity", (background) =>
       publishActivity(background, communityConfig),
     );
+  }
+  if (created.queueChanged) {
     context.waitUntilTask("discord.board_drain", async (backgroundEnvironment) => {
       await synchronizeCanonicalBoard({
         environment: backgroundEnvironment,
@@ -500,7 +502,7 @@ async function handleDiscordRequestModal(
   }
   const mapName = resolveTarkovMap(validation.value.mapId)?.name ?? validation.value.mapId;
   return discordEphemeralMessage(
-    buildDiscordRequestCreatedReply(validation.value.gameMode, mapName, created.outcome),
+    buildDiscordRequestReply(validation.value.gameMode, mapName, created),
   );
 }
 
@@ -596,7 +598,7 @@ async function buildTwitchPublicReply(
     return {
       replyText:
         (result.outcome === "already_active"
-          ? `You are already queued for ${raidName}. Use !queue to check it.`
+          ? `You already have an open request for ${raidName}. No new request was created. Your original goal and place are unchanged. Use !queue to check it.`
           : `You are queued for ${raidName}. Use !queue to check it.`) +
         (result.request.needsDiscordLink
           ? " Use /link-twitch in Discord so sherpas can reach you."

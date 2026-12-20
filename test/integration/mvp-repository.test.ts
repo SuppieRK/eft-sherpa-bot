@@ -195,10 +195,11 @@ describe("schedule-independent raid ordering", () => {
         `SELECT
            (SELECT count(*) FROM user_mappings WHERE twitch_login = 'atomic_failure') AS mappings,
            (SELECT count(*) FROM help_requests WHERE source_delivery_id = 'atomic-failure') AS requests,
+           (SELECT count(*) FROM recent_activity) AS activity,
            (SELECT count(*) FROM raid_groups) AS raids,
            (SELECT count(*) FROM raid_group_members) AS memberships`,
       ).first(),
-    ).resolves.toEqual({ mappings: 0, requests: 0, raids: 0, memberships: 0 });
+    ).resolves.toEqual({ mappings: 0, requests: 0, activity: 0, raids: 0, memberships: 0 });
   });
 
   it("serializes concurrent intake into exact-capacity raids with contiguous positions", async () => {

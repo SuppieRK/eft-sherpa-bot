@@ -339,7 +339,7 @@ describe("Twitch private-pilot commands", () => {
     expect(requestBody(twitchFetch.mock.calls[0]?.[1]?.body)).toContain("queued for PvE · Customs");
     expect(requestBody(twitchFetch.mock.calls[0]?.[1]?.body)).toContain("/link-twitch");
     expect(requestBody(twitchFetch.mock.calls[1]?.[1]?.body)).toContain(
-      "already queued for PvE · Customs",
+      "already have an open request for PvE · Customs. No new request was created. Your original goal and place are unchanged.",
     );
     expect(
       await env.DB.prepare(
@@ -415,7 +415,7 @@ describe("Twitch private-pilot commands", () => {
 
     expect(requestBody(twitchFetch.mock.calls[1]?.[1]?.body)).toContain("1st in the PvE queue");
     expect(requestBody(twitchFetch.mock.calls[2]?.[1]?.body)).toContain(
-      "already queued for PvE · Customs",
+      "already have an open request for PvE · Customs",
     );
     await expect(
       env.DB.prepare(

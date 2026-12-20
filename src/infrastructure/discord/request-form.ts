@@ -6,6 +6,7 @@ import {
   supportedMapChoices,
   validateRequestForm,
 } from "../../domain/help-request";
+import type { CreateHelpRequestOutcome } from "../../domain/sherpa-repository";
 
 export const DISCORD_REQUEST_COMMAND = "request";
 export const DISCORD_REQUEST_MODAL_ID = "request:create:v1";
@@ -156,13 +157,21 @@ export function buildDiscordRequestValidationReply(validation: RequestFormValida
   return `Please fix this request:\n${issueList}`;
 }
 
-export function buildDiscordRequestCreatedReply(
+export function buildDiscordRequestReply(
   gameMode: GameMode,
   mapName: string,
-  outcome: "created" | "duplicate_delivery" | "already_active",
+  result: CreateHelpRequestOutcome,
 ): string {
   const raidName = formatModeMap(gameMode, mapName);
-  return outcome === "already_active"
-    ? `You are already queued for ${raidName}. Use \`/queue\` to check it.`
-    : `Your help request for ${raidName} is in the queue. Use \`/queue\` to check it.`;
+  if (result.outcome !== "already_active") {
+    return `Your help request for ${raidName} is in the queue. Use \`/queue\` to check it.`;
+  }
+  return [
+    `**You already have an open request for ${raidName}.**`,
+    `You submitted it on <t:${Math.floor(result.createdAt / 1000)}:D>. No new request was created. Your original goal and place are unchanged.`,
+    ...(result.protectedPlan
+      ? ["Your spot is reserved in a planned raid, so this request stays off the activity list."]
+      : []),
+    "Use `/queue` to check your request or `/cancel` to withdraw it.",
+  ].join("\n");
 }

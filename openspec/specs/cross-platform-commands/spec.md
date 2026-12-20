@@ -79,6 +79,7 @@ The system SHALL verify platform signatures and a ten-minute timestamp window be
 #### Scenario: Discord request modal repeats
 - **WHEN** Discord repeats the same valid request-modal delivery
 - **THEN** source-delivery uniqueness returns the existing request without a separate Discord receipt or duplicate queue state
+- **AND** the bot repeats the original success confirmation without renewing activity, distinct from a new submission for an open booking
 
 #### Scenario: Discord mutation fails after it is claimed
 - **WHEN** a guarded Discord mutation fails before its durable state commits

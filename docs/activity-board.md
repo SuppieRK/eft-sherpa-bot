@@ -15,4 +15,6 @@ Keep one Worker, one D1 database and the existing grouping algorithm. Add three 
 
 ## Verification tasks
 
+Submit a second request for the same mode and map with a different goal. Check that the reply identifies the existing booking and that its goal, membership and queue position stay the same. In Discord, check the original date. A new submission renews activity for eligible bookings. A frozen or reserved booking stays off the list and the private reply explains why. Replay the original interaction ID and check that the original confirmation returns.
+
 Use signed Worker requests, mocked provider calls, local D1 migrations and transactions, Discord payload and deployment tests, and all four benchmark scales. Check that two consecutive one-minute polls cover 72 channels in two groups of 36 and that idle activity expires after 60 minutes. Verify authorization failures, stale versions, overlap, rollbacks and delivery recovery. Check the last available slot with concurrent Take actions. Verify the one-hour cutoff, command timestamps, the four-person limit and migration of earlier assignments. Verify 8, 9 and 10 rows, page round trips, overlapping refreshes and failed cross-mode edits. Check live rendering and authorization separately on DEV after CI.

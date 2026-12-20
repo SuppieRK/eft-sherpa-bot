@@ -131,6 +131,7 @@ function requestModal(
   gameMode: "pvp-seasonal" | "pvp" | "pve" = "pve",
   legacy = false,
   mapId = "customs",
+  objective = "Complete a task",
 ) {
   const text = (customId: string, value: string) => ({
     type: 18,
@@ -145,7 +146,7 @@ function requestModal(
         text("request:twitch-name", "TwitchViewer"),
         text("request:in-game-name", "Helpful PMC"),
         { type: 18, component: { type: 3, custom_id: "request:map", values: [mapId] } },
-        text("request:objective", "Complete a task"),
+        text("request:objective", objective),
         text("request:notes", "Bring markers"),
       ],
     },
@@ -397,6 +398,72 @@ describe("Discord progressive raid workflow", () => {
       ).first(),
     ).resolves.toEqual({ count: 1 });
   });
+
+  async function submitLab(id: string, goal: string) {
+    const ctx = createExecutionContext();
+    const response = await worker.fetch(
+      await signedRequest(requestModal(id, "pve", false, "the-lab", goal)),
+      testEnvironment,
+      ctx,
+    );
+    await waitOnExecutionContext(ctx);
+    return (await response.json<{ data: { content: string; flags: number } }>()).data;
+  }
+
+  it("confirms only one of two simultaneous submissions for the same mode and map", async () => {
+    const replies = await Promise.all([
+      submitLab("first", "First goal"),
+      submitLab("second", "Second goal"),
+    ]);
+    expect(replies.map((reply) => reply.content)).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("is in the queue"),
+        expect.stringContaining("No new request was created"),
+      ]),
+    );
+    expect(
+      await env.DB.prepare("SELECT count(*) AS total FROM raid_group_members WHERE state=0").first(
+        "total",
+      ),
+    ).toBe(1);
+  });
+
+  it.each(["automatic", "frozen", "reserved"])(
+    "explains a second Lab submission and preserves the %s booking",
+    async (plan) => {
+      expect((await submitLab("first-lab", "Original goal")).content).toContain("is in the queue");
+      const booking = env.DB.prepare(
+        `SELECT r.id, r.created_at, r.objective, m.group_id, m.position FROM help_requests r
+       JOIN raid_group_members m ON m.request_id=r.id AND m.state=0`,
+      );
+      const original = (await booking.all<{ created_at: number }>()).results;
+      expect(original).toHaveLength(1);
+      if (plan === "frozen") await env.DB.prepare("UPDATE raid_groups SET automatic_fill=0").run();
+      if (plan === "reserved")
+        await env.DB.prepare(
+          "UPDATE raid_groups SET leader_discord_user_id='leader',leader_type=1",
+        ).run();
+      await env.DB.prepare("DELETE FROM recent_activity").run();
+      expect((await submitLab("first-lab", "Original goal")).content).toContain("is in the queue");
+      expect(await env.DB.prepare("SELECT count(*) FROM recent_activity").first("count(*)")).toBe(
+        0,
+      );
+
+      const data = await submitLab("second-lab", "Replacement goal");
+      expect(data.flags).toBe(64);
+      expect(data.content).toContain("**You already have an open request for PvE · The Lab.**");
+      expect(data.content).toContain(
+        "No new request was created. Your original goal and place are unchanged.",
+      );
+      expect(data.content).toContain("Use `/queue`");
+      expect(data.content).toContain(`<t:${Math.floor(Number(original[0]?.created_at) / 1000)}:D>`);
+      expect(data.content.includes("planned raid")).toBe(plan !== "automatic");
+      expect((await booking.all()).results).toEqual(original);
+      expect(
+        await env.DB.prepare("SELECT board_visible FROM help_requests").first("board_visible"),
+      ).toBe(plan === "automatic" ? 1 : null);
+    },
+  );
 
   it("accepts a legacy request modal as PvE", async () => {
     const response = await worker.fetch(

@@ -65,6 +65,8 @@ interface RequestRow {
 }
 
 interface SelectedRequestRow extends RequestRow {
+  createdAt: number;
+  protectedPlan?: number;
   linked: number;
   reference: string;
   queueSequence: number;
@@ -743,13 +745,18 @@ export class D1MvpRepository
         ),
       this.database
         .prepare(`INSERT INTO recent_activity(platform,user_id,last_active_at)
-        SELECT ?1,?2,?3 WHERE changes()=1 AND ?2 IS NOT NULL
+        SELECT ?1,?2,?3 WHERE ?2 IS NOT NULL AND (changes()=1 OR (
+          ?1=0 AND NOT EXISTS (
+            SELECT 1 FROM help_requests WHERE source_platform=0 AND source_delivery_id=?4
+          )
+        ))
         ON CONFLICT(platform,user_id) DO UPDATE SET last_active_at=excluded.last_active_at
         WHERE last_active_at<=excluded.last_active_at`)
         .bind(
           platform,
           (platform === 0 ? input.discordUserId : input.twitchUserId) ?? null,
           timestamp,
+          input.sourceDeliveryId,
         ),
       this.database
         .prepare(
@@ -833,7 +840,7 @@ export class D1MvpRepository
         )
         .bind(timestamp, timestamp, platform, input.sourceDeliveryId),
     );
-    const requestFields = `${requestProjection()}, source_platform AS sourcePlatform,
+    const requestFields = `${requestProjection()}, created_at AS createdAt, source_platform AS sourcePlatform,
       source_delivery_id AS sourceDeliveryId${
         platform === 1
           ? `,
@@ -851,30 +858,54 @@ export class D1MvpRepository
         )
         .bind(platform, input.sourceDeliveryId),
     );
+    const existingFields =
+      platform === 1
+        ? requestFields
+        : `${requestFields},
+      CASE WHEN board_visible IS NULL THEN EXISTS (
+        SELECT 1 FROM raid_group_members m JOIN raid_groups g ON g.id=m.group_id
+        WHERE m.request_id=help_requests.id AND m.state=0 AND g.state=0
+          AND g.staff_message_id IS NULL AND (g.automatic_fill=0 OR g.leader_discord_user_id IS NOT NULL)
+      ) END AS protectedPlan`;
     const stableSelectedIndex = statements.length;
     statements.push(
       this.database
         .prepare(
-          `SELECT ${requestFields}
+          `SELECT ${existingFields}
            FROM help_requests
            WHERE twitch_user_id = coalesce(?, (
                    SELECT twitch_user_id FROM user_mappings WHERE twitch_login = ?
                  ))
              AND game_mode = ? AND map_id = ? AND state IN (0, 1)
+             AND NOT (source_platform = ? AND source_delivery_id = ?)
            ORDER BY id LIMIT 1`,
         )
-        .bind(input.twitchUserId ?? null, twitchLogin, gameModeCode(input.gameMode), input.mapId),
+        .bind(
+          input.twitchUserId ?? null,
+          twitchLogin,
+          gameModeCode(input.gameMode),
+          input.mapId,
+          platform,
+          input.sourceDeliveryId,
+        ),
     );
     const loginSelectedIndex = statements.length;
     statements.push(
       this.database
         .prepare(
-          `SELECT ${requestFields}
+          `SELECT ${existingFields}
            FROM help_requests
            WHERE twitch_login = ? AND game_mode = ? AND map_id = ? AND state IN (0, 1)
+             AND NOT (source_platform = ? AND source_delivery_id = ?)
            ORDER BY id LIMIT 1`,
         )
-        .bind(twitchLogin, gameModeCode(input.gameMode), input.mapId),
+        .bind(
+          twitchLogin,
+          gameModeCode(input.gameMode),
+          input.mapId,
+          platform,
+          input.sourceDeliveryId,
+        ),
     );
     const results = await this.database.batch(statements).catch(rethrowDiscordAttachmentConflict);
     const request = (results[deliverySelectedIndex]?.results[0] ??
@@ -897,7 +928,13 @@ export class D1MvpRepository
     ) {
       return { outcome: "duplicate_delivery", queueChanged, request: record };
     }
-    return { outcome: "already_active", queueChanged: false, request: record };
+    return {
+      outcome: "already_active",
+      queueChanged: false,
+      request: record,
+      createdAt: request.createdAt,
+      protectedPlan: request.protectedPlan === 1,
+    };
   }
 
   async getQueueFacts(caller: QueueCaller): Promise<QueueFacts> {
