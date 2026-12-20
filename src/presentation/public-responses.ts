@@ -30,7 +30,7 @@ export function renderQueueFacts(facts: QueueFacts, platform: "discord" | "twitc
     primary =
       platform === "discord"
         ? `${raidName} · Your sherpa is <@${facts.caller.leaderDiscordUserId}>.`
-        : `${raidName} · A sherpa has taken your request. Check Discord for details.`;
+        : `${raidName} · ${facts.caller.leaderLogin ?? "A sherpa"} has taken your request. Check Discord for details.`;
   } else {
     let ahead: string;
     if (facts.caller.raidsAhead.kind === "more_than") {

@@ -41,6 +41,7 @@ export async function activityAction(
     await environment.DB.prepare(`SELECT r.game_mode,r.map_id,coalesce(u.twitch_login,r.twitch_login) twitch_login,r.objective,r.notes,r.in_game_name,
     (r.source_platform=1 OR u.twitch_link_verified_at IS NOT NULL) twitch_contact,
     r.taken_by_discord_user_id leader,b.message_id,
+    (SELECT twitch_login FROM user_mappings WHERE discord_user_id=r.taken_by_discord_user_id AND twitch_link_verified_at IS NOT NULL) leader_login,
     (SELECT user_id FROM open_request_sources WHERE request_id=r.id AND platform=0 LIMIT 1) contact
     FROM help_requests r JOIN activity_board_messages b USING(game_mode)
     LEFT JOIN user_mappings u ON (r.source_platform=1 AND u.twitch_user_id=r.twitch_user_id)
@@ -53,6 +54,7 @@ export async function activityAction(
         twitch_contact: number;
         objective: string;
         leader: string | null;
+        leader_login: string | null;
         contact: string | null;
         game_mode: number;
         message_id: string;
@@ -143,7 +145,7 @@ export async function activityAction(
         streamer && row.twitch_contact
           ? sendTwitchChatMessage(background, communityConfig.twitch, {
               broadcasterId: communityConfig.twitch.broadcasterUserId,
-              message: `@${row.twitch_login} Your sherpa is ready for ${map}. Check Discord.`,
+              message: `@${row.twitch_login} ${row.leader_login ?? "Your sherpa"} is ready for ${map}. Check Discord.`,
             })
           : undefined;
       const outcomes = await Promise.allSettled(twitch ? [discord, twitch] : [discord]);

@@ -9,7 +9,7 @@ Discord SHALL expose `/request` with a required game-mode choice and `/queue` an
 
 #### Scenario: Queue is checked on either platform
 - **WHEN** `/queue` or `!queue` is invoked
-- **THEN** the reply reports the assigned leader or the next mode-scoped position and lists the other open requests
+- **THEN** the reply reports the assignment or next mode-scoped position and lists the other open requests. Discord identifies the leader. Twitch uses a verified leader login when available and otherwise directs the viewer to Discord
 
 #### Scenario: Caller has no request
 - **WHEN** a caller without an active request checks queue

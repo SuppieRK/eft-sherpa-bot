@@ -197,6 +197,7 @@ interface MaterializedAssignment {
 }
 
 interface QueueSelectionRow {
+  leaderLogin: string | null;
   leaderDiscordUserId: string | null;
   gameMode: GameMode;
   requestId: number;
@@ -902,6 +903,7 @@ export class D1MvpRepository
     const { results: bookings } = await this.database
       .prepare(`
       SELECT r.id AS requestId,r.map_id AS mapId, r.taken_by_discord_user_id AS leaderDiscordUserId,
+        CASE WHEN r.taken_by_discord_user_id IS NOT NULL THEN (SELECT twitch_login FROM user_mappings WHERE discord_user_id=r.taken_by_discord_user_id AND twitch_link_verified_at IS NOT NULL) END AS leaderLogin,
         CASE r.game_mode WHEN 0 THEN 'pvp-seasonal' WHEN 1 THEN 'pvp' ELSE 'pve' END AS gameMode,
         g.id AS groupId,g.service_lane AS serviceLane,g.service_key AS serviceKey,
         (SELECT count(*) FROM raid_group_members earlier WHERE earlier.group_id=g.id
@@ -925,7 +927,13 @@ export class D1MvpRepository
         ),
     };
     if (selected.leaderDiscordUserId !== null)
-      return { caller: { ...common, leaderDiscordUserId: selected.leaderDiscordUserId } };
+      return {
+        caller: {
+          ...common,
+          leaderDiscordUserId: selected.leaderDiscordUserId,
+          ...(selected.leaderLogin ? { leaderLogin: selected.leaderLogin } : {}),
+        },
+      };
     if (selected.groupId === null) return {};
     const prefix = "(service_lane, service_key, id) < (?, ?, ?)";
     const results = await this.database.batch([

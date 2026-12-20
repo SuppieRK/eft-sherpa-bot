@@ -29,11 +29,11 @@ Use `/activity` in the private staff channel. Open the link for your mode. Each 
 
 The bot looks for a booking or chat activity in the last 45 minutes. This does not guarantee that the viewer can join. The bot checks the latest 100 messages in each selected Discord channel every five minutes. It can miss messages in a busy channel. The list also uses Twitch chat. A verified link combines both sources.
 
-Select **Take** to lead one requester. This action is silent. You can take more than one person. Only the streamer can take a Twitch-only request. Assigned requests stay visible. The viewer sees the leader in `/queue` and `!queue`.
+Select **Take** to lead one requester. This action is silent. You can take more than one person. Only the streamer can take a Twitch-only request. Assigned requests stay visible. `/queue` shows the leader. On Twitch, `!queue` and Ping show the leader’s verified Twitch name when available. Otherwise, check Discord for the leader.
 
 Select **Manage** to see private details.
 
-- **Ping** calls the viewer in the request channel. A streamer also calls Twitch. Check the delivery result. Open **Manage** again to send another call.
+- **Ping** calls the viewer in the request channel. A streamer also calls Twitch if the requester has a current Twitch contact. Check the delivery result. Open **Manage** again to send another call.
 - **Release** removes the leader and restores automatic grouping. It does not change the booking time or activity.
 - **Complete** gives the assigned sherpa credit for one helped request. Confirm the result.
 - **Cancel request** permanently cancels this booking after confirmation.
@@ -93,7 +93,7 @@ Staff can use the board at any time. The Twitch schedule does not hide the board
 
 ## Staff statistics and users
 
-The streamer and volunteer sherpas can use `/stats` only in the Discord staff channel. The bot shows a caller-only all-time list. The list shows submitted, helped, open, and canceled requests. It also shows successful raids and up to ten raid leaders. A leader receives credit only for completed requesters in a helped raid. The command does not have a Twitch version. It does not create a stored message.
+The streamer and volunteer sherpas can use `/stats` only in the Discord staff channel. The bot shows a caller-only all-time list. The list shows submitted, helped, open, and canceled requests. It also shows successful raids and up to ten raid leaders. A leader receives credit for completed requesters in a helped raid. Each individual completion adds one helped requester and zero successful raids. The command does not have a Twitch version. It does not create a stored message.
 
 The streamer and volunteer sherpas can use `/users` only in the Discord staff channel. The bot shows ten users at a time in Twitch-name order. Use **Previous** and **Next** to move through the list. The list shows if the bot observed the Twitch ID, if Discord is linked, and if the Escape from Tarkov name is present.
 

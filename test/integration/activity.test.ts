@@ -336,6 +336,14 @@ it("shows the assigned leader and other bookings only to an authenticated owner"
   });
   await db.prepare("UPDATE user_mappings SET twitch_link_verified_at=1").run();
   expect(await repo.getQueueFacts({ platform: "discord", userId: "manual" })).toEqual(facts);
+  await db
+    .prepare(
+      "INSERT INTO user_mappings(twitch_login,twitch_user_id,discord_user_id,twitch_link_verified_at,created_at,updated_at) VALUES('guide','guide-id','leader',1,1,1)",
+    )
+    .run();
+  expect((await repo.getQueueFacts({ platform: "twitch", userId: "viewer" })).caller).toMatchObject(
+    { leaderLogin: "guide" },
+  );
 });
 
 it("combines only verified observations, removes a revoked contact from a conventional call and fences old actions", async () => {
@@ -508,6 +516,9 @@ it("updates the activity time on a clean board and drains a burst of expired obs
   await db.prepare("INSERT INTO activity_board_messages(game_mode,rendered) VALUES(2,1)").run();
   await db.prepare("UPDATE recent_activity SET last_active_at=last_active_at+100").run();
   expect(await db.prepare("SELECT version FROM activity_board_messages").first("version")).toBe(2);
+  await db.prepare("UPDATE activity_board_messages SET lease_token='publisher'").run();
+  await db.prepare("UPDATE recent_activity SET last_active_at=last_active_at+100").run();
+  expect(await db.prepare("SELECT version FROM activity_board_messages").first("version")).toBe(3);
   await db.prepare("DELETE FROM activity_board_messages").run();
   await db
     .prepare("INSERT INTO recent_activity SELECT 0,key,1 FROM json_each(?)")
@@ -536,9 +547,18 @@ it("reconciles membership changes and first activity on a linked second source",
     .bind(now, now)
     .run();
   const visible = () => db.prepare("SELECT board_visible v FROM help_requests").first("v");
-  await db.prepare("UPDATE raid_group_members SET group_id=2 WHERE request_id=1").run();
+  const move = (group: number) =>
+    db.batch([
+      db.prepare("UPDATE raid_group_members SET state=2 WHERE request_id=1 AND state=0"),
+      db
+        .prepare(
+          "INSERT INTO raid_group_members(group_id,request_id,position,created_at,updated_at) VALUES(?,1,1,?,?)",
+        )
+        .bind(group, now, now),
+    ]);
+  await move(2);
   expect(await visible()).toBeNull();
-  await db.prepare("UPDATE raid_group_members SET group_id=1 WHERE request_id=1").run();
+  await move(1);
   expect(await visible()).toBe(1);
 });
 
@@ -564,4 +584,40 @@ it("restores other recent requests when a conventional review ends in withdrawal
   expect(await db.prepare("SELECT board_visible v FROM help_requests WHERE id=2").first("v")).toBe(
     1,
   );
+});
+
+it("restores independently active Twitch bookings after resetting an assigned Discord owner", async () => {
+  await book("viewer");
+  await db
+    .prepare("UPDATE user_mappings SET discord_user_id='discord',twitch_link_verified_at=?")
+    .bind(now)
+    .run();
+  await repo.createRequest({
+    sourcePlatform: "discord",
+    sourceDeliveryId: "next",
+    discordUserId: "discord",
+    twitchUserId: "viewer",
+    twitchLogin: "viewer",
+    gameMode: "pvp",
+    mapId: "woods",
+    objective: "Help",
+    inGameName: "Player",
+    recipientLimit: 4,
+    observedAt: new Date(now),
+  });
+  expect(
+    await repo.changeAssignment({
+      action: "take",
+      requestId: 2,
+      revision: 0,
+      actor: "guide",
+      streamer: true,
+      now,
+      recipientLimit: 4,
+    }),
+  ).toBe(true);
+  await db.prepare("UPDATE user_mappings SET discord_user_id=NULL,updated_at=?").bind(now).run();
+  expect(
+    await db.prepare("SELECT count(*) n FROM help_requests WHERE board_visible=1").first("n"),
+  ).toBe(2);
 });

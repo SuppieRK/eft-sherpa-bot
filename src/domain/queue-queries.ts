@@ -22,7 +22,7 @@ interface CallerQueueFacts {
 export interface QueueFacts {
   caller?: CallerQueueFacts &
     (
-      | { leaderDiscordUserId: string }
+      | { leaderDiscordUserId: string; leaderLogin?: string }
       | { queuePosition: QueuePosition; raidsAhead: QueueRaidsAhead }
     );
 }
