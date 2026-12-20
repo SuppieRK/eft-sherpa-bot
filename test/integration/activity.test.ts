@@ -577,6 +577,7 @@ it("restores other recent requests when a conventional review ends in withdrawal
     observedAt: new Date(now),
   });
   await repo.reviewRaid({ groupId: 1, changedAt: new Date(now) });
+  await repo.setRaidStaffMessage(1, "review", new Date(now));
   expect(
     await db.prepare("SELECT count(*) n FROM help_requests WHERE board_visible=1").first("n"),
   ).toBe(0);
@@ -621,3 +622,79 @@ it("restores independently active Twitch bookings after resetting an assigned Di
     await db.prepare("SELECT count(*) n FROM help_requests WHERE board_visible=1").first("n"),
   ).toBe(2);
 });
+
+it.each([null, "reserved"])(
+  "limits frozen planning protection to its booking (leader %s) and restores siblings after review",
+  async (leader) => {
+    await book("viewer");
+    await db
+      .prepare(
+        "UPDATE raid_groups SET automatic_fill=0,leader_discord_user_id=?,leader_type=? WHERE id=1",
+      )
+      .bind(leader, leader ? 1 : null)
+      .run();
+    for (const mapId of ["customs", "shoreline"]) {
+      await repo.createRequest({
+        sourcePlatform: "twitch",
+        sourceDeliveryId: mapId,
+        twitchUserId: "viewer",
+        twitchLogin: "viewer",
+        gameMode: "pve",
+        mapId,
+        objective: "Help",
+        inGameName: "Player",
+        recipientLimit: 4,
+        observedAt: new Date(now),
+      });
+    }
+    const visible = async () =>
+      (
+        await db
+          .prepare("SELECT id FROM help_requests WHERE board_visible=1 ORDER BY id")
+          .all<{ id: number }>()
+      ).results.map((row) => row.id);
+    expect(await visible()).toEqual([2, 3]);
+    const take = (id: number) =>
+      repo.changeAssignment({
+        action: "take",
+        requestId: id,
+        revision: 0,
+        actor: "guide",
+        streamer: true,
+        now,
+        recipientLimit: 4,
+      });
+    expect(await take(1)).toBe(false);
+    await repo.setRaidStaffMessage(1, "review", new Date(now));
+    expect(await visible()).toEqual([]);
+    expect(await take(2)).toBe(false);
+    await repo.dismissRaidReview({
+      groupId: 1,
+      expectedMessageId: "review",
+      changedAt: new Date(now),
+    });
+    expect(await visible()).toEqual([2, 3]);
+    await db.prepare("UPDATE raid_groups SET state=1 WHERE id=1").run();
+    expect(await visible()).toEqual([]);
+    await db.prepare("UPDATE raid_groups SET state=0 WHERE id=1").run();
+    expect(await visible()).toEqual([2, 3]);
+    const revision = await db
+      .prepare("SELECT coalesce(action_revision,0) rev FROM help_requests WHERE id=2")
+      .first<number>("rev");
+    expect(
+      await repo.changeAssignment({
+        action: "take",
+        requestId: 2,
+        revision: revision ?? 0,
+        actor: "guide",
+        streamer: true,
+        now,
+        recipientLimit: 4,
+      }),
+    ).toBe(true);
+    expect(await visible()).toEqual([2]);
+    await expect(repo.setRaidStaffMessage(1, "conflict", new Date(now))).rejects.toThrow(
+      "requester taken",
+    );
+  },
+);

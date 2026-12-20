@@ -3790,6 +3790,12 @@ it("activity list opens three staff messages with ten grouped rows and no duplic
   const completion = await deferredCompletion(await activityInteraction("open"), "open");
   const posts = outbound.filter((call) => call.method === "POST");
   expect(posts).toHaveLength(3);
+  expect(posts.map((call) => JSON.stringify(call.body).match(/## (.*?) · Activity/)?.[1])).toEqual([
+    "PvE",
+    "PvP Seasonal",
+    "PvP",
+  ]);
+  expect(JSON.stringify(completion)).toMatch(/\[PvE\].*\[PvP Seasonal\].*\[PvP\]/);
   const pve = posts.find((call) => JSON.stringify(call.body).includes("PvE"))?.body;
   expect(pve).toMatchObject({ flags: 32768, allowed_mentions: { parse: [] } });
   const payload = JSON.stringify(pve);
@@ -4135,6 +4141,10 @@ it("activity list reconciles deleted messages and cleans up posts on a failed sa
   await env.DB.prepare("DROP TRIGGER reject_board").run();
   await activityInteraction("recover");
   expect(await query.first("message_id")).not.toBe(id);
+  const posts = await env.DB.prepare(
+    "SELECT game_mode,version=rendered synced FROM activity_board_messages ORDER BY length(message_id),message_id",
+  ).all();
+  expect(posts.results).toEqual([2, 0, 1].map((game_mode) => ({ game_mode, synced: 1 })));
 });
 
 it("activity list streamer Ping skips a revoked Twitch contact on a Discord booking", async () => {
@@ -4161,4 +4171,22 @@ it("activity list streamer Ping skips a revoked Twitch contact on a Discord book
   );
   const panel = await (await activityInteraction("manage", manage, actor, board)).json();
   expect(JSON.stringify(panel)).toContain("Ping sends to Discord.");
+});
+
+it("activity list immediately publishes a new Discord booking without waiting for polling", async () => {
+  await seedVerifiedViewer();
+  await activityInteraction("open");
+  const board = await env.DB.prepare(
+    "SELECT message_id id FROM activity_board_messages WHERE game_mode=2",
+  ).first<string>("id");
+  const execution = createExecutionContext();
+  const result = await worker.fetch(
+    await signedRequest(requestModal("fresh")),
+    testEnvironment,
+    execution,
+  );
+  expect(await result.json()).toMatchObject({ type: 4 });
+  await waitOnExecutionContext(execution);
+  const edit = outbound.find((call) => call.method === "PATCH" && call.url.endsWith("/" + board));
+  expect(JSON.stringify(edit?.body ?? {})).toContain("activity:take:");
 });

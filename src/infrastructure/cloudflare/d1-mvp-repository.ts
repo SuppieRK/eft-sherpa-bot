@@ -1398,7 +1398,9 @@ export class D1MvpRepository
     const busy = await this.database
       .prepare(`SELECT m.request_id AS id,g.current_member_count AS count,g.requester_capacity AS capacity
       FROM raid_group_members m JOIN raid_groups g ON g.id=m.group_id
-      WHERE m.group_id=? AND m.state=0 AND g.state=0 AND EXISTS(
+      WHERE m.group_id=? AND m.state=0 AND g.state=0
+      AND EXISTS(SELECT 1 FROM help_requests WHERE state=1 AND taken_by_discord_user_id IS NOT NULL)
+      AND EXISTS(
         SELECT 1 FROM individually_busy WHERE request_id=m.request_id)`)
       .bind(input.groupId)
       .all<{ id: number; count: number; capacity: number }>();

@@ -569,6 +569,9 @@ describe("Twitch private-pilot commands", () => {
 
   it("handles overlapping copies of one request delivery once", async () => {
     await env.DB.prepare(
+      "INSERT INTO activity_board_messages(game_mode,message_id,rendered) VALUES(2,'pve-activity',1)",
+    ).run();
+    await env.DB.prepare(
       `INSERT INTO community_state
          (community_id, staff_board_message_id, created_at, updated_at)
        VALUES ('butcoffee', 'canonical-board', ?, ?)`,
@@ -598,7 +601,9 @@ describe("Twitch private-pilot commands", () => {
 
     expect(responses.map(({ status }) => status)).toEqual(Array.from({ length: 10 }, () => 204));
     expect(outbound.filter((url) => url.includes("api.twitch.tv"))).toHaveLength(1);
-    expect(outbound.filter((url) => url.includes("discord.test"))).toHaveLength(1);
+    expect(outbound.filter((url) => url.includes("discord.test"))).toHaveLength(2);
+    expect(outbound.filter((url) => url.endsWith("/pve-activity"))).toHaveLength(1);
+    expect(outbound.filter((url) => url.endsWith("/canonical-board"))).toHaveLength(1);
     await expect(
       env.DB.prepare(`SELECT count(*) AS count FROM help_requests`).first(),
     ).resolves.toEqual({ count: 1 });

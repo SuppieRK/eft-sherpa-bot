@@ -482,6 +482,9 @@ async function handleDiscordRequestModal(
     observedAt: changedAt,
   });
   if (created.queueChanged) {
+    context.waitUntilTask("discord.activity", (background) =>
+      publishActivity(background, communityConfig),
+    );
     context.waitUntilTask("discord.board_drain", async (backgroundEnvironment) => {
       await synchronizeCanonicalBoard({
         environment: backgroundEnvironment,
@@ -909,6 +912,9 @@ async function handleTwitchEventSub(
     });
   }
   if (commandResult.boardChanged) {
+    context.waitUntilTask("twitch.activity_board", (background) =>
+      publishActivity(background, communityConfig),
+    );
     context.waitUntilTask("twitch.board_drain", async (backgroundEnvironment) => {
       await synchronizeCanonicalBoard({
         environment: backgroundEnvironment,

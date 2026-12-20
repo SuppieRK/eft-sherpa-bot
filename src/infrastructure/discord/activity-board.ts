@@ -153,6 +153,39 @@ async function page(db: D1Database, board: Board) {
   };
 }
 
+// Discord preserves creation order. Keep the public messages and private links in the same order.
+const modeOrder = [2, 0, 1];
+function compareModes(a: { game_mode: number }, b: { game_mode: number }) {
+  return modeOrder.indexOf(a.game_mode) - modeOrder.indexOf(b.game_mode);
+}
+
+// Discord appends replacement posts. Reuse the three positions without moving page cursors.
+async function restorePostOrder(db: D1Database) {
+  const { results } = await db
+    .prepare(`SELECT game_mode,message_id FROM activity_board_messages
+ WHERE message_id IS NOT NULL ORDER BY length(message_id),message_id`)
+    .all<{ game_mode: number; message_id: string }>();
+  if (
+    results.length !== modeOrder.length ||
+    results.every((row, i) => row.game_mode === modeOrder[i])
+  )
+    return false;
+  const ids = JSON.stringify(results.map((row) => row.message_id));
+  // Fence competing repairs and release the unique IDs together before reassigning them.
+  const [cleared] = await db.batch([
+    db
+      .prepare(`UPDATE activity_board_messages SET message_id=NULL,version=version+1
+ WHERE (SELECT count(*) FROM activity_board_messages WHERE message_id IN (SELECT value FROM json_each(?))
+ AND lease_token IS NULL)=3`)
+      .bind(ids),
+    db
+      .prepare(`UPDATE activity_board_messages SET message_id=(SELECT value FROM json_each(?)
+ WHERE key=(SELECT key FROM json_each(?) WHERE value=game_mode)) WHERE changes()=3`)
+      .bind(ids, JSON.stringify(modeOrder)),
+  ]);
+  return cleared?.meta.changes === 3;
+}
+
 export async function openActivity(
   environment: CloudflareEnvironment,
   config: CommunityConfig,
@@ -162,20 +195,24 @@ export async function openActivity(
   const { staffChannelId, guildId } = config.discord;
   const [receipt] = await db.batch([
     discordReceipt(db, interaction.interactionId, "activity"),
-    db.prepare(`INSERT INTO activity_board_messages(game_mode) SELECT value FROM json_each('[2,1,0]') WHERE changes()=1
-    ON CONFLICT(game_mode) DO UPDATE SET version=version+1 WHERE version=rendered`),
+    db
+      .prepare(`INSERT INTO activity_board_messages(game_mode) SELECT value FROM json_each(?) WHERE changes()=1
+    ON CONFLICT(game_mode) DO UPDATE SET version=version+1 WHERE version=rendered`)
+      .bind(JSON.stringify(modeOrder)),
   ]);
   if (!receipt?.meta.changes) return;
   await publishActivity(environment, config);
   const boards = await db
     .prepare(
-      "SELECT game_mode,message_id FROM activity_board_messages WHERE message_id IS NOT NULL ORDER BY game_mode DESC",
+      "SELECT game_mode,message_id FROM activity_board_messages WHERE message_id IS NOT NULL",
     )
     .all<{ game_mode: number; message_id: string }>();
-  const links = boards.results.map(
-    (row) =>
-      `[${modeTitle(row.game_mode)}](${discordMessageUrl(guildId, staffChannelId, row.message_id)})`,
-  );
+  const links = boards.results
+    .sort(compareModes)
+    .map(
+      (row) =>
+        `[${modeTitle(row.game_mode)}](${discordMessageUrl(guildId, staffChannelId, row.message_id)})`,
+    );
   await updateDiscordInteractionResponse(
     environment,
     interaction.applicationId,
@@ -201,68 +238,77 @@ export async function publishActivity(
     .bind(token, Date.now() + 30000, Date.now())
     .all<Board>();
   let changed = false;
-  await Promise.all(
-    results.map(async (board) => {
-      let created: string | undefined;
-      try {
-        let current = await page(db, board);
-        if (!current.rows.length && board.anchor_id !== null) {
-          board.direction *= -1;
-          board.anchor_id -= board.direction;
+  const firstPublication =
+    results.length === modeOrder.length && results.every((board) => !board.message_id);
+  let replacement = false;
+  const publish = async (board: Board) => {
+    let created: string | undefined;
+    try {
+      let current = await page(db, board);
+      if (!current.rows.length && board.anchor_id !== null) {
+        board.direction *= -1;
+        board.anchor_id -= board.direction;
+        current = await page(db, board);
+        if (!current.rows.length) {
+          board.anchor_id = null;
+          board.direction = 1;
           current = await page(db, board);
-          if (!current.rows.length) {
-            board.anchor_id = null;
-            board.direction = 1;
-            current = await page(db, board);
-          } else if (board.direction === -1) current.next = false;
-          else current.previous = false;
+        } else if (board.direction === -1) current.next = false;
+        else current.previous = false;
+      }
+      const payload = render(
+        board.game_mode,
+        board.version,
+        current.rows,
+        current.previous,
+        current.next,
+      );
+      if (board.message_id) {
+        try {
+          await updateDiscordMessage(environment, channel, board.message_id, payload);
+        } catch (error) {
+          if (!(error instanceof DiscordApiError && error.status === 404)) throw error;
+          board.message_id = null;
         }
-        const payload = render(
-          board.game_mode,
-          board.version,
-          current.rows,
-          current.previous,
-          current.next,
-        );
-        if (board.message_id) {
-          try {
-            await updateDiscordMessage(environment, channel, board.message_id, payload);
-          } catch (error) {
-            if (!(error instanceof DiscordApiError && error.status === 404)) throw error;
-            board.message_id = null;
-          }
-        }
-        if (!board.message_id) {
-          created = (await createDiscordMessage(environment, channel, payload)).id;
-          board.message_id = created;
-        }
-        const saved = await db
-          .prepare(`UPDATE activity_board_messages SET message_id=?,rendered=?,lease_until=NULL,lease_token=NULL,
+      }
+      if (!board.message_id) {
+        created = (await createDiscordMessage(environment, channel, payload)).id;
+        board.message_id = created;
+      }
+      const saved = await db
+        .prepare(`UPDATE activity_board_messages SET message_id=?,rendered=?,lease_until=NULL,lease_token=NULL,
         direction=CASE WHEN version=?2 THEN ? ELSE direction END,anchor_id=CASE WHEN version=?2 THEN ? ELSE anchor_id END WHERE game_mode=? AND lease_token=? RETURNING version`)
-          .bind(
-            board.message_id,
-            board.version,
-            board.direction,
-            board.anchor_id,
-            board.game_mode,
-            token,
-          )
-          .first<number>("version");
-        if (saved === null) throw new Error("Lost publication lease");
-        if (saved !== board.version) changed = true;
-      } catch {
-        logDiagnostic("warn", "discord.activity_publish_failed");
-        const stored = await db
-          .prepare(`UPDATE activity_board_messages SET
+        .bind(
+          board.message_id,
+          board.version,
+          board.direction,
+          board.anchor_id,
+          board.game_mode,
+          token,
+        )
+        .first<number>("version");
+      if (saved === null) throw new Error("Lost publication lease");
+      if (created && !firstPublication) replacement = true;
+      if (saved !== board.version) changed = true;
+    } catch {
+      logDiagnostic("warn", "discord.activity_publish_failed");
+      const stored = await db
+        .prepare(`UPDATE activity_board_messages SET
           lease_token=iif(lease_token=?1,NULL,lease_token),lease_until=iif(lease_token=?1,NULL,lease_until),
           version=version+(version=rendered) WHERE game_mode=?2 RETURNING message_id`)
-          .bind(token, board.game_mode)
-          .first<{ message_id: string | null }>();
-        if (created && stored && stored.message_id !== created)
-          await deleteDiscordMessage(environment, channel, created);
-      }
-    }),
-  );
+        .bind(token, board.game_mode)
+        .first<{ message_id: string | null }>();
+      if (created && stored && stored.message_id !== created)
+        await deleteDiscordMessage(environment, channel, created);
+    }
+  };
+  if (results.some((board) => !board.message_id)) {
+    for (const board of results.sort(compareModes)) {
+      // oxlint-disable-next-line no-await-in-loop -- At most three new Discord posts must arrive in mode order.
+      await publish(board);
+    }
+  } else await Promise.all(results.map(publish));
+  if (replacement && (await restorePostOrder(db))) changed = true;
   // Drain one concurrent change. The next scheduled sweep handles further churn.
   if (changed && retry) await publishActivity(environment, config, false);
 }

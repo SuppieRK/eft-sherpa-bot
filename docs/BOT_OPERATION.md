@@ -25,7 +25,7 @@ The bot groups requests only when the mode and map are the same. One viewer can 
 
 ## Activity lists
 
-Use `/activity` in the private staff channel. Open the link for your mode. Each message shows up to ten requests in map groups. **Previous** and **Next** change the page for all staff. **Refresh** returns to the first page. Automatic edits keep your place.
+Use `/activity` in the private staff channel. The messages and links show **PvE**, **PvP Seasonal**, then **PvP**. Use this command again to get current links after an upgrade or a message replacement. Each message shows up to ten requests in map groups. **Previous** and **Next** change the page for all staff. **Refresh** returns to the first page. Automatic edits keep your place.
 
 The bot looks for a booking or chat activity in the last 45 minutes. This does not guarantee that the viewer can join. The bot checks the latest 100 messages in each selected Discord channel every five minutes. It can miss messages in a busy channel. The list also uses Twitch chat. A verified link combines both sources.
 
@@ -38,7 +38,7 @@ Select **Manage** to see private details.
 - **Complete** gives the assigned sherpa credit for one helped request. Confirm the result.
 - **Cancel request** permanently cancels this booking after confirmation.
 
-Only the streamer can override another leader. Confirm each override. A reviewed, reserved or active raid prevents a separate assignment. A pin alone does not reserve a viewer.
+Only the streamer can override another leader. Confirm each override. A planned raid with a leader or with automatic filling off protects only the requests in that raid. Other eligible requests from the same viewer can appear as soon as the viewer books them. An open review, an active raid or an individual assignment blocks other requests from that viewer. A pin alone does not reserve a viewer.
 
 ## Staff controls
 

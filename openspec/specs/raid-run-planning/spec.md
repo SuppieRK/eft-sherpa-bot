@@ -555,4 +555,9 @@ Starting SHALL activate the reviewed raid and call its current members once. Hel
 - **THEN** only current completed memberships close their requests and the postponed request stays active in its follow-up raid
 
 ### Requirement: Staff activity workflow
-The activity workflow SHALL share bookings with conventional grouping. The rules for taking, releasing, resolving, grouping and paging requests in `docs/activity-board.md` apply. Active and reserved conventional raids SHALL prevent a competing assignment.
+The activity workflow SHALL share bookings with conventional grouping. The rules for taking, releasing, resolving, grouping and paging requests in `docs/activity-board.md` apply. The Worker SHALL refresh the activity lists after a new booking. Staff messages and links SHALL appear in PvE, PvP Seasonal, PvP order.
+
+#### Scenario: An older plan exists
+- **WHEN** a viewer with a frozen or reserved plan books another map
+- **THEN** only the planned booking is protected and the other eligible booking is available to staff
+- **AND** an open review, active raid or individual assignment blocks competing assignments across that viewer's bookings until it ends

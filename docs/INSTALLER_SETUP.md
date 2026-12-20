@@ -164,6 +164,8 @@ The technical installer must complete these steps before the first deployment wi
 5. Check the two client secrets in the production environment. Keep Worker invocation logs off to exclude callback URLs. The bot uses each grant once. It stores the verified IDs and discards the access tokens.
 6. Record a D1 Time Travel bookmark and the open request and raid counts. Apply the numbered migrations in order. Check that the counts stay the same. Existing manual links need verification before Discord booking. The migration checks the latest 1,000 bookings. It uses only open requests from the last 45 minutes for initial activity.
 
+Migration 0015 keeps all bookings and reservations. It restores eligible requests for viewers with activity in the last 45 minutes. It reuses existing staff messages in time order. After the next update, run `/activity` and check for PvE, PvP Seasonal and PvP in that order. Replace saved links. A Worker rollback alone keeps the new database rules and message assignments.
+
 Every five minutes the Worker reads up to 100 recent messages per selected channel. With `*`, it discovers text, announcement, voice and stage channels and accessible active threads. It checks up to 36 channels per run and rotates through larger lists. It can miss older messages in busy channels. It stores only the latest activity time and source ID for open requesters. Messages from bots and webhooks do not count.
 
 **Warning** An older Worker cannot manage individual assignments. Before rollback, pause new bookings, release each assignment, and stop the five-minute trigger. Restore the previous Worker and command list together. Keep the additive schema. A database restore can remove later bookings.
