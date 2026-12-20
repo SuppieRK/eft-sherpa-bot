@@ -39,15 +39,7 @@ interface DiscordStringSelect {
   disabled?: boolean;
 }
 
-interface DiscordUserSelect {
-  type: 5;
-  custom_id: string;
-  placeholder: string;
-  min_values: 1;
-  max_values: 1;
-}
-
-type DiscordComponent = DiscordButton | DiscordStringSelect | DiscordUserSelect;
+type DiscordComponent = DiscordButton | DiscordStringSelect;
 
 export interface StaffInsightsMessage {
   embeds: DiscordEmbed[];
@@ -58,7 +50,7 @@ export interface StaffInsightsMessage {
 export type UserDirectoryAction =
   | { action: "next" | "previous" | "at"; cursor: string }
   | { action: "detail"; pageFirst: string }
-  | { action: "add_discord" | "add_eft"; twitchLogin: string; pageFirst: string };
+  | { action: "add_eft"; twitchLogin: string; pageFirst: string };
 
 function validLogin(value: string): boolean {
   return /^[a-z0-9_]{1,25}$/.test(value);
@@ -81,13 +73,13 @@ export function parseUserDirectoryAction(customId: string): UserDirectoryAction 
     return { action: "detail", pageFirst: parts[3] as string };
   }
   if (
-    ["add_discord", "add_eft"].includes(parts[2] ?? "") &&
+    parts[2] === "add_eft" &&
     parts.length === 5 &&
     validLogin(parts[3] ?? "") &&
     validLogin(parts[4] ?? "")
   ) {
     return {
-      action: parts[2] as "add_discord" | "add_eft",
+      action: parts[2] as "add_eft",
       twitchLogin: parts[3] as string,
       pageFirst: parts[4] as string,
     };
@@ -144,9 +136,7 @@ function directoryEntry(entry: StaffUserDirectoryEntry): string {
 export function renderUserDirectory(page: StaffUserDirectoryPage): StaffInsightsMessage {
   const first = page.entries[0]?.twitchLogin;
   const last = page.entries.at(-1)?.twitchLogin;
-  const incomplete = page.entries.filter(
-    (entry) => entry.discordUserId === undefined || entry.inGameName === undefined,
-  );
+
   const fields = page.entries.map((entry) => ({
     name: `@${entry.twitchLogin}`,
     value: directoryEntry(entry),
@@ -176,23 +166,13 @@ export function renderUserDirectory(page: StaffUserDirectoryPage): StaffInsights
         {
           type: 3,
           custom_id: encode("detail", first),
-          placeholder: "Complete user details",
+          placeholder: "View user details",
           min_values: 1,
           max_values: 1,
-          options:
-            incomplete.length === 0
-              ? [{ label: "All visible users are complete", value: "none" }]
-              : incomplete.map((entry) => ({
-                  label: `@${entry.twitchLogin}`,
-                  value: entry.twitchLogin,
-                  description: [
-                    entry.discordUserId === undefined ? "Discord missing" : undefined,
-                    entry.inGameName === undefined ? "EFT name missing" : undefined,
-                  ]
-                    .filter(Boolean)
-                    .join(" · "),
-                })),
-          disabled: incomplete.length === 0,
+          options: page.entries.map((entry) => ({
+            label: "@" + entry.twitchLogin,
+            value: entry.twitchLogin,
+          })),
         },
       ],
     });
@@ -201,8 +181,7 @@ export function renderUserDirectory(page: StaffUserDirectoryPage): StaffInsights
     embeds: [
       {
         title: "Sherpa users",
-        description:
-          "Twitch IDs appear after the viewer uses the bot on Twitch. Use `/link-twitch` to correct an association.",
+        description: "Viewers can connect their accounts with `/link-twitch`.",
         fields,
       },
     ],
@@ -214,23 +193,17 @@ export function renderUserDirectory(page: StaffUserDirectoryPage): StaffInsights
 export function renderUserDetail(
   entry: StaffUserDirectoryEntry,
   pageFirst: string,
+  streamer = false,
 ): StaffInsightsMessage {
   const components: StaffInsightsMessage["components"] = [];
-  if (entry.discordUserId === undefined) {
-    components.push({
-      type: 1,
-      components: [
-        {
-          type: 5,
-          custom_id: encode("add_discord", entry.twitchLogin, pageFirst),
-          placeholder: "Add Discord member",
-          min_values: 1,
-          max_values: 1,
-        },
-      ],
-    });
-  }
   const buttons: DiscordButton[] = [];
+  if (streamer && entry.discordUserId)
+    buttons.push({
+      type: 2,
+      style: 2,
+      label: "Reset Twitch link",
+      custom_id: encode("reset", entry.twitchLogin, entry.discordUserId),
+    });
   if (entry.inGameName === undefined) {
     buttons.push({
       type: 2,
@@ -250,8 +223,7 @@ export function renderUserDetail(
     embeds: [
       {
         title: `User @${entry.twitchLogin}`,
-        description:
-          "Add only missing details here. Use `/link-twitch` to correct an existing association.",
+        description: "Viewers can connect their accounts with `/link-twitch`.",
         fields: [{ name: "Identity", value: directoryEntry(entry) }],
       },
     ],

@@ -116,3 +116,17 @@ export function updateDiscordMessage(
 export function discordMessageUrl(guildId: string, channelId: string, messageId: string): string {
   return `https://discord.com/channels/${guildId}/${channelId}/${messageId}`;
 }
+
+export async function readChannelActivity(environment: CloudflareEnvironment, channelId: string) {
+  const response = await discordFetch(environment, `/channels/${channelId}/messages?limit=100`, {
+    method: "GET",
+  });
+  return response.json<
+    {
+      type: number;
+      timestamp: string;
+      author?: { id: string; bot?: boolean; system?: boolean };
+      webhook_id?: string;
+    }[]
+  >();
+}

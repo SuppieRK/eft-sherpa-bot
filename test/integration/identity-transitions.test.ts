@@ -86,7 +86,7 @@ it.each(paths)("merges missing details and existing request links through %s", a
   ).resolves.toEqual({ twitch_login: "new_name" });
   await expect(
     repository.getQueueFacts({ platform: "discord", userId: "old-discord" }),
-  ).resolves.toHaveProperty("caller");
+  ).resolves.toEqual({}); // A manual association cannot grant queue access.
 });
 
 it.each(paths)("retains target details instead of old details through %s", async (path) => {

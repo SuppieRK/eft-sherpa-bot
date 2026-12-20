@@ -318,7 +318,7 @@ function operationDefinitions(input: {
           async verify(response) {
             expect(response.status).toBe(200);
             const body = await responseText(response);
-            expect(body).toContain("op_prefilled");
+            expect(body).not.toContain("request:twitch-name");
             expect(body).toContain("Benchmark PMC");
           },
         };
@@ -420,18 +420,14 @@ function operationDefinitions(input: {
             id: `${OPERATION_PREFIX}discord-link-${sample}`,
             name: "link-twitch",
             userId,
-            options: [
-              { name: "name", type: 3, value: "op_link_self" },
-              { name: "eft", type: 3, value: "Linked PMC" },
-            ],
           }),
           async verify(response) {
-            expect(response.status).toBe(200);
-            expect(await responseText(response)).toContain("op_link_self");
-            const row = await env.DB.prepare(
-              "SELECT discord_user_id AS discordUserId FROM user_mappings WHERE twitch_login = 'op_link_self'",
-            ).first<{ discordUserId: string }>();
-            expect(row?.discordUserId).toBe(userId);
+            expect(await responseText(response)).toContain("Connect Twitch");
+            expect(
+              await env.DB.prepare("SELECT discord_user_id FROM twitch_link_attempts").first(
+                "discord_user_id",
+              ),
+            ).toBe(userId);
           },
         };
       },
@@ -1502,43 +1498,31 @@ function operationDefinitions(input: {
       },
     })),
     {
-      id: "discord.users.complete-discord",
-      label: "Discord /users complete missing Discord member",
+      id: "discord.users.complete-eft",
+      label: "Discord /users add EFT name",
       async prepare(_seed, sample) {
         await prepareUserDirectorySeed();
-        await env.DB.prepare(
-          "UPDATE user_mappings SET discord_user_id = NULL WHERE twitch_login = 'bench_000001'",
-        ).run();
         return {
           request: await signedDiscordRequest(
             privateKey,
             discordContext(config, {
               id: `${OPERATION_PREFIX}users-complete-${sample}`,
-              type: 3,
+              type: 5,
               userId: streamerId,
               staff: true,
               data: {
-                custom_id: "users:v1:add_discord:bench_000001:bench_000001",
-                values: [`${OPERATION_PREFIX}completed-discord`],
-                resolved: {
-                  users: {
-                    [`${OPERATION_PREFIX}completed-discord`]: {
-                      id: `${OPERATION_PREFIX}completed-discord`,
-                      username: "Completed viewer",
-                    },
+                custom_id: "users:v1:add_eft:bench_000001:bench_000001",
+                components: [
+                  {
+                    type: 18,
+                    component: { type: 4, custom_id: "users:eft-name", value: "Completed PMC" },
                   },
-                  members: { [`${OPERATION_PREFIX}completed-discord`]: { roles: [] } },
-                },
+                ],
               },
             }),
           ),
           async verify(response) {
-            expect(response.status).toBe(200);
-            expect(await responseText(response)).toContain("bench_000001");
-            const row = await env.DB.prepare(
-              "SELECT discord_user_id AS discordUserId FROM user_mappings WHERE twitch_login = 'bench_000001'",
-            ).first<{ discordUserId: string }>();
-            expect(row?.discordUserId).toBe(`${OPERATION_PREFIX}completed-discord`);
+            expect(await responseText(response)).toContain("Completed PMC");
           },
         };
       },
@@ -1795,6 +1779,9 @@ it("benchmarks every selected user-facing operation with fully local D1", async 
             ...(env as CloudflareEnvironment),
             DB: instrumentD1Database(env.DB, metrics),
             DISCORD_API_FETCHER: discordMock,
+            DISCORD_CLIENT_SECRET: "test-discord",
+            TWITCH_CLIENT_SECRET: "test-twitch",
+            OAUTH_ORIGIN: "https://benchmark.invalid",
             DISCORD_API_BASE_URL: "https://discord.benchmark.invalid/api/v10",
             TWITCH_API_BASE_URL: "https://twitch.benchmark.invalid/helix",
             TWITCH_AUTH_BASE_URL: "https://twitch.benchmark.invalid/oauth2",

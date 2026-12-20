@@ -16,13 +16,15 @@ type QueueRaidsAhead =
 interface CallerQueueFacts {
   gameMode: GameMode;
   mapName: string;
-  queuePosition: QueuePosition;
-  raidsAhead: QueueRaidsAhead;
   otherActiveModeMapNames: string[];
 }
 
 export interface QueueFacts {
-  caller?: CallerQueueFacts;
+  caller?: CallerQueueFacts &
+    (
+      | { leaderDiscordUserId: string }
+      | { queuePosition: QueuePosition; raidsAhead: QueueRaidsAhead }
+    );
 }
 
 export interface QueueQueryRepository {

@@ -2,13 +2,14 @@
 
 ## Viewer commands
 
-Twitch is the primary request path.
+You can book on Discord or Twitch.
 
 - Use `!request [mode] [map] [goal]` to ask for help.
 - Use `!queue` to see your next request and the raids before it.
 - Use `/request` in Discord to open the request form.
 - Use `/queue` in Discord to see your next request.
-- Use `/link-twitch` in Discord to link your Discord account to your Twitch name.
+- Use `/link-twitch` in Discord to verify your Discord and Twitch accounts.
+- Use `/cancel` in the request channel to withdraw your request. Select the booking and confirm. You can cancel during review or an active raid.
 
 Use `seasonal`, `pvp-seasonal`, or `pvp seasonal` for PvP Seasonal. Use `pvp` for PvP. Use `pve` for PvE.
 
@@ -16,9 +17,28 @@ The Twitch goal is optional. The bot uses `General raid help` when the viewer do
 
 The Discord `/request` command requires a game mode. Discord does not open the form until the viewer selects PvP Seasonal, PvP, or PvE.
 
-The form asks for a Twitch name, an Escape from Tarkov name, a map, a goal, and optional notes. The goal has a limit of 150 characters. The notes have a limit of 250 characters.
+For your first Discord booking, select **Connect Twitch**. Verify your Discord account and authorize Twitch. Return to Discord and select **Continue**. The link expires in ten minutes. If it expires, use `/request` again. A previous manual link also needs verification.
+
+The form asks for an Escape from Tarkov name, a map, a goal, and optional notes. The goal has a limit of 150 characters. The notes have a limit of 250 characters.
 
 The bot groups requests only when the mode and map are the same. One viewer can have one active request for each mode and map. Queue position is for the selected mode. The raids-ahead value uses the same service order as the staff board.
+
+## Activity lists
+
+Use `/activity` in the private staff channel. Open the link for your mode. Each message shows up to ten requests in map groups. **Previous** and **Next** change the page for all staff. **Refresh** returns to the first page. Automatic edits keep your place.
+
+The bot looks for a booking or chat activity in the last 45 minutes. This does not guarantee that the viewer can join. The bot checks the latest 100 messages in each selected Discord channel every five minutes. It can miss messages in a busy channel. The list also uses Twitch chat. A verified link combines both sources.
+
+Select **Take** to lead one requester. This action is silent. You can take more than one person. Only the streamer can take a Twitch-only request. Assigned requests stay visible. The viewer sees the leader in `/queue` and `!queue`.
+
+Select **Manage** to see private details.
+
+- **Ping** calls the viewer in the request channel. A streamer also calls Twitch. Check the delivery result. Open **Manage** again to send another call.
+- **Release** removes the leader and restores automatic grouping. It does not change the booking time or activity.
+- **Complete** gives the assigned sherpa credit for one helped request. Confirm the result.
+- **Cancel request** permanently cancels this booking after confirmation.
+
+Only the streamer can override another leader. Confirm each override. A reviewed, reserved or active raid prevents a separate assignment. A pin alone does not reserve a viewer.
 
 ## Staff controls
 
@@ -77,4 +97,4 @@ The streamer and volunteer sherpas can use `/stats` only in the Discord staff ch
 
 The streamer and volunteer sherpas can use `/users` only in the Discord staff channel. The bot shows ten users at a time in Twitch-name order. Use **Previous** and **Next** to move through the list. The list shows if the bot observed the Twitch ID, if Discord is linked, and if the Escape from Tarkov name is present.
 
-Use **Complete user details** to add a missing Discord member or a missing Escape from Tarkov name. This action does not replace a value that is present. Use `/link-twitch` to correct an association. The bot observes the stable Twitch ID when that viewer uses the bot in Twitch chat. The `/users` response is visible only to the caller. It does not create a stored page record or a Twitch command.
+Select **View user details** to inspect a profile. Staff can add a missing Escape from Tarkov name. Only the streamer can select **Reset Twitch link** and confirm. This keeps bookings and statistics. The viewer must verify both accounts again with `/link-twitch`.

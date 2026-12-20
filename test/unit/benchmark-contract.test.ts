@@ -46,9 +46,10 @@ describe("local user-facing benchmark contract", () => {
       new Set(BENCHMARK_OPERATION_FAMILIES),
     );
     expect(surface.public.map((command) => command.name)).toEqual(["request", "queue"]);
-    expect(surface.discordViewer.map((command) => command.name)).toEqual(["link-twitch"]);
+    expect(surface.discordViewer.map((command) => command.name)).toEqual(["link-twitch", "cancel"]);
     expect(surface.discordStaff.map((command) => command.name)).toEqual([
       "board",
+      "activity",
       "stats",
       "users",
     ]);

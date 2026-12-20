@@ -64,6 +64,7 @@ interface RequestRow {
 }
 
 interface SelectedRequestRow extends RequestRow {
+  linked: number;
   reference: string;
   queueSequence: number;
   sourceDeliveryId: string;
@@ -195,6 +196,7 @@ interface MaterializedAssignment {
 }
 
 interface QueueSelectionRow {
+  leaderDiscordUserId: string | null;
   gameMode: GameMode;
   requestId: number;
   mapId: string;
@@ -693,7 +695,15 @@ export class D1MvpRepository
         ? { twitchObservationTimestamp: timestamp }
         : {}),
     });
-    if (input.discordUserId !== undefined && input.canReplaceDiscordLink !== true) {
+    if (input.verifiedTwitchId !== undefined) {
+      statements.unshift(
+        this.database
+          .prepare(`SELECT json_extract('{}',CASE WHEN EXISTS(
+        SELECT 1 FROM user_mappings WHERE twitch_login=? AND discord_user_id=? AND twitch_user_id=?
+        AND twitch_link_verified_at IS NOT NULL) THEN '$' ELSE 'discord_link_conflict' END)`)
+          .bind(twitchLogin, input.discordUserId ?? null, input.verifiedTwitchId),
+      );
+    } else if (input.discordUserId !== undefined && input.canReplaceDiscordLink !== true) {
       statements.unshift(this.identities.discordAttachmentGuard(twitchLogin, input.discordUserId));
     }
     const requestInsertIndex = statements.length;
@@ -728,6 +738,16 @@ export class D1MvpRepository
           timestamp,
         ),
       this.database
+        .prepare(`INSERT INTO recent_activity(platform,user_id,last_active_at)
+        SELECT ?1,?2,?3 WHERE changes()=1 AND ?2 IS NOT NULL
+        ON CONFLICT(platform,user_id) DO UPDATE SET last_active_at=excluded.last_active_at
+        WHERE last_active_at<=excluded.last_active_at`)
+        .bind(
+          platform,
+          (platform === 0 ? input.discordUserId : input.twitchUserId) ?? null,
+          timestamp,
+        ),
+      this.database
         .prepare(
           `/* d1:assignment.intake_group */
            INSERT OR IGNORE INTO raid_groups
@@ -741,7 +761,7 @@ export class D1MvpRepository
                   request.map_id, ?, ?, ?, ?
            FROM help_requests AS request
            WHERE request.source_platform = ? AND request.source_delivery_id = ?
-             AND request.state IN (0, 1)
+             AND request.state IN (0, 1) AND request.taken_by_discord_user_id IS NULL
              AND NOT EXISTS (
                SELECT 1 FROM raid_group_members AS member
                WHERE member.request_id = request.id AND member.state = 0
@@ -783,7 +803,7 @@ export class D1MvpRepository
             AND raid.state = 0 AND raid.automatic_fill = 1
             AND raid.current_member_count < raid.requester_capacity
            WHERE request.source_platform = ? AND request.source_delivery_id = ?
-             AND request.state IN (0, 1)
+             AND request.state IN (0, 1) AND request.taken_by_discord_user_id IS NULL
              AND NOT EXISTS (
                SELECT 1 FROM raid_group_members AS member
                WHERE member.request_id = request.id AND member.state = 0
@@ -801,7 +821,7 @@ export class D1MvpRepository
            SELECT NULL, request.id, 0, ?, ?
            FROM help_requests AS request
            WHERE request.source_platform = ? AND request.source_delivery_id = ?
-             AND request.state IN (0, 1)
+             AND request.state IN (0, 1) AND request.taken_by_discord_user_id IS NULL
              AND NOT EXISTS (
                SELECT 1 FROM raid_group_members AS member
                WHERE member.request_id = request.id AND member.state = 0
@@ -814,7 +834,9 @@ export class D1MvpRepository
       this.database
         .prepare(
           `SELECT ${requestProjection()}, source_platform AS sourcePlatform,
-                  source_delivery_id AS sourceDeliveryId
+                  source_delivery_id AS sourceDeliveryId,
+                  EXISTS(SELECT 1 FROM user_mappings WHERE twitch_user_id=help_requests.twitch_user_id
+                    AND twitch_link_verified_at IS NOT NULL) AS linked
            FROM help_requests
            WHERE source_platform = ? AND source_delivery_id = ?`,
         )
@@ -825,7 +847,9 @@ export class D1MvpRepository
       this.database
         .prepare(
           `SELECT ${requestProjection()}, source_platform AS sourcePlatform,
-                  source_delivery_id AS sourceDeliveryId
+                  source_delivery_id AS sourceDeliveryId,
+                  EXISTS(SELECT 1 FROM user_mappings WHERE twitch_user_id=help_requests.twitch_user_id
+                    AND twitch_link_verified_at IS NOT NULL) AS linked
            FROM help_requests
            WHERE twitch_user_id = coalesce(?, (
                    SELECT twitch_user_id FROM user_mappings WHERE twitch_login = ?
@@ -840,7 +864,9 @@ export class D1MvpRepository
       this.database
         .prepare(
           `SELECT ${requestProjection()}, source_platform AS sourcePlatform,
-                  source_delivery_id AS sourceDeliveryId
+                  source_delivery_id AS sourceDeliveryId,
+                  EXISTS(SELECT 1 FROM user_mappings WHERE twitch_user_id=help_requests.twitch_user_id
+                    AND twitch_link_verified_at IS NOT NULL) AS linked
            FROM help_requests
            WHERE twitch_login = ? AND game_mode = ? AND map_id = ? AND state IN (0, 1)
            ORDER BY id LIMIT 1`,
@@ -858,6 +884,7 @@ export class D1MvpRepository
       id: request.id,
       reference: request.reference,
       queueSequence: request.queueSequence,
+      ...(platform === 1 && !request.linked ? { needsDiscordLink: true } : {}),
       state: request.state,
     };
     if (inserted) return { outcome: "created", queueChanged: true, request: record };
@@ -870,46 +897,35 @@ export class D1MvpRepository
     return { outcome: "already_active", queueChanged: false, request: record };
   }
 
-  private async resolveCallerIdentity(
-    caller: QueueCaller,
-  ): Promise<{ twitchLogin: string; twitchUserId?: string } | undefined> {
-    const column = caller.platform === "discord" ? "discord_user_id" : "twitch_user_id";
-    const row = await this.database
-      .prepare(
-        `SELECT twitch_login AS twitchLogin, twitch_user_id AS twitchUserId
-         FROM user_mappings WHERE ${column} = ?`,
-      )
-      .bind(caller.userId)
-      .first<{ twitchLogin: string; twitchUserId: string | null }>();
-    if (row === null) return undefined;
-    return {
-      twitchLogin: row.twitchLogin,
-      ...(row.twitchUserId === null ? {} : { twitchUserId: row.twitchUserId }),
-    };
-  }
-
   async getQueueFacts(caller: QueueCaller): Promise<QueueFacts> {
-    const identity = await this.resolveCallerIdentity(caller);
-    if (identity === undefined) return {};
-    const identityPredicate =
-      identity.twitchUserId === undefined
-        ? { sql: "request.twitch_login = ?", value: identity.twitchLogin }
-        : { sql: "request.twitch_user_id = ?", value: identity.twitchUserId };
-    const selected = await this.database
+    const { results: bookings } = await this.database
       .prepare(`
-      SELECT request.id AS requestId, request.map_id AS mapId,
-        CASE request.game_mode WHEN 0 THEN 'pvp-seasonal' WHEN 1 THEN 'pvp' ELSE 'pve' END AS gameMode,
-        raid.id AS groupId, raid.service_lane AS serviceLane, raid.service_key AS serviceKey,
-        (SELECT count(*) FROM raid_group_members AS earlier
-         WHERE earlier.group_id = raid.id AND earlier.state = 0 AND earlier.position < member.position) AS membersAhead
-      FROM help_requests AS request
-      JOIN raid_group_members AS member ON member.request_id = request.id AND member.state = 0
-      JOIN raid_groups AS raid ON raid.id = member.group_id AND raid.state IN (0, 1)
-      WHERE ${identityPredicate.sql} AND request.state IN (0, 1)
-      ORDER BY raid.service_lane, raid.service_key, raid.id, member.position LIMIT 1`)
-      .bind(identityPredicate.value)
-      .first<QueueSelectionRow>();
-    if (selected === null) return {};
+      SELECT r.id AS requestId,r.map_id AS mapId, r.taken_by_discord_user_id AS leaderDiscordUserId,
+        CASE r.game_mode WHEN 0 THEN 'pvp-seasonal' WHEN 1 THEN 'pvp' ELSE 'pve' END AS gameMode,
+        g.id AS groupId,g.service_lane AS serviceLane,g.service_key AS serviceKey,
+        (SELECT count(*) FROM raid_group_members earlier WHERE earlier.group_id=g.id
+          AND earlier.state=0 AND earlier.position<m.position) AS membersAhead
+      FROM help_requests r LEFT JOIN raid_group_members m ON m.request_id=r.id AND m.state=0
+      LEFT JOIN raid_groups g ON g.id=m.group_id AND g.state IN (0,1)
+      WHERE r.id IN (SELECT request_id FROM open_request_sources WHERE platform=? AND user_id=?)
+      ORDER BY r.taken_by_discord_user_id IS NULL,g.id IS NULL,g.service_lane,g.service_key,g.id,m.position LIMIT 39`)
+      .bind(PLATFORM[caller.platform], caller.userId)
+      .all<QueueSelectionRow>();
+    const selected = bookings.shift();
+    if (!selected) return {};
+    const common = {
+      gameMode: selected.gameMode,
+      mapName: resolveTarkovMap(selected.mapId)?.name ?? selected.mapId,
+      otherActiveModeMapNames: bookings
+        .sort((a, b) => a.requestId - b.requestId)
+        .map(
+          (row) =>
+            `${gameModeLabel(row.gameMode)} · ${resolveTarkovMap(row.mapId)?.name ?? row.mapId}`,
+        ),
+    };
+    if (selected.leaderDiscordUserId !== null)
+      return { caller: { ...common, leaderDiscordUserId: selected.leaderDiscordUserId } };
+    if (selected.groupId === null) return {};
     const prefix = "(service_lane, service_key, id) < (?, ?, ?)";
     const results = await this.database.batch([
       this.database
@@ -936,22 +952,14 @@ export class D1MvpRepository
           selected.groupId,
           QUEUE_RAID_EXACT_LIMIT + 1,
         ),
-      this.database
-        .prepare(`SELECT CASE game_mode WHEN 0 THEN 'pvp-seasonal' WHEN 1 THEN 'pvp' ELSE 'pve' END AS gameMode,
-        map_id AS mapId FROM help_requests
-        WHERE ${identityPredicate.sql.replaceAll("request.", "")} AND state IN (0, 1) AND id <> ?
-        GROUP BY game_mode, map_id ORDER BY min(id)`)
-        .bind(identityPredicate.value, selected.requestId),
     ]);
     const requestCount =
       Number((results[0]?.results[0] as { count: number } | undefined)?.count ?? 0) +
       selected.membersAhead;
     const raidCount = Number((results[1]?.results[0] as { count: number } | undefined)?.count ?? 0);
-    const others = results[2]?.results as { gameMode: GameMode; mapId: string }[];
     return {
       caller: {
-        gameMode: selected.gameMode,
-        mapName: resolveTarkovMap(selected.mapId)?.name ?? selected.mapId,
+        ...common,
         queuePosition:
           requestCount > QUEUE_REQUEST_EXACT_LIMIT
             ? { kind: "more_than", requestsAhead: QUEUE_REQUEST_EXACT_LIMIT }
@@ -960,10 +968,6 @@ export class D1MvpRepository
           raidCount > QUEUE_RAID_EXACT_LIMIT
             ? { kind: "more_than", count: QUEUE_RAID_EXACT_LIMIT }
             : { kind: "exact", count: raidCount },
-        otherActiveModeMapNames: others.map(
-          (row) =>
-            `${gameModeLabel(row.gameMode)} · ${resolveTarkovMap(row.mapId)?.name ?? row.mapId}`,
-        ),
       },
     };
   }
@@ -1278,18 +1282,142 @@ export class D1MvpRepository
       .run();
   }
 
+  async changeAssignment(input: {
+    action: "take" | "release" | "complete" | "cancel" | "withdraw";
+    requestId: number;
+    revision: number;
+    actor: string;
+    streamer: boolean;
+    now: number;
+    recipientLimit: number;
+  }): Promise<boolean> {
+    const { actor, requestId, revision, now } = input;
+    if (input.action === "withdraw" || input.action === "cancel") {
+      const permission =
+        input.action === "withdraw"
+          ? "id IN (SELECT request_id FROM open_request_sources WHERE platform=0 AND user_id=?4)"
+          : "taken_by_discord_user_id IS NOT NULL AND (taken_by_discord_user_id=?4 OR ?5)";
+      const change = this.database
+        .prepare(`UPDATE help_requests SET state=3,board_visible=NULL,taken_by_discord_user_id=NULL,
+        action_revision=coalesce(action_revision,0)+1,updated_at=?1
+        WHERE id=?2 AND state IN (0,1) AND coalesce(action_revision,0)=?3 AND ${permission}`)
+        .bind(
+          now,
+          requestId,
+          revision,
+          actor,
+          ...(input.action === "withdraw" ? [] : [Number(input.streamer)]),
+        );
+      const [result] = await this.database.batch([change, this.boardDirtyStatement(now, true)]);
+      return Number(result?.meta.changes) > 0;
+    }
+    if (input.action === "complete") {
+      const result = await this.database
+        .prepare(`UPDATE help_requests SET state=2,board_visible=NULL,
+        action_revision=coalesce(action_revision,0)+1,updated_at=?
+        WHERE id=? AND state=1 AND action_revision=? AND taken_by_discord_user_id IS NOT NULL
+          AND (taken_by_discord_user_id=? OR ?)`)
+        .bind(now, requestId, revision, actor, Number(input.streamer))
+        .run();
+      return result.meta.changes > 0;
+    }
+    if (input.action === "release") {
+      const release = this.database
+        .prepare(`UPDATE help_requests SET taken_by_discord_user_id=NULL,
+        action_revision=coalesce(action_revision,0)+1,updated_at=?,
+        board_visible=(SELECT 1 FROM open_request_sources s JOIN recent_activity a USING(platform,user_id)
+          WHERE s.request_id=help_requests.id AND a.last_active_at>? LIMIT 1)
+        WHERE id=? AND state=1 AND coalesce(action_revision,0)=?
+          AND taken_by_discord_user_id IS NOT NULL AND (taken_by_discord_user_id=? OR ?)`)
+        .bind(now, now - 45 * 60_000, requestId, revision, actor, Number(input.streamer));
+      try {
+        await this.database.batch([
+          release,
+          this.database.prepare(
+            "SELECT json(CASE WHEN changes()=1 THEN 'true' ELSE 'stale assignment' END)",
+          ),
+          ...this.regroup(requestId, input.recipientLimit, now),
+          this.boardDirtyStatement(now),
+        ]);
+        return true;
+      } catch (error) {
+        if (error instanceof Error && error.message.includes("malformed JSON")) return false;
+        throw error;
+      }
+    }
+    const change = this.database
+      .prepare(`UPDATE help_requests SET taken_by_discord_user_id=?,
+      action_revision=coalesce(action_revision,0)+1, board_visible=1,state=1,updated_at=?
+      WHERE id=? AND state IN (0,1) AND coalesce(action_revision,0)=?
+        AND EXISTS(SELECT 1 FROM open_request_sources WHERE request_id=help_requests.id AND (platform=0 OR ?))
+        AND NOT EXISTS(SELECT 1 FROM unavailable_requesters WHERE request_id=help_requests.id)`)
+      .bind(actor, now, requestId, revision, Number(input.streamer));
+    const [result] = await this.database.batch([change, this.boardDirtyStatement(now, true)]);
+    return Number(result?.meta.changes) > 0;
+  }
+
+  private regroup(requestId: number, recipientLimit: number, now: number) {
+    const compatible = `g.game_mode=r.game_mode AND g.map_id=r.map_id AND g.state=0
+      AND g.automatic_fill=1 AND g.current_member_count<g.requester_capacity`;
+    return [
+      this.database
+        .prepare(`INSERT INTO raid_groups
+        (game_mode,sort_key,map_id,requester_capacity,created_at,updated_at)
+        SELECT game_mode,coalesce((SELECT max(sort_key) FROM raid_groups WHERE state IN (0,1)),0)+?,
+          map_id,min(?,CASE map_id WHEN 'icebreaker' THEN 2 ELSE 4 END),?,?
+        FROM help_requests r WHERE r.id=? AND NOT EXISTS(SELECT 1 FROM raid_groups g WHERE ${compatible})`)
+        .bind(SORT_STEP, recipientLimit, now, now, requestId),
+      this.database
+        .prepare(`INSERT INTO raid_group_members(group_id,request_id,position,created_at,updated_at)
+        SELECT g.id,r.id,(SELECT coalesce(max(position),0)+1 FROM raid_group_members WHERE group_id=g.id AND state=0),?,?
+        FROM help_requests r JOIN raid_groups g ON ${compatible} WHERE r.id=? ORDER BY g.sort_key LIMIT 1`)
+        .bind(now, now, requestId),
+      this.database.prepare(
+        "SELECT json(CASE WHEN changes()=1 THEN 'true' ELSE 'regroup failed' END)",
+      ),
+    ];
+  }
+
   async reviewRaid(input: { groupId: number; changedAt: Date }): Promise<StaffBoardRaid> {
     const timestamp = epoch(input.changedAt);
-    const [result] = await this.database.batch([
+    const busy = await this.database
+      .prepare(`SELECT m.request_id AS id,g.current_member_count AS count,g.requester_capacity AS capacity
+      FROM raid_group_members m JOIN raid_groups g ON g.id=m.group_id
+      WHERE m.group_id=? AND m.state=0 AND g.state=0 AND EXISTS(
+        SELECT 1 FROM individually_busy WHERE request_id=m.request_id)`)
+      .bind(input.groupId)
+      .all<{ id: number; count: number; capacity: number }>();
+    if (busy.results.length === busy.results[0]?.count)
+      throw new RepositoryInvariantError("All requesters already have a sherpa.");
+    const detach = busy.results.flatMap(({ id }) => [
       this.database
-        .prepare(
-          `UPDATE raid_groups SET automatic_fill = 0, updated_at = ?
-           WHERE id = ? AND state = 0 AND current_member_count > 0`,
-        )
-        .bind(timestamp, input.groupId),
-      this.boardDirtyStatement(timestamp),
+        .prepare(`UPDATE raid_group_members SET state=2,updated_at=?
+        WHERE group_id=? AND state=0 AND request_id=? AND EXISTS(SELECT 1 FROM individually_busy WHERE request_id=?)
+        AND EXISTS(SELECT 1 FROM raid_groups WHERE id=? AND automatic_fill=1 AND state=0 AND current_member_count>1)`)
+        .bind(timestamp, input.groupId, id, id, input.groupId),
+      this.database.prepare(
+        "SELECT json(CASE WHEN changes()=1 THEN 'true' ELSE 'stale review' END)",
+      ),
     ]);
-    if (Number(result?.meta.changes ?? 0) !== 1) {
+    const results = await this.database
+      .batch([
+        ...detach,
+        this.database
+          .prepare(
+            `UPDATE raid_groups SET automatic_fill = 0, updated_at = ?
+           WHERE id = ? AND state = 0 AND current_member_count > 0`,
+          )
+          .bind(timestamp, input.groupId),
+        ...busy.results.flatMap(({ id, capacity }) => this.regroup(id, capacity, timestamp)),
+        this.boardDirtyStatement(timestamp),
+      ])
+      .catch((error) => {
+        if (error instanceof Error && error.message.includes("requester taken"))
+          throw new RepositoryInvariantError("A requester already has a sherpa. Review again.");
+        return rethrowStaleRaidTransition(error);
+      });
+    const result = results[detach.length];
+    if (Number(result?.meta.changes ?? 0) === 0) {
       throw new RepositoryInvariantError("That raid is no longer available to review.");
     }
     const raid = await this.getRaid(input.groupId);
@@ -3014,7 +3142,7 @@ export class D1MvpRepository
   }> {
     const results = await this.database.batch([
       this.database.prepare(
-        `SELECT count(*) AS count FROM sqlite_schema WHERE type = 'table'
+        `SELECT count(*) AS count FROM pragma_table_list WHERE schema='main' AND type = 'table'
          AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name <> 'd1_migrations'`,
       ),
       this.database.prepare(

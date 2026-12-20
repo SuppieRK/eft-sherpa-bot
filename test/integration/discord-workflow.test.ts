@@ -317,7 +317,13 @@ beforeEach(() => {
   recordRaidCallStart = undefined;
 });
 
+async function seedVerifiedViewer() {
+  await env.DB.prepare(
+    "INSERT INTO user_mappings(twitch_login,twitch_user_id,discord_user_id,created_at,updated_at,twitch_link_verified_at) VALUES('twitchviewer','stable-viewer','requester',1,1,1)",
+  ).run();
+}
 describe("Discord progressive raid workflow", () => {
+  beforeEach(seedVerifiedViewer);
   it("rejects a correctly signed interaction after the replay window", async () => {
     const staleTimestamp = String(Math.floor(Date.now() / 1_000) - 11 * 60);
     const response = await worker.fetch(
@@ -336,7 +342,7 @@ describe("Discord progressive raid workflow", () => {
     );
     expect(await missingMode.json()).toMatchObject({
       type: 4,
-      data: { content: expect.stringContaining("Select PvP Seasonal, PvP, or PvE") },
+      data: { content: expect.stringContaining("Select PvE, PvP, or PvP Seasonal") },
     });
     const command = await signedRequest(
       context({
@@ -2884,146 +2890,45 @@ describe("Discord output limits", () => {
   });
 });
 
-describe("Discord self-service identity attachment", () => {
-  it.each([
-    ["link", "unlinked"],
-    ["request", "unlinked"],
-    ["link", "same"],
-    ["request", "same"],
-    ["link", "volunteer"],
-    ["request", "volunteer"],
-    ["link", "streamer"],
-    ["request", "streamer"],
-  ])("permits %s attachment for %s", async (command, policy) => {
-    const repo = new D1MvpRepository(env.DB);
-    const userId = policy === "streamer" ? config.discord.streamerUserId : "requester";
-    if (policy !== "unlinked") {
-      await repo.linkDiscordToTwitch({
-        twitchLogin: "twitchviewer",
-        discordUserId: policy === "same" ? userId : "original",
-        linkedAt: changedAt,
-      });
-    } else {
-      await repo.observeTwitchIdentity({
-        twitchLogin: "twitchviewer",
-        twitchUserId: "stable",
-        observedAt: changedAt,
-      });
-    }
-    const body =
-      command === "request"
-        ? requestModal("allowed-attachment")
-        : context({
-            id: "allowed-attachment",
-            type: 2,
-            data: {
-              type: 1,
-              name: "link-twitch",
-              options: [
-                { name: "name", type: 3, value: "twitchviewer" },
-                { name: "eft", type: 3, value: "Helpful PMC" },
-              ],
-            },
-          });
-    const execution = createExecutionContext();
-    const response = await worker.fetch(
-      await signedRequest({
-        ...body,
-        member: {
-          user: { id: userId, username: "Caller" },
-          roles: policy === "volunteer" ? [config.discord.volunteerRoleId] : [],
-        },
-      }),
-      testEnvironment,
-      execution,
-    );
-    await waitOnExecutionContext(execution);
-    expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ type: 4, data: { flags: 64 } });
-    expect(await repo.findUserMappingByDiscordId(userId)).toMatchObject({
-      twitchLogin: "twitchviewer",
-      inGameName: "Helpful PMC",
-    });
-  });
-
-  it("rejects public request submission that would replace another Discord member", async () => {
-    const repo = new D1MvpRepository(env.DB);
-    await repo.linkDiscordToTwitch({
-      twitchLogin: "twitchviewer",
-      discordUserId: "original",
-      inGameName: "Original PMC",
-      linkedAt: changedAt,
-    });
-    const execution = createExecutionContext();
-    const response = await worker.fetch(
-      await signedRequest(requestModal("replace-via-request")),
-      testEnvironment,
-      execution,
-    );
-    await waitOnExecutionContext(execution);
-    expect(await response.json()).toMatchObject({
-      type: 4,
-      data: { flags: 64, content: expect.stringContaining("Ask staff") },
-    });
-    expect(await repo.findUserMappingByDiscordId("original")).toMatchObject({
-      twitchLogin: "twitchviewer",
-      inGameName: "Original PMC",
-    });
-    expect((await repo.getBoardSnapshot()).raids).toHaveLength(0);
-    expect(await repo.findUserMappingByDiscordId("requester")).toBeUndefined();
-  });
-
-  it("rejects public link replacement without changing either member's identity", async () => {
-    const repo = new D1MvpRepository(env.DB);
-    await repo.linkDiscordToTwitch({
-      twitchLogin: "twitchviewer",
-      discordUserId: "original",
-      inGameName: "Original PMC",
-      linkedAt: changedAt,
-    });
-    await repo.linkDiscordToTwitch({
-      twitchLogin: "caller",
+it.each(["request", "link-twitch"])(
+  "requires authorization despite a manual mapping for %s",
+  async (name) => {
+    await new D1MvpRepository(env.DB).linkDiscordToTwitch({
+      twitchLogin: "manual",
       discordUserId: "requester",
-      inGameName: "Caller PMC",
       linkedAt: changedAt,
     });
-    const execution = createExecutionContext();
     const response = await worker.fetch(
       await signedRequest(
         context({
-          id: "replace-link",
           type: 2,
           data: {
+            name,
             type: 1,
-            name: "link-twitch",
             options: [
-              { name: "name", type: 3, value: "twitchviewer" },
-              { name: "eft", type: 3, value: "Wrong PMC" },
+              { name: "mode", type: 3, value: "pve" },
+              { name: "name", type: 3, value: "other" },
             ],
           },
         }),
       ),
-      testEnvironment,
-      execution,
+      {
+        ...testEnvironment,
+        DISCORD_CLIENT_SECRET: "test",
+        TWITCH_CLIENT_SECRET: "test",
+        OAUTH_ORIGIN: "https://example.com",
+      },
+      createExecutionContext(),
     );
-    await waitOnExecutionContext(execution);
-    expect(await response.json()).toMatchObject({
-      type: 4,
-      data: { flags: 64, content: expect.stringContaining("Ask staff") },
-    });
-    expect(await repo.findUserMappingByDiscordId("original")).toMatchObject({
-      twitchLogin: "twitchviewer",
-      inGameName: "Original PMC",
-    });
-    expect(await repo.findUserMappingByDiscordId("requester")).toMatchObject({
-      twitchLogin: "caller",
-      inGameName: "Caller PMC",
-    });
-  });
-});
+    expect(JSON.stringify(await response.json())).toContain("Connect Twitch");
+    expect(
+      await env.DB.prepare("SELECT twitch_login FROM user_mappings").first("twitch_login"),
+    ).toBe("manual");
+  },
+);
 
 describe("Discord mutation receipt lifecycle", () => {
-  const actions = ["link", "discord", "eft", "raid"] as const;
+  const actions = ["eft", "raid"] as const;
 
   async function mutationInteraction(action: (typeof actions)[number]) {
     const repo = new D1MvpRepository(env.DB);
@@ -3040,31 +2945,6 @@ describe("Discord mutation receipt lifecycle", () => {
       },
       id: `receipt-${action}`,
     };
-    if (action === "link") {
-      return context({
-        ...staff,
-        type: 2,
-        data: {
-          type: 1,
-          name: "link-twitch",
-          options: [{ name: "name", type: 3, value: "receipt_viewer" }],
-        },
-      });
-    }
-    if (action === "discord") {
-      return context({
-        ...staff,
-        type: 3,
-        data: {
-          custom_id: "users:v1:add_discord:receipt_viewer:receipt_viewer",
-          values: ["selected-member"],
-          resolved: {
-            users: { "selected-member": { id: "selected-member", username: "Selected" } },
-            members: { "selected-member": { roles: [] } },
-          },
-        },
-      });
-    }
     if (action === "eft") {
       return context({
         ...staff,
@@ -3109,8 +2989,6 @@ describe("Discord mutation receipt lifecycle", () => {
     const mapping = await new D1MvpRepository(env.DB).findUserMappingByTwitchLogin(
       "receipt_viewer",
     );
-    if (action === "link") expect(mapping?.discordUserId).toBe("volunteer");
-    if (action === "discord") expect(mapping?.discordUserId).toBe("selected-member");
     if (action === "eft") expect(mapping?.inGameName).toBe("Receipt PMC");
     if (action === "raid") {
       expect(
@@ -3142,8 +3020,6 @@ describe("Discord mutation receipt lifecycle", () => {
     async (action) => {
       const body = await mutationInteraction(action);
       const methods = {
-        link: "linkDiscordToTwitch",
-        discord: "completeMissingDiscordAndGet",
         eft: "completeMissingInGameNameAndGet",
         raid: "reviewRaid",
       } as const;
@@ -3337,7 +3213,7 @@ describe("Discord staff insights workflow", () => {
     }
   });
 
-  it("pages users and fills missing Discord and EFT details without notifications", async () => {
+  it("pages users and fills missing EFT details without notifications", async () => {
     const repo = new D1MvpRepository(env.DB);
     for (let index = 0; index < 12; index += 1) {
       await repo.observeTwitchIdentity({
@@ -3409,7 +3285,7 @@ describe("Discord staff insights workflow", () => {
       createExecutionContext(),
     );
     expect(await addDiscord.json()).toMatchObject({
-      type: 7,
+      type: 4,
       data: { allowed_mentions: { parse: [] } },
     });
 
@@ -3452,7 +3328,6 @@ describe("Discord staff insights workflow", () => {
       data: { allowed_mentions: { parse: [] } },
     });
     expect(await repo.findUserMappingByTwitchLogin("staff_viewer_00")).toMatchObject({
-      discordUserId: "selected-member",
       inGameName: "Helpful PMC",
     });
     expect(outbound).toEqual([]);
@@ -3658,6 +3533,9 @@ describe("Discord unified raid board", () => {
       discordUserId: "requester",
       observedAt: changedAt,
     });
+    await env.DB.prepare(
+      "UPDATE user_mappings SET twitch_link_verified_at=1 WHERE twitch_login='viewer'",
+    ).run();
     const requests = [
       ["other_pve", "other-pve", "pve", "woods"],
       ["viewer", "queue-viewer", "pve", "customs"],
@@ -3828,6 +3706,7 @@ describe("Discord unified raid board", () => {
   });
 
   it("converges to page one when navigation overlaps request intake and refresh", async () => {
+    await seedVerifiedViewer();
     const repo = await seedBoard();
     const customId = pageId(await repo.getBoardSnapshot());
     const intakeContext = createExecutionContext();
@@ -3869,4 +3748,348 @@ describe("Discord unified raid board", () => {
       await env.DB.prepare("DROP TRIGGER reject_order_dirty").run();
     }
   });
+});
+
+async function activityInteraction(
+  id: string,
+  customId?: string,
+  actor = "volunteer",
+  messageId = "message-1",
+) {
+  const execution = createExecutionContext();
+  const response = await worker.fetch(
+    await signedRequest(
+      context({
+        id,
+        channel_id: config.discord.staffChannelId,
+        member: {
+          user: { id: actor, username: actor },
+          roles: actor === "volunteer" ? [config.discord.volunteerRoleId] : [],
+        },
+        ...(customId
+          ? { type: 3, message: { id: messageId }, data: { custom_id: customId, values: [] } }
+          : { type: 2, data: { type: 1, name: "activity" } }),
+      }),
+    ),
+    testEnvironment,
+    execution,
+  );
+  await waitOnExecutionContext(execution);
+  return response;
+}
+
+it("activity list opens three staff messages with ten grouped rows and no duplicate on reopen", async () => {
+  const repo = new D1MvpRepository(env.DB);
+  for (let i = 1; i <= 11; i++)
+    await createRepositoryRequest(repo, i, i === 1 ? "woods" : "customs");
+  expect(await (await activityInteraction("deny", undefined, "viewer")).json()).toMatchObject({
+    type: 4,
+    data: { flags: 64 },
+  });
+  expect(outbound).toEqual([]);
+  const completion = await deferredCompletion(await activityInteraction("open"), "open");
+  const posts = outbound.filter((call) => call.method === "POST");
+  expect(posts).toHaveLength(3);
+  const pve = posts.find((call) => JSON.stringify(call.body).includes("PvE"))?.body;
+  expect(pve).toMatchObject({ flags: 32768, allowed_mentions: { parse: [] } });
+  const payload = JSON.stringify(pve);
+  expect(payload.match(/"label":"Take"/g)).toHaveLength(10);
+  expect(payload.match(/Customs/g)).toHaveLength(1);
+  expect(payload).not.toContain("Woods");
+  expect(payload).toContain("Pull goal 2");
+  expect(payload).toContain(":R>");
+  expect(payload).toContain("Next");
+  expect(JSON.stringify(completion).match(/discord.com\/channels/g)).toHaveLength(3);
+  await activityInteraction("again");
+  expect(outbound.filter((call) => call.method === "POST")).toHaveLength(3);
+});
+
+function activityButton(body: unknown, label: string) {
+  const found = JSON.stringify(body).match(
+    new RegExp(`"label":"${label}","custom_id":"([^"]+)"`),
+  )?.[1];
+  if (!found) throw new Error(`Missing ${label}`);
+  return found;
+}
+
+it("activity list fences shared navigation, preserves the page on sweep and resets on Refresh", async () => {
+  const repo = new D1MvpRepository(env.DB);
+  for (let i = 1; i <= 12; i++) await createRepositoryRequest(repo, i);
+  await activityInteraction("open");
+  const boardId =
+    (await env.DB.prepare(
+      "SELECT message_id FROM activity_board_messages WHERE game_mode=2",
+    ).first<string>("message_id")) ?? "";
+  const first = outbound.find((call) => JSON.stringify(call.body).includes("PvE"))?.body;
+  const next = activityButton(first, "Next");
+  const latest = () => outbound.findLast((call) => call.url.endsWith("/" + boardId))?.body;
+  await activityInteraction("next", next, "volunteer", boardId);
+  expect(JSON.stringify(latest())).toContain("Pull goal 11");
+  const prev = activityButton(latest(), "Previous");
+  await activityInteraction("stale", next, "volunteer", boardId);
+  expect(activityButton(latest(), "Previous")).toBe(prev);
+  await createRepositoryRequest(repo, 13);
+  await worker.scheduled({ scheduledTime: changedAt.getTime() + 1000 }, testEnvironment);
+  expect(JSON.stringify(latest())).toContain("Pull goal 13");
+  await activityInteraction("prev", activityButton(latest(), "Previous"), "volunteer", boardId);
+  expect(JSON.stringify(latest())).not.toContain("Pull goal 11");
+  await activityInteraction("again", activityButton(latest(), "Next"), "volunteer", boardId);
+  expect(JSON.stringify(latest())).toContain("Pull goal 11");
+  await activityInteraction("refresh", activityButton(latest(), "Refresh"), "volunteer", boardId);
+  expect(JSON.stringify(latest())).not.toContain("Pull goal 11");
+});
+
+it("activity list takes silently and allows only the leader to manage without an override", async () => {
+  await createRepositoryRequest(new D1MvpRepository(env.DB), 1);
+  await env.DB.prepare(
+    "UPDATE user_mappings SET discord_user_id='12345678',twitch_link_verified_at=1",
+  ).run();
+  await activityInteraction("open");
+  const boardId =
+    (await env.DB.prepare(
+      "SELECT message_id FROM activity_board_messages WHERE game_mode=2",
+    ).first<string>("message_id")) ?? "";
+  const first = outbound.find((call) => JSON.stringify(call.body).includes("PvE"))?.body;
+  const take = activityButton(first, "Take");
+  const latest = () => outbound.findLast((call) => call.url.endsWith("/" + boardId))?.body;
+  await activityInteraction("take", take, "volunteer", boardId);
+  expect(outbound.filter((call) => call.method === "POST")).toHaveLength(3);
+  const manage = activityButton(latest(), "Manage");
+  expect(JSON.stringify(latest())).toContain("<@volunteer>");
+  const privatePanel = await (
+    await activityInteraction("manage", manage, "volunteer", boardId)
+  ).json();
+  expect(privatePanel).toMatchObject({ type: 4, data: { flags: 64 } });
+  const release = activityButton(privatePanel, "Release");
+  const complete = activityButton(privatePanel, "Complete");
+  expect(activityButton(privatePanel, "Ping")).toBeTruthy();
+  expect(activityButton(privatePanel, "Cancel request")).toBeTruthy();
+  const confirm = await (await activityInteraction("complete", complete)).json();
+  expect(JSON.stringify(confirm)).toContain("Customs");
+  expect(activityButton(confirm, "Confirm")).toBeTruthy();
+  await activityInteraction("release", release);
+  expect(activityButton(latest(), "Take")).not.toBe(take);
+  await activityInteraction("old", activityButton(confirm, "Confirm"));
+  expect(
+    await env.DB.prepare("SELECT state,taken_by_discord_user_id FROM help_requests").first(),
+  ).toEqual({ state: 1, taken_by_discord_user_id: null });
+});
+
+it("activity list sends one volunteer Ping per Manage panel and never renews activity", async () => {
+  await createRepositoryRequest(new D1MvpRepository(env.DB), 1);
+  await env.DB.prepare(
+    "UPDATE user_mappings SET discord_user_id='12345678',twitch_link_verified_at=1",
+  ).run();
+  await activityInteraction("open");
+  const boardId =
+    (await env.DB.prepare(
+      "SELECT message_id FROM activity_board_messages WHERE game_mode=2",
+    ).first<string>("message_id")) ?? "";
+  const first = outbound.find((call) => JSON.stringify(call.body).includes("PvE"))?.body;
+  await activityInteraction("take", activityButton(first, "Take"), "volunteer", boardId);
+  const manage = activityButton(
+    outbound.findLast((call) => call.url.endsWith("/" + boardId))?.body,
+    "Manage",
+  );
+  const panel = await (await activityInteraction("manage", manage, "volunteer", boardId)).json();
+  const ping = activityButton(panel, "Ping");
+  await activityInteraction("ping", ping);
+  await activityInteraction("double-click", ping);
+  const calls = () =>
+    outbound.filter(
+      (call) => call.method === "POST" && call.url.includes(config.discord.requestChannelId),
+    );
+  expect(calls()).toHaveLength(1);
+  expect(calls()[0]?.body).toMatchObject({ allowed_mentions: { parse: [], users: ["12345678"] } });
+  expect(calls()[0]?.body.content).toContain("<@volunteer>");
+  const second = await (await activityInteraction("reopen", manage, "volunteer", boardId)).json();
+  await activityInteraction("second", activityButton(second, "Ping"));
+  expect(calls()).toHaveLength(2);
+  expect(
+    await env.DB.prepare("SELECT last_active_at FROM recent_activity").first("last_active_at"),
+  ).toBe(changedAt.getTime() + 1);
+});
+
+it("activity list stays private while /cancel lets a requester confirm their own withdrawal", async () => {
+  const repo = new D1MvpRepository(env.DB);
+  await createRepositoryRequest(repo, 1);
+  await env.DB.prepare(
+    "UPDATE user_mappings SET discord_user_id='requester',twitch_link_verified_at=1",
+  ).run();
+  async function withdraw(id: string, customId?: string, user = "requester") {
+    const execution = createExecutionContext();
+    const response = await worker.fetch(
+      await signedRequest(
+        context({
+          id,
+          member: { user: { id: user, username: user }, roles: [] },
+          ...(customId
+            ? { type: 3, data: { custom_id: customId, values: [] } }
+            : { type: 2, data: { name: "cancel", type: 1 } }),
+        }),
+      ),
+      testEnvironment,
+      execution,
+    );
+    await waitOnExecutionContext(execution);
+    return response.json();
+  }
+  const choices = await withdraw("choose");
+  expect(choices).toMatchObject({ type: 4, data: { flags: 64 } });
+  expect(JSON.stringify(choices)).not.toContain("Take");
+  const confirm = await withdraw("selected", activityButton(choices, "PvE · Customs"));
+  expect(JSON.stringify(confirm)).toContain("Pull goal 1");
+  const button = activityButton(confirm, "Confirm");
+  await withdraw("wrong", button, "other");
+  expect(await env.DB.prepare("SELECT state FROM help_requests").first("state")).toBe(1);
+  await withdraw("confirm", button);
+  expect(await env.DB.prepare("SELECT state FROM help_requests").first("state")).toBe(3);
+  expect(outbound).toEqual([]);
+});
+
+it("activity list booking verifies Discord before Twitch, consumes each callback once and opens a fresh modal", async () => {
+  const runtime = {
+    ...testEnvironment,
+    DISCORD_CLIENT_SECRET: "test-discord",
+    TWITCH_CLIENT_SECRET: "test-twitch",
+    OAUTH_ORIGIN: "https://example.com",
+  };
+  const request = async () =>
+    worker.fetch(
+      await signedRequest(
+        context({
+          id: "booking",
+          type: 2,
+          data: { name: "request", type: 1, options: [{ type: 3, name: "mode", value: "pve" }] },
+        }),
+      ),
+      runtime,
+      createExecutionContext(),
+    );
+  const prompt = await (await request()).json<{
+    data: { components: { components: { url: string }[] }[] };
+  }>();
+  expect(prompt).toMatchObject({ type: 4, data: { flags: 64 } });
+  const link = prompt.data.components[0]?.components[0]?.url ?? "";
+  const get = (url: string, cookie = "") =>
+    worker.fetch(new Request(url, { headers: { cookie } }), runtime, createExecutionContext());
+  const start = await get(link);
+  const cookie = start.headers.get("set-cookie")?.split(";")[0] ?? "";
+  const callback = (redirect: Response) => {
+    const params = new URL(redirect.headers.get("location") ?? "").searchParams;
+    return params.get("redirect_uri") + "?code=example&state=" + params.get("state");
+  };
+  expect(start.headers.get("location")).toContain("discord.com/oauth2/authorize");
+  expect(cookie).toBeTruthy();
+  const api = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json({ access_token: "discord-token" }))
+    .mockResolvedValueOnce(Response.json({ id: "requester" }))
+    .mockResolvedValueOnce(Response.json({ access_token: "twitch-token" }))
+    .mockResolvedValueOnce(
+      Response.json({ data: [{ id: "stable-twitch", login: "twitchviewer" }] }),
+    );
+  expect((await get(callback(start))).status).toBe(400);
+  const twitch = await get(callback(start), cookie);
+  expect(twitch.headers.get("location")).toContain("id.twitch.tv/oauth2/authorize");
+  expect((await get(callback(start), cookie)).status).toBe(400);
+  expect((await get(callback(twitch), cookie)).status).toBe(200);
+  expect((await get(callback(twitch), cookie)).status).toBe(400);
+  expect(api).toHaveBeenCalledTimes(4);
+  expect(await env.DB.prepare("SELECT 1 FROM help_requests").first()).toBeNull();
+  const modal = await worker.fetch(
+    await signedRequest(
+      context({ type: 3, data: { custom_id: activityButton(prompt, "Continue"), values: [] } }),
+    ),
+    runtime,
+    createExecutionContext(),
+  );
+  expect(await modal.json()).toMatchObject({
+    type: 9,
+    data: { custom_id: "request:create:v2:pve" },
+  });
+  const next = await (await request()).json();
+  expect(next).toMatchObject({ type: 9 });
+  expect(JSON.stringify(next)).not.toContain("request:twitch-name");
+});
+
+it("activity list booking ignores typed logins and blocks stale submission after reset", async () => {
+  await env.DB.prepare(
+    "INSERT INTO user_mappings(twitch_login,twitch_user_id,discord_user_id,created_at,updated_at,twitch_link_verified_at) VALUES('verified','stable','requester',1,1,1)",
+  ).run();
+  const submit = async (id: string, map: string) => {
+    const execution = createExecutionContext();
+    const response = await worker.fetch(
+      await signedRequest(requestModal(id, "pve", false, map)),
+      testEnvironment,
+      execution,
+    );
+    await waitOnExecutionContext(execution);
+    return response.json();
+  };
+  await submit("once", "woods");
+  expect(
+    await env.DB.prepare("SELECT twitch_login,twitch_user_id FROM help_requests").first(),
+  ).toEqual({ twitch_login: "verified", twitch_user_id: "stable" });
+  await env.DB.prepare("UPDATE user_mappings SET twitch_link_verified_at=NULL").run();
+  expect(await submit("again", "customs")).toMatchObject({
+    type: 4,
+    data: { content: expect.stringContaining("/request") },
+  });
+  expect(await env.DB.prepare("SELECT count(*) AS n FROM help_requests").first("n")).toBe(1);
+});
+
+it("activity list reset requires streamer confirmation and revokes pending callbacks but preserves bookings", async () => {
+  await createRepositoryRequest(new D1MvpRepository(env.DB), 1);
+  await env.DB.prepare(
+    "UPDATE user_mappings SET discord_user_id='12345678',twitch_link_verified_at=1",
+  ).run();
+  await env.DB.prepare(
+    "INSERT INTO twitch_link_attempts VALUES('12345678','digest','cookie','exchange',9999999999999)",
+  ).run();
+  const streamer = config.discord.streamerUserId;
+  const directory = await worker.fetch(
+    await signedRequest(
+      context({
+        type: 2,
+        channel_id: config.discord.staffChannelId,
+        member: { user: { id: streamer, username: "Streamer" }, roles: [] },
+        data: { name: "users", type: 1 },
+      }),
+    ),
+    testEnvironment,
+    createExecutionContext(),
+  );
+  expect(JSON.stringify(await directory.json())).toContain('"value":"pull_viewer_1"');
+  const detail = await worker.fetch(
+    await signedRequest(
+      context({
+        type: 3,
+        channel_id: config.discord.staffChannelId,
+        member: { user: { id: streamer, username: "Streamer" }, roles: [] },
+        data: { custom_id: "users:v1:detail:pull_viewer_1", values: ["pull_viewer_1"] },
+      }),
+    ),
+    testEnvironment,
+    createExecutionContext(),
+  );
+  const reset = activityButton(await detail.json(), "Reset Twitch link");
+  const confirm = activityButton(
+    await (await activityInteraction("reset", reset, streamer)).json(),
+    "Confirm",
+  );
+  await activityInteraction("denied", confirm);
+  expect(
+    await env.DB.prepare("SELECT twitch_link_verified_at FROM user_mappings").first(
+      "twitch_link_verified_at",
+    ),
+  ).toBe(1);
+  await activityInteraction("confirm", confirm, streamer);
+  expect(
+    await env.DB.prepare(
+      "SELECT twitch_link_verified_at,discord_user_id FROM user_mappings",
+    ).first(),
+  ).toEqual({ twitch_link_verified_at: null, discord_user_id: null });
+  expect(await env.DB.prepare("SELECT 1 FROM twitch_link_attempts").first()).toBeNull();
+  expect(await env.DB.prepare("SELECT state FROM help_requests").first("state")).toBe(1);
 });

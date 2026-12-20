@@ -301,10 +301,7 @@ for (const operationId of new Set(combined.results.map((result) => result.id))) 
       );
     }
   }
-  if (
-    operationId.startsWith("discord.users.") &&
-    operationId !== "discord.users.complete-discord"
-  ) {
+  if (operationId.startsWith("discord.users.") && operationId !== "discord.users.complete-eft") {
     if (operationResults.some((result) => result.aggregate.rowsWritten.max !== 0)) {
       fail(`${operationId} must not write D1 rows`);
     }
@@ -312,7 +309,7 @@ for (const operationId of new Set(combined.results.map((result) => result.id))) 
     if (pageReads.size !== 1) fail(`${operationId} row reads changed with scale`);
   }
   if (
-    operationId === "discord.users.complete-discord" &&
+    operationId === "discord.users.complete-eft" &&
     operationResults.some(
       (result) => result.aggregate.rowsRead.max > 20 || result.aggregate.rowsWritten.max > 8,
     )

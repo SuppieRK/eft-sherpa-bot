@@ -56,7 +56,7 @@ describe("staff insights Discord presentation", () => {
       { twitchLogin: "viewer", twitchIdentityObserved: false },
       "page_first",
     );
-    expect(JSON.stringify(detail)).toContain("Add Discord member");
+    expect(JSON.stringify(detail)).not.toContain("Add Discord member");
     expect(JSON.stringify(detail)).toContain("Add EFT name");
     expect(JSON.stringify(detail)).toContain("`/link-twitch`");
     const modal = buildEftNameModal("viewer", "page_first");

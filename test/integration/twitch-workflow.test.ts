@@ -260,8 +260,32 @@ describe("Twitch private-pilot commands", () => {
     ).toEqual({ gameMode, mapId: "customs", objective, state: 1, memberState: 0 });
   });
 
+  it("uses the signed chat time only for the open requester, even on delayed replay", async () => {
+    const id = await seedLegacyWaitingRequest({
+      deliveryId: "legacy",
+      gameMode: 2,
+      mapId: "woods",
+      twitchLogin: "viewer",
+      twitchUserId: "twitch-viewer",
+    });
+    const older = await eventSubRequest("earlier", "older");
+    const latest = await eventSubRequest("hello", "newer");
+    const timestamp = Date.parse(latest.headers.get("Twitch-Eventsub-Message-Timestamp") ?? "");
+    for (const request of [latest, older]) {
+      const context = createExecutionContext();
+      await worker.fetch(request, testEnvironment, context);
+      await waitOnExecutionContext(context);
+    }
+    expect((await env.DB.prepare("SELECT * FROM recent_activity").all()).results).toEqual([
+      { platform: 1, user_id: "twitch-viewer", last_active_at: timestamp },
+    ]);
+    expect(
+      await env.DB.prepare("SELECT board_visible FROM help_requests WHERE id=?").bind(id).first(),
+    ).toEqual({ board_visible: 1 });
+  });
+
   it.each(["ordinary chat", "!queue customs", "!position", "!stats"])(
-    "ignores %s without D1 or platform work",
+    "discards %s from a non-requester with one guarded observation and no writes",
     async (text) => {
       const calls = vi
         .spyOn(globalThis, "fetch")
@@ -280,9 +304,8 @@ describe("Twitch private-pilot commands", () => {
       expect(response.status).toBe(204);
       expect(calls).not.toHaveBeenCalled();
       expect(metrics.snapshot()).toMatchObject({
-        bindingCalls: 0,
-        statements: 0,
-        rowsRead: 0,
+        bindingCalls: 1,
+        statements: 1,
         rowsWritten: 0,
       });
     },
@@ -304,6 +327,7 @@ describe("Twitch private-pilot commands", () => {
     }
     expect(twitchFetch).toHaveBeenCalledTimes(2);
     expect(requestBody(twitchFetch.mock.calls[0]?.[1]?.body)).toContain("queued for PvE · Customs");
+    expect(requestBody(twitchFetch.mock.calls[0]?.[1]?.body)).toContain("/link-twitch");
     expect(requestBody(twitchFetch.mock.calls[1]?.[1]?.body)).toContain(
       "already queued for PvE · Customs",
     );

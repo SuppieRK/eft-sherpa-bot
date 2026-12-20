@@ -92,3 +92,14 @@ export function requireCommunityConfig(environment = process.env) {
     return config;
   });
 }
+
+export function activitySettings(environment = process.env) {
+  const origin = new URL(text(environment, "WORKER_BASE_URL"));
+  if (origin.protocol !== "https:" || origin.href !== origin.origin + "/")
+    throw new Error("WORKER_BASE_URL must be an HTTPS origin");
+  const channels = text(environment, "DISCORD_ACTIVITY_CHANNEL_IDS");
+  const ids = channels ? channels.split(",").map((value) => value.trim()) : [];
+  if (ids.length > 5 || ids.some((id) => !stablePlatformId.test(id)))
+    throw new Error("Use up to five comma-separated Discord activity channel IDs");
+  return { OAUTH_ORIGIN: origin.origin, DISCORD_ACTIVITY_CHANNEL_IDS: [...new Set(ids)].join(",") };
+}

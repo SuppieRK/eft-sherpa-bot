@@ -2,6 +2,7 @@ export type RequestState = "waiting" | "planned" | "completed" | "canceled";
 type Platform = "discord" | "twitch";
 
 interface HelpRequestRecord {
+  needsDiscordLink?: boolean;
   id: number;
   reference: string;
   queueSequence: number;
@@ -23,6 +24,7 @@ export interface CreateHelpRequest {
   recipientLimit: number;
   observedAt: Date;
   canReplaceDiscordLink?: boolean;
+  verifiedTwitchId?: string;
 }
 
 export type CreateHelpRequestOutcome =

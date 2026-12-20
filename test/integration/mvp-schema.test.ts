@@ -16,7 +16,7 @@ async function insertMapping(login: string, id: string): Promise<void> {
 }
 
 describe("raid ordering schema", () => {
-  it("contains the seven operational tables and two statistics rollup tables", async () => {
+  it("keeps activity, publication and pending authorizations separate from bookings", async () => {
     const result = await env.DB.prepare(
       `SELECT name FROM sqlite_schema
        WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'
@@ -25,6 +25,9 @@ describe("raid ordering schema", () => {
     ).all<{ name: string }>();
     expect(result.results.map((row) => row.name)).toEqual(
       [
+        "activity_board_messages",
+        "recent_activity",
+        "twitch_link_attempts",
         "event_receipts",
         "help_requests",
         "raid_group_follow_ups",

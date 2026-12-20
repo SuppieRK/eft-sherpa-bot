@@ -24,24 +24,33 @@ export function renderQueueFacts(facts: QueueFacts, platform: "discord" | "twitc
   if (facts.caller === undefined) {
     return platform === "discord" ? "Use `/request` to join." : "Use !request [mode] [map] [goal].";
   }
-  let ahead: string;
-  if (facts.caller.raidsAhead.kind === "more_than") {
-    ahead = `more than ${facts.caller.raidsAhead.count} raids ahead`;
-  } else if (facts.caller.raidsAhead.count === 0) {
-    ahead = "no raids ahead";
+  const raidName = formatModeMap(facts.caller.gameMode, facts.caller.mapName);
+  let primary: string;
+  if ("leaderDiscordUserId" in facts.caller) {
+    const leader =
+      platform === "discord"
+        ? `<@${facts.caller.leaderDiscordUserId}>`
+        : `Discord user ${facts.caller.leaderDiscordUserId}`;
+    primary = `${raidName} · Your sherpa is ${leader}.`;
   } else {
-    ahead = `${plural(facts.caller.raidsAhead.count, "raid")} ahead`;
+    let ahead: string;
+    if (facts.caller.raidsAhead.kind === "more_than") {
+      ahead = `more than ${facts.caller.raidsAhead.count} raids ahead`;
+    } else if (facts.caller.raidsAhead.count === 0) {
+      ahead = "no raids ahead";
+    } else {
+      ahead = `${plural(facts.caller.raidsAhead.count, "raid")} ahead`;
+    }
+    const position =
+      facts.caller.queuePosition.kind === "more_than"
+        ? `${raidName}: More than ${facts.caller.queuePosition.requestsAhead} requests ahead in this mode`
+        : `${raidName}: ${ordinal(facts.caller.queuePosition.ordinal)} in the ${gameModeLabel(facts.caller.gameMode)} queue`;
+    primary = `${position}, ${ahead}.`;
   }
   const other =
     facts.caller.otherActiveModeMapNames.length === 0
       ? ""
       : ` Also queued: ${facts.caller.otherActiveModeMapNames.join(", ")}.`;
-  const raidName = formatModeMap(facts.caller.gameMode, facts.caller.mapName);
-  const position =
-    facts.caller.queuePosition.kind === "more_than"
-      ? `${raidName}: More than ${facts.caller.queuePosition.requestsAhead} requests ahead in this mode`
-      : `${raidName}: ${ordinal(facts.caller.queuePosition.ordinal)} in the ${gameModeLabel(facts.caller.gameMode)} queue`;
-  const primary = `${position}, ${ahead}.`;
   if (platform === "discord" || primary.length + other.length <= 500) return primary + other;
   let additional = "";
   let included = 0;

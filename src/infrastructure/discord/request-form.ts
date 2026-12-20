@@ -12,7 +12,6 @@ export const DISCORD_REQUEST_MODAL_ID = "request:create:v1";
 export const DISCORD_REQUEST_MODAL_V2_PREFIX = "request:create:v2:";
 
 const fields = {
-  twitchLogin: "request:twitch-name",
   inGameName: "request:in-game-name",
   map: "request:map",
   objective: "request:objective",
@@ -80,7 +79,6 @@ export function requestModalGameMode(customId: string): GameMode | undefined {
 export function buildDiscordRequestModal(
   gameMode: GameMode,
   initial?: {
-    twitchLogin?: string;
     inGameName?: string;
   },
 ): DiscordRequestModal {
@@ -88,19 +86,6 @@ export function buildDiscordRequestModal(
     custom_id: `${DISCORD_REQUEST_MODAL_V2_PREFIX}${gameMode}`,
     title: "Ask for raid help",
     components: [
-      {
-        type: 18,
-        label: "Twitch name",
-        description: "Required. You can omit the @ sign.",
-        component: textInput(
-          fields.twitchLogin,
-          1,
-          true,
-          25,
-          "Your Twitch name",
-          initial?.twitchLogin,
-        ),
-      },
       {
         type: 18,
         label: "In-game name",
@@ -151,10 +136,11 @@ export function buildDiscordRequestModal(
 export function validateDiscordRequestModal(
   values: Readonly<Record<string, string>>,
   gameMode: GameMode,
+  twitchLogin: string,
 ): RequestFormValidation {
   return validateRequestForm({
     gameMode,
-    twitchLogin: values[fields.twitchLogin] ?? "",
+    twitchLogin,
     inGameName: values[fields.inGameName] ?? "",
     map: values[fields.map] ?? "",
     objective: values[fields.objective] ?? "",

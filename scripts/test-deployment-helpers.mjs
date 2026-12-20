@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { activitySettings } from "./community-config.mjs";
 import { checkedJson } from "./deployment/fetch-json.mjs";
 import { WORKER_SECRET_NAMES, workerSecrets } from "./deployment/render-worker-secrets.mjs";
 import { repairLegacyRequests } from "./deployment/repair-legacy-requests.mjs";
@@ -24,11 +25,27 @@ const environment = {
 };
 const callback = "https://worker.example/webhooks/twitch/eventsub";
 
+assert.deepEqual(
+  activitySettings({ ...environment, DISCORD_ACTIVITY_CHANNEL_IDS: "12345,67890" }),
+  {
+    OAUTH_ORIGIN: "https://worker.example",
+    DISCORD_ACTIVITY_CHANNEL_IDS: "12345,67890",
+  },
+);
+assert.throws(() => activitySettings({ ...environment, DISCORD_ACTIVITY_CHANNEL_IDS: "wrong" }));
+assert.throws(() => activitySettings({ ...environment, WORKER_BASE_URL: "http://example.com" }));
+
 {
   const secretEnvironment = Object.fromEntries(
     WORKER_SECRET_NAMES.map((name, index) => [name, `secret-${index}`]),
   );
   assert.deepEqual(workerSecrets(secretEnvironment), secretEnvironment);
+  for (const name of ["DISCORD_CLIENT_SECRET", "TWITCH_CLIENT_SECRET"]) {
+    assert.throws(
+      () => workerSecrets({ ...secretEnvironment, [name]: "" }),
+      new RegExp("Missing Worker secret: " + name),
+    );
+  }
   assert.throws(
     () => workerSecrets({ ...secretEnvironment, SPIKE_DIAGNOSTICS_TOKEN: "" }),
     /Missing Worker secret: SPIKE_DIAGNOSTICS_TOKEN/,

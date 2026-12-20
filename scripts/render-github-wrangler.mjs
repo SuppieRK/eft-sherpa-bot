@@ -1,5 +1,5 @@
 import { mkdir, writeFile } from "node:fs/promises";
-import { requireCommunityConfig } from "./community-config.mjs";
+import { activitySettings, requireCommunityConfig } from "./community-config.mjs";
 
 function required(name) {
   const value = process.env[name];
@@ -32,6 +32,7 @@ const configuration = {
   compatibility_date: "2026-08-14",
   account_id: accountId,
   workers_dev: true,
+  triggers: { crons: ["*/5 * * * *"] },
   d1_databases: [
     {
       binding: "DB",
@@ -42,6 +43,7 @@ const configuration = {
   ],
   vars: {
     APP_ENV: "mvp",
+    ...activitySettings(),
     COMMUNITY_ID: community.communityId,
     TWITCH_BROADCASTER_USER_ID: community.twitch.broadcasterUserId,
     TWITCH_BOT_USER_ID: community.twitch.botUserId,
@@ -61,7 +63,7 @@ const configuration = {
   observability: {
     enabled: true,
     head_sampling_rate: 1,
-    logs: { invocation_logs: true, head_sampling_rate: 1 },
+    logs: { invocation_logs: false, head_sampling_rate: 1 },
   },
 };
 
