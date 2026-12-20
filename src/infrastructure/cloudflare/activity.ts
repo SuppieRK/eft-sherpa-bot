@@ -34,7 +34,7 @@ export async function sweepActivity(
   const observations = new Map<string, number>();
   // Reserve subrequests for discovery and publication on the Free plan. Rotate large servers without storing a cursor.
   const sorted = [...channels].sort();
-  const start = (Math.floor(now / 300_000) * 36) % Math.max(sorted.length, 1);
+  const start = (Math.floor(now / 60_000) * 36) % Math.max(sorted.length, 1);
   const selected = sorted.slice(start).concat(sorted.slice(0, start)).slice(0, 36);
   for (let i = 0; i < selected.length; i += 5)
     // oxlint-disable-next-line no-await-in-loop -- Keep at most five message bodies in flight.

@@ -2,7 +2,7 @@
   "$schema": "../node_modules/wrangler/config-schema.json",
   "name": "coffee-bot-mvp",
   "main": "../src/index.ts",
-  "triggers": { "crons": ["*/5 * * * *"] },
+  "triggers": { "crons": ["* * * * *"] },
   "compatibility_date": "2026-08-14",
   "workers_dev": true,
   "d1_databases": [

@@ -29,4 +29,9 @@ The Worker SHALL NOT expose `/internal/schedule/refresh` and SHALL NOT register 
 - **THEN** the Worker returns not found
 
 ### Requirement: Staff activity workflow
-The five-minute poll SHALL affect only recent activity, list visibility, publication and expired authorization attempts. Expiry SHALL NOT release a leader, cancel a request, or reorder a raid.
+The one-minute poll SHALL affect only recent activity, list visibility, publication and expired authorization attempts. Expiry SHALL NOT release a leader, cancel a request, or reorder a raid.
+
+#### Scenario: More than 36 Discord channels are available
+- **WHEN** the Worker samples 72 channels over two consecutive minutes
+- **THEN** each poll checks 36 channels and the two polls cover all 72 channels
+- **AND** the activity window remains 45 minutes

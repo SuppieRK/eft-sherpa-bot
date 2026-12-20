@@ -166,6 +166,8 @@ The technical installer must complete these steps before the first deployment wi
 
 Migration 0015 keeps all bookings and reservations. It restores eligible requests for viewers with activity in the last 45 minutes. It reuses existing staff messages in time order. After the next update, run `/activity` and check for PvE, PvP Seasonal and PvP in that order. Replace saved links. A Worker rollback alone keeps the new database rules and message assignments.
 
-Every five minutes the Worker reads up to 100 recent messages per selected channel. With `*`, it discovers text, announcement, voice and stage channels and accessible active threads. It checks up to 36 channels per run and rotates through larger lists. It can miss older messages in busy channels. It stores only the latest activity time and source ID for open requesters. Messages from bots and webhooks do not count.
+For a manual upgrade, set `triggers.crons` to `["* * * * *"]` in your local Wrangler configuration. After deployment, check that the Worker has one trigger that runs every minute.
 
-**Warning** An older Worker cannot manage individual assignments. Before rollback, pause new bookings, release each assignment, and stop the five-minute trigger. Restore the previous Worker and command list together. Keep the additive schema. A database restore can remove later bookings.
+Every minute the Worker reads up to 100 recent messages per selected channel. With `*`, it discovers text, announcement, voice and stage channels and accessible active threads. It checks up to 36 channels per run and rotates through larger lists. It can miss older messages in busy channels. It stores only the latest activity time and source ID for open requesters. Messages from bots and webhooks do not count.
+
+**Warning** An older Worker cannot manage individual assignments. Before rollback, pause new bookings, release each assignment, and stop the activity trigger. Restore the previous Worker and command list together. Keep the additive schema. A database restore can remove later bookings.

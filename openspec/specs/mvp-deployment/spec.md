@@ -83,12 +83,12 @@ GitHub SHALL store the Twitch client secret and SHALL generate, mask, and upload
 - **WHEN** the operator runs the refresh workflow and approves the production environment
 - **THEN** a new token is uploaded and validated without a code or schema change
 
-### Requirement: Deployment has no schedule trigger
-The internal Worker SHALL have no Twitch schedule refresh route and SHALL use a five-minute cron trigger only for activity and expiry of link attempts. The Twitch application token SHALL remain available for chat delivery and authorization health checks.
+### Requirement: Deployment schedules only activity maintenance
+The internal Worker SHALL have no Twitch schedule refresh route and SHALL use a one-minute cron trigger only for activity and expiry of link attempts. The Twitch application token SHALL remain available for chat delivery and authorization health checks.
 
 #### Scenario: Private Worker is deployed
 - **WHEN** deployment configuration is rendered
-- **THEN** it contains the activity trigger and no Twitch schedule credentials or settings
+- **THEN** it contains only the `* * * * *` activity trigger and no Twitch schedule credentials or settings
 
 ### Requirement: Game modes use additive migration 0002
 Migration `0002` SHALL add non-null compact game-mode fields to help requests and raid groups with PvE as the database default. It SHALL treat every pre-migration help request and raid group as PvE, replace active-request and compatible-raid indexes with mode-aware forms, add an outstanding mode-order index, and install membership compatibility triggers. Migration `0001` SHALL remain unchanged.

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { activitySettings } from "./community-config.mjs";
 import { checkedJson } from "./deployment/fetch-json.mjs";
 import { WORKER_SECRET_NAMES, workerSecrets } from "./deployment/render-worker-secrets.mjs";
@@ -24,6 +25,11 @@ const environment = {
   RECIPIENT_LIMIT: "3",
 };
 const callback = "https://worker.example/webhooks/twitch/eventsub";
+
+for (const file of ["wrangler.jsonc", "config/wrangler.mvp.example.jsonc"]) {
+  const config = JSON.parse(readFileSync(new URL(`../${file}`, import.meta.url), "utf8"));
+  assert.deepEqual(config.triggers.crons, ["* * * * *"], file);
+}
 
 assert.deepEqual(
   activitySettings({ ...environment, DISCORD_ACTIVITY_CHANNEL_IDS: "12345,67890" }),

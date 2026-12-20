@@ -32,7 +32,7 @@ const configuration = {
   compatibility_date: "2026-08-14",
   account_id: accountId,
   workers_dev: true,
-  triggers: { crons: ["*/5 * * * *"] },
+  triggers: { crons: ["* * * * *"] },
   d1_databases: [
     {
       binding: "DB",

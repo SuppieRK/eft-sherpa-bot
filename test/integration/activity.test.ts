@@ -378,6 +378,29 @@ it("combines only verified observations, removes a revoked contact from a conven
   expect((await repo.getRaid(1))?.members[0]?.discordUserId).toBeUndefined();
 });
 
+it("rotates the 36-channel activity sample each minute and expires activity at 45 minutes", async () => {
+  const start = Date.UTC(2026, 0, 1, 12, 0);
+  await book("viewer", start - 44 * 60_000);
+  const channels = Array.from({ length: 72 }, (_, i) => String(10000 + i));
+  const environment = { ...env, DISCORD_ACTIVITY_CHANNEL_IDS: channels.join(",") };
+  const worker = createWorker(testCommunityConfig);
+  const api = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(() => Promise.resolve(Response.json([])));
+  const visible = () =>
+    db.prepare("SELECT board_visible FROM help_requests").first("board_visible");
+
+  await worker.scheduled({ scheduledTime: start }, environment);
+  expect(api).toHaveBeenCalledTimes(36);
+  expect(await visible()).toBe(1);
+  await worker.scheduled({ scheduledTime: start + 60_000 }, environment);
+  expect(api).toHaveBeenCalledTimes(72);
+  expect(
+    new Set(api.mock.calls.map(([url]) => (url instanceof Request ? url.url : String(url)))).size,
+  ).toBe(72);
+  expect(await visible()).toBeNull();
+});
+
 it("discovers server text channels, announcements and active threads without retaining bodies or bot activity", async () => {
   const api = vi.spyOn(globalThis, "fetch").mockImplementation((url) => {
     const path = new URL(url instanceof Request ? url.url : url).pathname;
