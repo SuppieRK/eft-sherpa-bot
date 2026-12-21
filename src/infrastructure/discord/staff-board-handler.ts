@@ -441,12 +441,12 @@ class StaffBoardHandler {
     return ephemeral("Requester pulled up. The remaining source raid stayed in place.");
   }
 
-  private async callRaid(
+  private async startRaid(
     interaction: DiscordMessageComponentInteraction,
     raid: StaffBoardRaid,
     isStreamer: boolean,
-  ): Promise<Response> {
-    const { communityConfig, changedAt } = this.dependencies;
+  ): Promise<StaffBoardRaid> {
+    const { changedAt } = this.dependencies;
     if (raid.state !== "planned" || raid.staffMessageId === undefined) {
       throw new RepositoryInvariantError("That raid is no longer available to start.");
     }
@@ -459,7 +459,7 @@ class StaffBoardHandler {
         "Only the reserved leader or streamer can start this postponed raid.",
       );
     }
-    const started = await this.repository.startRaid({
+    return this.repository.startRaid({
       groupId: raid.id,
       leaderDiscordUserId: interaction.discordUserId,
       leaderType: isStreamer ? "streamer" : "volunteer",
@@ -467,6 +467,10 @@ class StaffBoardHandler {
       canOverrideReservedLeader: isStreamer,
       changedAt,
     });
+  }
+
+  private announceRaid(started: StaffBoardRaid): Response {
+    const { communityConfig, changedAt } = this.dependencies;
     scheduleBackground(
       this.dependencies.context,
       "discord.raid_calls",
@@ -486,14 +490,14 @@ class StaffBoardHandler {
             repository,
             changedAt,
             raid: current,
-            reason: "refresh",
+            reason: "call",
           });
         }
       },
     );
     this.refreshBoardLater();
-    // The final call-status edit must be the only writer for this interaction.
-    return Response.json({ type: 6 });
+    // Enable result controls immediately. The final edit fills in delivery and pull status.
+    return update(renderRaidMessage(started));
   }
 
   private assertRaidControlAccess(
@@ -622,7 +626,7 @@ class StaffBoardHandler {
   private async handleRaidAction(
     interaction: DiscordMessageComponentInteraction,
     action: RaidMessageAction,
-  ): Promise<Response> {
+  ): Promise<Response | StaffBoardRaid> {
     const { communityConfig } = this.dependencies;
     const raid = await this.repository.getRaid(action.raidId);
     if (raid === undefined) throw new RepositoryInvariantError("That raid no longer exists.");
@@ -638,7 +642,7 @@ class StaffBoardHandler {
     if (action.action === "pull_candidates") return this.showPullCandidates(raid);
     if (action.action === "pull_page") return this.showPullCandidates(raid, action.sourceRaidId);
     if (action.action === "pull") return this.pullRequester(interaction, action, raid);
-    if (action.action === "call") return this.callRaid(interaction, raid, isStreamer);
+    if (action.action === "call") return this.startRaid(interaction, raid, isStreamer);
 
     const isReviewedPlanned = this.assertRaidControlAccess(interaction, raid, isStreamer);
     if (isReviewedPlanned && action.action === "result") {
@@ -754,9 +758,9 @@ class StaffBoardHandler {
         }
       },
     );
-    return mutation.outcome === "duplicate"
-      ? ephemeral("That action was already received.")
-      : mutation.value;
+    if (mutation.outcome === "duplicate") return ephemeral("That action was already received.");
+    // Finish the receipt before starting outbound calls and their final edit.
+    return mutation.value instanceof Response ? mutation.value : this.announceRaid(mutation.value);
   }
 }
 

@@ -1,4 +1,4 @@
-import { normalizeTwitchLogin } from "../../domain/user-identity";
+import { normalizeTwitchLogin, retiredLogin } from "../../domain/user-identity";
 import type { CloudflareEnvironment } from "../cloudflare/environment";
 import { requireEnvironmentValue } from "../cloudflare/environment";
 
@@ -30,10 +30,7 @@ export function resolveReusedLogin(environment: CloudflareEnvironment, clientId:
     if (!Array.isArray(users) || !users.some((user) => user?.id === owner && user.login === login))
       return undefined;
     const previous = users.find((user) => user?.id === former);
-    if (!previous)
-      return users.length === 1
-        ? "retired-" + crypto.randomUUID().replaceAll("-", "").slice(0, 16)
-        : undefined;
+    if (!previous) return users.length === 1 ? retiredLogin() : undefined;
     return typeof previous.login === "string" ? normalizeTwitchLogin(previous.login) : undefined;
   };
 }
@@ -68,6 +65,7 @@ export async function sendTwitchChatMessage(
 ): Promise<string> {
   const response = await fetcher(`${environment.TWITCH_API_BASE_URL}/chat/messages`, {
     method: "POST",
+    signal: AbortSignal.timeout(5000),
     headers: {
       Authorization: `Bearer ${requireEnvironmentValue(environment, "TWITCH_APP_ACCESS_TOKEN")}`,
       "Client-Id": identity.clientId,

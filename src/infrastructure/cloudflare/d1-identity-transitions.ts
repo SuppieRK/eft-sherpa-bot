@@ -3,7 +3,7 @@ import {
   RepositoryInvariantError,
   StableTwitchIdentityConflictError,
 } from "../../domain/sherpa-repository";
-import { isRetiredLogin, normalizeTwitchLogin } from "../../domain/user-identity";
+import { isRetiredLogin, normalizeTwitchLogin, retiredLogin } from "../../domain/user-identity";
 
 export interface UserMappingRow {
   twitchLogin: string;
@@ -86,8 +86,14 @@ export class D1IdentityTransitions {
 
   private reassign(input: IdentityObservation, former: string, login: string) {
     // The FK cascade keeps the previous owner's requests with that account.
-    // Refuse to displace a third mapping or a newer observation during the lookup.
+    // A manual profile has no verified Twitch owner. Keep its Discord bookings
+    // separate. The following guard rolls this back if either owner changed.
+    const manual = retiredLogin();
     return [
+      this.database
+        .prepare(`UPDATE user_mappings SET twitch_login=?,updated_at=?
+        WHERE twitch_login=? AND twitch_user_id IS NULL AND twitch_link_verified_at IS NULL AND updated_at<=?`)
+        .bind(manual, input.timestamp, login, input.timestamp),
       this.database
         .prepare(`UPDATE user_mappings SET twitch_login=?1,twitch_observed_at=?2,updated_at=max(updated_at,?2)
         WHERE twitch_login=?3 AND twitch_user_id=?4 AND twitch_observed_at<?2
@@ -102,8 +108,10 @@ export class D1IdentityTransitions {
         .prepare(`UPDATE activity_board_messages SET version=version+1
         WHERE version>0 AND game_mode IN (SELECT game_mode FROM help_requests
           WHERE id IN (SELECT request_id FROM open_request_sources WHERE platform=1 AND user_id=?
-            UNION ALL SELECT request_id FROM open_request_sources WHERE platform=1 AND user_id=?))`)
-        .bind(former, input.twitchUserId),
+            UNION ALL SELECT request_id FROM open_request_sources WHERE platform=1 AND user_id=?
+            UNION ALL SELECT id FROM help_requests WHERE source_platform=0 AND state IN (0,1)
+              AND discord_user_id=(SELECT discord_user_id FROM user_mappings WHERE twitch_login=?)))`)
+        .bind(former, input.twitchUserId, manual),
       this.database.prepare(
         "UPDATE community_state SET board_dirty_version=board_dirty_version+1 WHERE staff_board_message_id IS NOT NULL",
       ),

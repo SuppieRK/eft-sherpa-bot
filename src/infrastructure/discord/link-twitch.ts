@@ -175,7 +175,7 @@ function redirectToProvider(
 function verificationFailure(error: unknown) {
   if (isTwitchIdentityConflict(error))
     return outcome(
-      "Twitch could not confirm the name change. The accounts are still separate. Check your Twitch login before connecting again.",
+      "The Twitch name could not be reassigned. The accounts are still separate. Ask the streamer to check the conflicting profiles.",
       409,
     );
   if (error instanceof Error && error.message.includes("assignment conflict"))

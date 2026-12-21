@@ -825,7 +825,7 @@ async function buildClaimedTwitchCommandResult(input: {
     if (isTwitchIdentityConflict(error)) {
       return {
         replyText:
-          "I could not verify that Twitch login. Your accounts were kept separate. Try again after Twitch confirms the name change.",
+          "I could not verify that Twitch login. Your accounts were kept separate. Ask the streamer to check the conflicting profiles.",
         boardChanged: false,
       };
     }

@@ -5,7 +5,7 @@
 Define the shared viewer commands, Discord identity association, response formatting, and inbound-delivery safety.
 ## Requirements
 ### Requirement: Shared public command words
-Discord SHALL expose `/request` with a required game-mode choice and `/queue` and `/cancel` to viewers. Discord SHALL also expose `/activity`, `/stats` and `/users` as staff-only commands that operate only in the configured staff channel. Twitch SHALL expose `!request [mode] [map] [goal]` and `!queue`; it SHALL NOT expose `!stats` or `!users`. Queue SHALL accept no arguments. Twitch repeat-message markers at the end of `!queue` SHALL be ignored. `/position`, `!position`, and `/spike` SHALL NOT be registered public commands.
+Discord SHALL expose `/request` with a required game-mode choice and `/queue` and `/cancel` to viewers. Discord SHALL also expose `/activity`, `/stats` and `/users` as staff-only commands that operate only in the configured staff channel. Twitch SHALL expose `!request [mode] [map] [goal]` and `!queue`; it SHALL NOT expose `!stats` or `!users`. Queue SHALL accept no arguments. Twitch repeat-message markers SHALL be ignored for `!queue` and `!request`. A goal containing only these markers uses the default. `/position`, `!position`, and `/spike` SHALL NOT be registered public commands.
 
 #### Scenario: Queue is checked on either platform
 - **WHEN** `/queue` or `!queue` is invoked
@@ -146,7 +146,7 @@ Valid Twitch request creation SHALL atomically store the request as planned with
 - **THEN** the existing bounded repair workflow assigns those requests without adding repair work to viewer commands
 
 ### Requirement: Raid calls are best-effort background deliveries
-After the raid start commits, the system SHALL return the Discord interaction response and SHALL attempt Discord and Twitch call delivery concurrently through tracked `waitUntil()` work. It SHALL NOT retry a failed or ambiguous raid call. Refresh the same active raid details after both attempts. Platform delivery outcome and best-effort D1 status persistence SHALL use separate error handling so a successful platform send is not recorded as a platform failure solely because its status write fails.
+After the raid start commits, the system SHALL return the Discord interaction response and SHALL attempt Discord and Twitch call delivery concurrently through tracked `waitUntil()` work. It SHALL NOT retry a failed or ambiguous raid call. Show the active result controls in the initial response. Bound Twitch chat delivery to five seconds. Refresh the same active raid details after both attempts. Retry temporary edit failures with the activity board policy only while the same start, message and membership remain current. Platform delivery outcome and best-effort D1 status persistence SHALL use separate error handling so a successful platform send is not recorded as a platform failure solely because its status write fails.
 
 #### Scenario: Both platform calls are available
 - **WHEN** staff start a raid containing Discord and Twitch recipients

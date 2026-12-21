@@ -588,7 +588,7 @@ The activity workflow SHALL share bookings with conventional grouping. The rules
 
 ### Requirement: Activity counts by mode
 
-Each mode SHALL show available and open request counts across all pages. Open includes protected and idle bookings. Available excludes assignments, their siblings and conventional reservations. Manage rows remain visible. Label the counts as open sherpa requests and ready to take, with the one-hour activity window. Each row on both lists shows relative booking time followed by Last active and the last known relative activity time or N/A. Activity refreshes assigned rows too. A retired Twitch account without a verified Discord contact stays in the open total and private list. It SHALL NOT count as ready. Keep existing assignments visible until staff resolve them.
+Each mode SHALL show available and open request counts across all pages. Open includes protected and idle bookings. Available excludes assignments, their siblings and conventional reservations. Manage rows remain visible. Label the counts as open sherpa requests and ready to take, with the one-hour activity window. Both lists SHALL use one header line per booking with the bold Twitch name, bold Discord mention when linked, relative booking time, then Last active and the last known relative activity time or N/A. Keep the goal and assignment details below the header. Activity refreshes assigned rows too. A retired Twitch account without a verified Discord contact stays in the open total and private list. It SHALL NOT count as ready. Keep existing assignments visible until staff resolve them.
 
 #### Scenario: Activity counts by mode
 

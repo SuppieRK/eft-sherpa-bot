@@ -7,12 +7,11 @@ import type { CloudflareEnvironment } from "../cloudflare/environment";
 import type { DiscordApplicationCommandInteraction } from "./interactions";
 import {
   createDiscordMessage,
-  DISCORD_REQUEST_TIMEOUT_MS,
   DiscordApiError,
   deleteDiscordMessage,
   discordMessageUrl,
+  editDiscordMessageWithRetry,
   updateDiscordInteractionResponse,
-  updateDiscordMessage,
 } from "./messages";
 import { discordReceipt } from "./mutation-lifecycle";
 
@@ -46,9 +45,11 @@ export function modeTitle(mode: number) {
   return gameModeLabel(gameModeFromCode(mode) ?? "pve");
 }
 
-export function requestTimes(row: ActivityRow) {
+export function requestHeader(row: ActivityRow) {
+  const name = safeText(twitchName(row.twitch_login), 55);
+  const contact = row.contact ? `**<@${row.contact}>**` : "Twitch only";
   const relative = (ms: number) => "<t:" + Math.floor(ms / 1000) + ":R>";
-  return `${relative(row.created_at)} · Last active ${row.active === null ? "N/A" : relative(row.active)}`;
+  return `**${name}** · ${contact} · ${relative(row.created_at)} · Last active ${row.active === null ? "N/A" : relative(row.active)}`;
 }
 
 export function openRequests(count: number) {
@@ -77,9 +78,8 @@ function render(board: Board, rows: ActivityRow[], previousPage: boolean, nextPa
       });
     }
     const retired = isRetiredLogin(row.twitch_login);
-    const contact = row.contact ? ` · <@${row.contact}>` : " · Twitch only";
-    const status = row.leader ? ` · With <@${row.leader}>` : "";
-    const content = `**${safeText(twitchName(row.twitch_login), 55)}**${contact}${status}\n${safeText(row.objective, 155)}\n${requestTimes(row)}`;
+    const status = row.leader ? `With <@${row.leader}> · ` : "";
+    const content = `${requestHeader(row)}\n${status}${safeText(row.objective, 155)}`;
     sections.push({
       type: 9,
       components: [{ type: 10, content }],
@@ -258,42 +258,6 @@ export async function openActivity(
   );
 }
 
-// Retry only a failed edit. Replaying a POST or the staff action could duplicate it.
-async function editActivityPost(
-  environment: CloudflareEnvironment,
-  channel: string,
-  messageId: string,
-  payload: ReturnType<typeof render>,
-  leaseUntil: number,
-) {
-  // One retry for a transient failure. Discord may rate limit two successive edits.
-  // oxlint-disable no-await-in-loop -- Honour Discord's delay before retrying this one message.
-  for (let attempt = 0; ; attempt++) {
-    try {
-      await updateDiscordMessage(environment, channel, messageId, payload);
-      return;
-    } catch (error) {
-      const delay = editRetryDelay(error, attempt);
-      if (!delay || Date.now() + delay + DISCORD_REQUEST_TIMEOUT_MS >= leaseUntil) throw error;
-      await new Promise((resolve) => setTimeout(resolve, delay));
-      if (Date.now() + DISCORD_REQUEST_TIMEOUT_MS >= leaseUntil) throw error;
-    }
-  }
-  // oxlint-enable no-await-in-loop
-}
-
-function editRetryDelay(error: unknown, attempt: number) {
-  const rateLimited = error instanceof DiscordApiError && error.status === 429;
-  if (attempt >= (rateLimited ? 2 : 1)) return undefined;
-  if (error instanceof DiscordApiError) {
-    if (error.status === 429) return error.retryAfterMs;
-    if (error.status >= 500) return 500;
-  }
-  if (error instanceof TypeError || (error instanceof Error && error.name === "TimeoutError"))
-    return 500;
-  return undefined;
-}
-
 async function currentPage(db: D1Database, board: Board) {
   let current = await page(db, board);
   if (!current.rows.length && board.anchor_id !== null) {
@@ -321,7 +285,13 @@ async function writePost(
   const payload = render(board, current.rows, current.previous, current.next);
   if (board.message_id) {
     try {
-      await editActivityPost(environment, channel, board.message_id, payload, leaseUntil);
+      await editDiscordMessageWithRetry(
+        environment,
+        channel,
+        board.message_id,
+        payload,
+        leaseUntil,
+      );
     } catch (error) {
       if (!(error instanceof DiscordApiError && error.status === 404)) throw error;
       board.message_id = null;

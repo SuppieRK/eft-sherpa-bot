@@ -8,6 +8,7 @@ import {
   createDiscordMessage,
   DiscordApiError,
   deleteDiscordMessage,
+  editDiscordMessageWithRetry,
   updateDiscordMessage,
 } from "./messages";
 import { type DiscordBotMessage, renderRaidMessage, renderStaffBoard } from "./staff-board";
@@ -267,7 +268,7 @@ interface RaidDetailsInput {
   environment: CloudflareEnvironment;
   communityConfig: CommunityConfig;
   changedAt: Date;
-  reason: "review" | "refresh" | "pull";
+  reason: "review" | "refresh" | "pull" | "call";
   notificationUserId?: string;
   pullCandidateSource?: PullRequesterSource;
   candidatesPreloaded?: boolean;
@@ -319,12 +320,26 @@ async function updateRaidDetails(
   messageId: string,
 ): Promise<string | null | undefined> {
   try {
-    await updateDiscordMessage(
-      input.environment,
-      input.communityConfig.discord.staffChannelId,
-      messageId,
-      message,
-    );
+    const channel = input.communityConfig.discord.staffChannelId;
+    if (input.reason === "call") {
+      await editDiscordMessageWithRetry(
+        input.environment,
+        channel,
+        messageId,
+        message,
+        Date.now() + 20000,
+        async () => {
+          const current = await input.repository.getRaid(input.raid.id);
+          return (
+            current?.state === "active" &&
+            current.startedAt === input.raid.startedAt &&
+            current.staffMessageId === messageId &&
+            current.members.length === input.raid.members.length &&
+            current.members.every((member, i) => member.id === input.raid.members[i]?.id)
+          );
+        },
+      );
+    } else await updateDiscordMessage(input.environment, channel, messageId, message);
     return messageId;
   } catch (error) {
     if (error instanceof DiscordApiError && error.status === 404) return null;

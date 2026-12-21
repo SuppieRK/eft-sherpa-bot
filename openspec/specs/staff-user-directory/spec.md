@@ -46,7 +46,7 @@ The first page SHALL disable Previous. The last page SHALL disable Next. A page 
 - **THEN** the next interaction queries current D1 state from its encoded boundary without relying on stored session state
 
 ### Requirement: Directory corrections
-Staff SHALL be able to add a missing EFT name. Only the streamer SHALL be able to reset a Discord link after confirmation. A user SHALL verify both accounts to establish a new link. Staff SHALL NOT assign a Discord member manually.
+Staff SHALL be able to add a missing EFT name or correct one that exactly matches the Twitch login. Keep that value until staff confirm an edit. Guard the write against a concurrent correction. Render EFT names as literal text. Only the streamer SHALL be able to reset a Discord link after confirmation. A user SHALL verify both accounts to establish a new link. Staff SHALL NOT assign a Discord member manually.
 
 #### Scenario: A stale reset is confirmed
 - **WHEN** the verified pair changes after the confirmation opens

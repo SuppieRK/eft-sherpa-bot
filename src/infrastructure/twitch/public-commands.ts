@@ -54,10 +54,8 @@ function prepareRequest(input: string): TwitchCommandPreparation {
 }
 
 export function prepareTwitchPublicCommand(text: string): TwitchCommandPreparation {
-  const trimmed = text.trim();
-  // Twitch clients can append an invisible suffix to repeated messages.
-  if (/^!queue(?:\s|\u034F|\u200B|\u2063|\u{E0000}|\u{E0001})+$/iu.test(trimmed))
-    return { kind: "ready", command: { name: "queue" } };
+  // Twitch clients append invisible markers to repeated chat messages.
+  const trimmed = text.replaceAll(/[\u034F\u200B\u2063\u{E0000}\u{E0001}]/gu, "").trim();
   const match = publicCommandPattern.exec(trimmed);
   if (match === null) return { kind: "ignored" };
   const name = match[1]?.toLowerCase();

@@ -17,6 +17,8 @@ Keep one Worker, one D1 database and the existing grouping algorithm. Add three 
 
 ## Verification tasks
 
+- Check both headers, correct a login used as an EFT name, and verify that retired manual profiles keep their original Discord bookings. Start a raid with slow calls. Check the immediate result controls and retry only a failed message edit while the raid is unchanged.
+
 Check discovery with no channel configuration. Verify that access denied in one channel does not interrupt activity from another channel.
 
 Submit a second request for the same mode and map with a different goal. Check that the reply identifies the existing booking and that its goal, membership and queue position stay the same. In Discord, check the original date. A new submission renews activity for eligible bookings. A frozen or reserved booking stays off the list and the private reply explains why. Replay the original interaction ID and check that the original confirmation returns.
@@ -25,7 +27,7 @@ Use signed Worker requests, mocked provider calls, local D1 migrations and trans
 
 ## Review open requests
 
-Use the existing mode message rows for the open, available and protected counts. Version zero means staff have not opened the lists. Label the total as open sherpa requests and the available count as ready to take. Explain the one-hour activity window in the header. Each row on both lists shows the relative booking time, then **Last active** and the relative activity time or **N/A**. Keep the time current on assigned rows. Each open booking contributes one to open and at most one to available or protected. A leader's Manage row is protected. A hidden sibling can also be protected. Trigger updates subtract the old contribution and add the new one in the same transaction. Replays and renewals cannot increment a total twice. The migration checks all open bookings before commit. No repair command or periodic recount is necessary.
+Use the existing mode message rows for the open, available and protected counts. Version zero means staff have not opened the lists. Label the total as open sherpa requests and the available count as ready to take. Explain the one-hour activity window in the header. Both lists put the bold Twitch name, bold Discord mention and relative booking time on the first line, followed by **Last active** and the relative activity time or **N/A**. Keep the time current on assigned rows. Each open booking contributes one to open and at most one to available or protected. A leader's Manage row is protected. A hidden sibling can also be protected. Trigger updates subtract the old contribution and add the new one in the same transaction. Replays and renewals cannot increment a total twice. The migration checks all open bookings before commit. No repair command or periodic recount is necessary.
 
 Keep one observation per authoritative source while the person has open requests. An indexed marker removes an expired observation from the next sweep. This preserves the time for review. Renewals clear the marker. Closing the final request clears the observations. LEGACY_RAID_BOARD comments identify the conventional reservation rules to remove when that workflow retires. Keep protection for individual assignments.
 

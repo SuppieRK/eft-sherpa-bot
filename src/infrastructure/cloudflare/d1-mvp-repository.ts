@@ -2704,7 +2704,7 @@ export class D1MvpRepository
     const row = await this.database
       .prepare(
         `UPDATE user_mappings SET in_game_name = ?, updated_at = ?
-         WHERE twitch_login = ? AND in_game_name IS NULL
+         WHERE twitch_login = ? AND (in_game_name IS NULL OR in_game_name=twitch_login)
          RETURNING twitch_login AS twitchLogin, twitch_user_id AS twitchUserId,
                    discord_user_id AS discordUserId,
                    discord_display_name AS discordDisplayName,

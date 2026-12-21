@@ -620,7 +620,7 @@ describe("Discord progressive raid workflow", () => {
       startContext,
     );
     expect(start.status).toBe(200);
-    expect(await start.json()).toMatchObject({ type: 6 });
+    expect(await start.json()).toMatchObject({ type: 7 });
     await waitOnExecutionContext(startContext);
     expect(outbound.filter((request) => request.method === "POST")).toHaveLength(3);
     const requestCall = outbound.find(
@@ -1152,7 +1152,7 @@ describe("Discord progressive raid workflow", () => {
         callContext,
       );
       expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({ type: 6 });
+      expect(await response.json()).toMatchObject({ type: 7 });
       await waitOnExecutionContext(callContext);
       const discordCall = outbound.find((request) =>
         request.url.includes(`/channels/${config.discord.requestChannelId}/messages`),
@@ -1188,68 +1188,85 @@ describe("Discord progressive raid workflow", () => {
     },
   );
 
-  it("keeps the raid active and reports partial call delivery failure", async () => {
-    await worker.fetch(
-      await signedRequest(requestModal("partial-call-request")),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    const repo = new D1MvpRepository(env.DB);
-    const raid = (await repo.getBoardSnapshot(changedAt)).raids[0] as StaffBoardRaid;
-    const staff = {
-      channel_id: config.discord.staffChannelId,
-      member: { user: { id: config.discord.streamerUserId, username: "Streamer" }, roles: [] },
-    };
-    const reviewContext = createExecutionContext();
-    await worker.fetch(
-      await signedRequest(
-        context({
-          ...staff,
-          id: "partial-call-review",
-          type: 3,
-          data: { custom_id: "board:v7:review", values: [String(raid.id)] },
-        }),
-      ),
-      testEnvironment,
-      reviewContext,
-    );
-    await waitOnExecutionContext(reviewContext);
-    createResponseStatus = 500;
-    const twitchFetch = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValue(Response.json({ data: [{ message_id: "partial-call", is_sent: true }] }));
+  it.each([false, true])(
+    "reports partial call delivery failure and only retries a current message (replaced %s)",
+    async (replaced) => {
+      await worker.fetch(
+        await signedRequest(requestModal("partial-call-request")),
+        testEnvironment,
+        createExecutionContext(),
+      );
+      const repo = new D1MvpRepository(env.DB);
+      const raid = (await repo.getBoardSnapshot(changedAt)).raids[0] as StaffBoardRaid;
+      const staff = {
+        channel_id: config.discord.staffChannelId,
+        member: { user: { id: config.discord.streamerUserId, username: "Streamer" }, roles: [] },
+      };
+      const reviewContext = createExecutionContext();
+      await worker.fetch(
+        await signedRequest(
+          context({
+            ...staff,
+            id: "partial-call-review",
+            type: 3,
+            data: { custom_id: "board:v7:review", values: [String(raid.id)] },
+          }),
+        ),
+        testEnvironment,
+        reviewContext,
+      );
+      await waitOnExecutionContext(reviewContext);
+      createResponseStatus = 500;
+      const detail = (await repo.getRaid(raid.id))?.staffMessageId ?? "";
+      messagePatchStatuses.set(detail, 503);
+      const twitchFetch = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValue(
+          Response.json({ data: [{ message_id: "partial-call", is_sent: true }] }),
+        );
 
-    const callContext = createExecutionContext();
-    const response = await worker.fetch(
-      await signedRequest(
-        context({
-          ...staff,
-          id: "partial-call-start",
-          type: 3,
-          data: { custom_id: `raid:v2:call:${raid.id}`, values: [] },
-        }),
-      ),
-      testEnvironment,
-      callContext,
-    );
+      const callContext = createExecutionContext();
+      const response = await worker.fetch(
+        await signedRequest(
+          context({
+            ...staff,
+            id: "partial-call-start",
+            type: 3,
+            data: { custom_id: `raid:v2:call:${raid.id}`, values: [] },
+          }),
+        ),
+        testEnvironment,
+        callContext,
+      );
 
-    expect(await response.json()).toEqual({ type: 6 });
-    await waitOnExecutionContext(callContext);
-    expect(await repo.getRaid(raid.id)).toMatchObject({
-      state: "active",
-      leaderDiscordUserId: config.discord.streamerUserId,
-      discordCallStatus: "failed",
-      twitchCallStatus: "sent",
-    });
-    expect(
-      outbound.some(
-        (call) =>
-          call.method === "PATCH" &&
-          JSON.stringify(call.body).includes("Discord failed · Twitch sent"),
-      ),
-    ).toBe(true);
-    twitchFetch.mockRestore();
-  });
+      expect(await response.json()).toMatchObject({ type: 7 });
+      const edits = () =>
+        outbound.filter((c) => c.method === "PATCH" && c.url.endsWith("/" + detail));
+      await vi.waitFor(() => expect(edits()).toHaveLength(1));
+      if (replaced)
+        await env.DB.prepare("UPDATE raid_groups SET staff_message_id='replacement' WHERE id=?")
+          .bind(raid.id)
+          .run();
+      messagePatchStatuses.delete(detail);
+      await waitOnExecutionContext(callContext);
+      expect(edits()).toHaveLength(replaced ? 1 : 2);
+      expect(twitchFetch).toHaveBeenCalledTimes(1);
+      expect(await repo.getRaid(raid.id)).toMatchObject({
+        state: "active",
+        leaderDiscordUserId: config.discord.streamerUserId,
+        discordCallStatus: "failed",
+        twitchCallStatus: "sent",
+      });
+      expect(
+        outbound.some(
+          (call) =>
+            call.method === "PATCH" &&
+            JSON.stringify(call.body).includes("Discord failed · Twitch sent"),
+        ),
+      ).toBe(true);
+      twitchFetch.mockRestore();
+    },
+  );
 
   it("returns before concurrent best-effort raid calls finish", async () => {
     await worker.fetch(
@@ -1301,7 +1318,11 @@ describe("Discord progressive raid workflow", () => {
       executionContext,
     );
 
-    expect(await response.json()).toEqual({ type: 6 });
+    const immediate = await response.json();
+    expect(immediate).toMatchObject({ type: 7 });
+    expect(JSON.stringify(immediate)).toContain("Status: Active");
+    expect(JSON.stringify(immediate)).toContain("Helped");
+    expect(JSON.stringify(immediate)).not.toContain("Cancel review");
     await vi.waitFor(() => expect(startedPlatforms.sort()).toEqual(["discord", "twitch"]));
     releaseCalls();
     await waitOnExecutionContext(executionContext);
@@ -2415,7 +2436,7 @@ describe("Discord requester pull-up workflow", () => {
         testEnvironment,
         callContext,
       );
-      expect(await startedResponse.json()).toEqual({ type: 6 });
+      expect(await startedResponse.json()).toMatchObject({ type: 7 });
       await waitOnExecutionContext(callContext);
       expect(
         JSON.stringify(
@@ -4038,6 +4059,15 @@ it("activity list takes silently and allows only the leader to manage without an
   expect(outbound.filter((call) => call.method === "POST")).toHaveLength(3);
   const manage = activityButton(latest(), "Manage");
   expect(JSON.stringify(latest())).toContain("<@volunteer>");
+  const header =
+    "**pull\\_viewer\\_1** · **<@12345678>** · <t:" +
+    timestamp +
+    ":R> · Last active <t:" +
+    timestamp +
+    ":R>";
+  for (const payload of [first, latest(), await staffRequests("headers")]) {
+    expect(JSON.stringify(payload)).toContain(JSON.stringify(header).slice(1, -1));
+  }
   expect(JSON.stringify(latest())).toContain(`<t:${timestamp}:R> · Last active <t:${timestamp}:R>`);
   await env.DB.prepare("UPDATE recent_activity SET last_active_at=last_active_at+5000").run();
   await worker.scheduled({ scheduledTime: changedAt.getTime() + 60000 }, testEnvironment);

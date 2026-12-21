@@ -361,6 +361,28 @@ describe("Twitch private-pilot commands", () => {
     ).toEqual({ count: 1, objective: "pocket watch" });
   });
 
+  it("lets staff replace an old Twitch placeholder once without changing other names", async () => {
+    const repo = new D1MvpRepository(env.DB);
+    await repo.createRequest({
+      sourcePlatform: "twitch",
+      sourceDeliveryId: "old",
+      twitchUserId: "owner",
+      twitchLogin: "viewer",
+      inGameName: "viewer",
+      gameMode: "pve",
+      mapId: "woods",
+      objective: "Help",
+      recipientLimit: 4,
+      observedAt: new Date(),
+    });
+    const input = { twitchLogin: "viewer", inGameName: "Actual PMC", changedAt: new Date() };
+    expect((await repo.completeMissingInGameNameAndGet(input)).outcome).toBe("updated");
+    expect((await repo.getRaid(1))?.members[0]?.inGameName).toBe("Actual PMC");
+    expect(
+      (await repo.completeMissingInGameNameAndGet({ ...input, inGameName: "Other" })).outcome,
+    ).toBe("stale");
+  });
+
   it("uses the saved EFT name for Twitch bookings and raid details", async () => {
     const repo = new D1MvpRepository(env.DB);
     await repo.upsertUserMapping({
@@ -558,6 +580,60 @@ describe("Twitch private-pilot commands", () => {
       ).toContain("renamed");
     },
   );
+
+  it("separates a manual profile and its Discord booking before assigning a verified owner's new login", async () => {
+    const repo = new D1MvpRepository(env.DB, () => Promise.resolve("renamed"));
+    await repo.createRequest({
+      sourcePlatform: "discord",
+      sourceDeliveryId: "manual",
+      twitchLogin: "renamed",
+      discordUserId: "manual-discord",
+      gameMode: "pvp",
+      mapId: "woods",
+      objective: "Keep",
+      inGameName: "Manual PMC",
+      observedAt: new Date(1000),
+      recipientLimit: 4,
+    });
+    await repo.observeTwitchIdentity({
+      twitchLogin: "viewer",
+      twitchUserId: "former",
+      observedAt: new Date(2000),
+    });
+    await env.DB.exec(
+      "UPDATE activity_board_messages SET version=1,rendered=1,message_id='manual-board' WHERE game_mode=1",
+    );
+    await repo.observeTwitchIdentity({
+      twitchLogin: "viewer",
+      twitchUserId: "new",
+      observedAt: new Date(3000),
+    });
+    expect(await repo.findUserMappingByTwitchLogin("viewer")).toEqual({
+      twitchUserId: "new",
+      twitchLogin: "viewer",
+      twitchIdentityObserved: true,
+    });
+    expect(await repo.findUserMappingByTwitchLogin("renamed")).toEqual({
+      twitchUserId: "former",
+      twitchLogin: "renamed",
+      twitchIdentityObserved: true,
+    });
+    expect(
+      await env.DB.prepare(
+        "SELECT u.discord_user_id,u.twitch_user_id,u.in_game_name,r.twitch_login GLOB 'retired-*',r.state FROM help_requests r JOIN user_mappings u USING(twitch_login)",
+      ).raw(),
+    ).toEqual([["manual-discord", null, "Manual PMC", 1, 1]]);
+    expect(
+      await env.DB.prepare(
+        "SELECT open_count,available_count,version>rendered FROM activity_board_messages WHERE game_mode=1",
+      ).raw(),
+    ).toEqual([[1, 1, 1]]);
+    expect((await repo.getRaid(1))?.members[0]).toMatchObject({
+      twitchLogin: "Retired account",
+      discordUserId: "manual-discord",
+      skipTwitchCall: true,
+    });
+  });
 
   it("replies without displacing a third owner when the former login is occupied", async () => {
     await env.DB.exec(

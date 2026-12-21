@@ -1,6 +1,5 @@
 import { gameModeCode, parseGameMode } from "../../domain/game-mode";
 import { resolveTarkovMap } from "../../domain/maps/catalog";
-import { twitchName } from "../../domain/user-identity";
 import type { DiscordInteractionDependencies } from "../../index";
 import { refreshAfterRequestChange } from "./activity-actions";
 import {
@@ -9,7 +8,7 @@ import {
   modeTitle,
   openRequests,
   requestDetails,
-  requestTimes,
+  requestHeader,
   safeText,
 } from "./activity-board";
 import type {
@@ -40,12 +39,11 @@ function reply(
 }
 type ReviewRow = ActivityRow & { status: number };
 function describe(row: ReviewRow) {
-  const contact = row.contact ? "<@" + row.contact + ">" : "Twitch only";
   const label = row.leader
     ? "With <@" + row.leader + ">"
     : ["", "", "In raid", "In review", "Reserved", "Busy elsewhere"][row.status];
   const status = label ? " · " + label : "";
-  return `**${safeText(twitchName(row.twitch_login), 48)}** · ${contact} · **${resolveTarkovMap(row.map_id)?.name ?? "Unknown map"}**${status}\n${safeText(row.objective, 150)}\n${requestTimes(row)}`;
+  return `${requestHeader(row)}\n**${resolveTarkovMap(row.map_id)?.name ?? "Unknown map"}**${status} · ${safeText(row.objective, 150)}`;
 }
 
 type Cursor = { direction: "at" | "prev" | "next" | "first"; time: number; id: number };

@@ -37,6 +37,7 @@ describe("Twitch API client", () => {
     expect(messageId).toBe("message-1");
     const request = fetcher.mock.calls[0];
     expect(request?.[0]).toBe("https://api.twitch.tv/helix/chat/messages");
+    expect(request?.[1]?.signal).toBeInstanceOf(AbortSignal);
     expect(request?.[1]?.headers).toEqual({
       Authorization: "Bearer token-1",
       "Client-Id": "client-1",

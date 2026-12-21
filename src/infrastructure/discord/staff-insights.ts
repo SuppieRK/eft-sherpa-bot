@@ -4,6 +4,7 @@ import type {
   StaffUserDirectoryPage,
 } from "../../domain/staff-user-directory";
 import { directoryKey, twitchName } from "../../domain/user-identity";
+import { safeText } from "./activity-board";
 
 export const DISCORD_STAFF_STATS_COMMAND = "stats";
 export const DISCORD_STAFF_USERS_COMMAND = "users";
@@ -118,18 +119,13 @@ export function renderStaffStatistics(statistics: StaffStatistics): StaffInsight
   };
 }
 
-const markdownEscapeReplacement = String.raw`\$1`;
-
 function directoryEntry(entry: StaffUserDirectoryEntry): string {
   const verification = entry.linkVerified ? "verified" : "unverified";
   const discordIdentity =
     entry.discordUserId === undefined
       ? "Not linked"
       : `<@${entry.discordUserId}> (${verification})`;
-  const inGameName =
-    entry.inGameName === undefined
-      ? "Missing"
-      : entry.inGameName.replaceAll(/([\\`*_~|>])/g, markdownEscapeReplacement);
+  const inGameName = entry.inGameName === undefined ? "Missing" : safeText(entry.inGameName, 128);
   return [
     `Twitch: ${twitchName(entry.twitchLogin, "@")} (${entry.twitchIdentityObserved ? "ID observed" : "ID not observed"})`,
     `Discord: ${discordIdentity}`,
@@ -208,12 +204,12 @@ export function renderUserDetail(
       label: "Reset Twitch link",
       custom_id: encode("reset", entry.twitchLogin, entry.discordUserId),
     });
-  if (entry.inGameName === undefined) {
+  if (entry.inGameName === undefined || entry.inGameName === entry.twitchLogin) {
     buttons.push({
       type: 2,
       style: 1,
       custom_id: encode("add_eft", entry.twitchLogin, pageFirst),
-      label: "Add EFT name",
+      label: entry.inGameName === undefined ? "Add EFT name" : "Correct EFT name",
     });
   }
   buttons.push({
@@ -239,7 +235,7 @@ export function renderUserDetail(
 export function buildEftNameModal(twitchLogin: string, pageFirst: string) {
   return {
     custom_id: encode("add_eft", twitchLogin, pageFirst),
-    title: "Add EFT name",
+    title: "Set EFT name",
     components: [
       {
         type: 18,

@@ -82,7 +82,7 @@ The database SHALL enforce at most one waiting or planned request per stable Twi
 #### Scenario: Twitch reassigns a login held by another stable identity
 - **WHEN** an authenticated Twitch user ID appears under a login mapped to a different non-null Twitch user ID
 - **THEN** the system rejects automatic identity merging and does not transfer either user's Discord or EFT details
-- **AND** if Twitch confirms the new owner by ID, the Worker SHALL keep the former account and its bookings under its current login. If the former ID is absent, use a unique retired key and omit Twitch calls. Commit the change with the command or link. Reject conflicting or stale observations without changing either account
+- **AND** if Twitch confirms the new owner by ID, the Worker SHALL keep the former account and its bookings under its current login. If that current login has a manual profile without a Twitch ID, preserve the manual record and its bookings under a separate retired key in the same transaction. Do not displace another verified account. If the former ID is absent, use a unique retired key and omit Twitch calls. Commit the change with the command or link. Reject conflicting or stale observations without changing either account
 - **AND** Twitch requests SHALL use a saved EFT name in raid details and Manage, even if staff add it later. The login fallback SHALL leave a missing profile name empty
 
 ### Requirement: Twitch-first identity and reusable in-game name

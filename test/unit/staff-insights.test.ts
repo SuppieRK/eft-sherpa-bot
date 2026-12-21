@@ -61,6 +61,17 @@ describe("staff insights Discord presentation", () => {
     );
   });
 
+  it("offers a correction for login placeholders and renders EFT links literally", () => {
+    const entry = { twitchLogin: "viewer", twitchIdentityObserved: true, inGameName: "viewer" };
+    expect(JSON.stringify(renderUserDetail(entry, "viewer"))).toContain("Correct EFT name");
+    const detail = renderUserDetail(
+      { ...entry, inGameName: "[Help](https://example.com)" },
+      "viewer",
+    );
+    expect(JSON.stringify(detail)).not.toContain("Correct EFT name");
+    expect(JSON.stringify(detail)).not.toContain("[Help](");
+  });
+
   it("shows only missing-detail controls and a bounded EFT modal", () => {
     const detail = renderUserDetail(
       { twitchLogin: "viewer", twitchIdentityObserved: false },

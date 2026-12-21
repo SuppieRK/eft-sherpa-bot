@@ -121,6 +121,47 @@ export function updateDiscordMessage(
   });
 }
 
+// Retry only a failed edit. Replaying a POST or the staff action could duplicate it.
+export async function editDiscordMessageWithRetry(
+  environment: CloudflareEnvironment,
+  channel: string,
+  messageId: string,
+  payload: unknown,
+  deadline: number,
+  stillCurrent?: () => Promise<boolean>,
+) {
+  // One retry for a transient failure. Discord may rate limit two successive edits.
+  // oxlint-disable no-await-in-loop -- Honour Discord's delay before retrying this one message.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await updateDiscordMessage(environment, channel, messageId, payload);
+      return;
+    } catch (error) {
+      await waitForEditRetry(error, attempt, deadline);
+      if (stillCurrent && !(await stillCurrent())) return;
+    }
+  }
+  // oxlint-enable no-await-in-loop
+}
+
+async function waitForEditRetry(error: unknown, attempt: number, deadline: number) {
+  const delay = editRetryDelay(error, attempt);
+  const latestStart = deadline - DISCORD_REQUEST_TIMEOUT_MS;
+  if (!delay || Date.now() + delay >= latestStart) throw error;
+  await new Promise((resolve) => setTimeout(resolve, delay));
+  if (Date.now() >= latestStart) throw error;
+}
+
+function editRetryDelay(error: unknown, attempt: number) {
+  if (attempt >= 2) return undefined;
+  if (error instanceof DiscordApiError && error.status === 429) return error.retryAfterMs;
+  if (attempt > 0) return undefined;
+  if (error instanceof DiscordApiError && error.status >= 500) return 500;
+  if (error instanceof TypeError || (error instanceof Error && error.name === "TimeoutError"))
+    return 500;
+  return undefined;
+}
+
 export function discordMessageUrl(guildId: string, channelId: string, messageId: string): string {
   return `https://discord.com/channels/${guildId}/${channelId}/${messageId}`;
 }
