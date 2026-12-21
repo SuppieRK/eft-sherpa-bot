@@ -52,7 +52,7 @@ Because the private environment contains no real user data, the operator SHALL r
 - **THEN** the operator revises the first baseline directly and recreates only the explicitly identified disposable private database
 
 ### Requirement: Pilot command registration
-The private guild SHALL register the shared commands `/request` and `/queue`, the Discord-only association command `/link-twitch`, and the Discord-only staff controls `/board`, `/stats`, and `/users`. It SHALL NOT register `/position` or `/spike` as normal user commands.
+The private guild SHALL register the shared commands `/request`, `/queue` and `/cancel`, the Discord-only association command `/link-twitch`, and the Discord-only staff controls `/board`, `/activity`, `/stats`, and `/users`. It SHALL NOT register `/position` or `/spike` as normal user commands.
 
 #### Scenario: Guild commands are listed
 - **WHEN** command registration completes
@@ -83,12 +83,12 @@ GitHub SHALL store the Twitch client secret and SHALL generate, mask, and upload
 - **WHEN** the operator runs the refresh workflow and approves the production environment
 - **THEN** a new token is uploaded and validated without a code or schema change
 
-### Requirement: Deployment has no schedule trigger
-The internal Worker SHALL have no Twitch schedule refresh route or Cloudflare cron trigger. The Twitch application token SHALL remain available for chat delivery and authorization health checks.
+### Requirement: Deployment schedules only activity maintenance
+The internal Worker SHALL have no Twitch schedule refresh route. The one-minute trigger SHALL process activity, expire link attempts and retry pending edits of an existing canonical board through its leased writer. It SHALL NOT create a raid board or repeat a raid call. The Twitch application token SHALL remain available for chat delivery, login conflict checks and authorization health checks.
 
 #### Scenario: Private Worker is deployed
 - **WHEN** deployment configuration is rendered
-- **THEN** it contains no cron and no schedule-specific credential or setting
+- **THEN** it contains only the `* * * * *` activity trigger and no Twitch schedule credentials or settings
 
 ### Requirement: Game modes use additive migration 0002
 Migration `0002` SHALL add non-null compact game-mode fields to help requests and raid groups with PvE as the database default. It SHALL treat every pre-migration help request and raid group as PvE, replace active-request and compatible-raid indexes with mode-aware forms, add an outstanding mode-order index, and install membership compatibility triggers. Migration `0001` SHALL remain unchanged.
@@ -466,3 +466,11 @@ Numbered forward migration 0013 SHALL add the capped eligible-destination servic
 #### Scenario: Eligible destination is deep in the backlog
 - **WHEN** a reviewed raid seeks its next destination among 100,000 requests
 - **THEN** the indexed lookup reads capped candidates instead of scanning full or reviewed raids
+
+### Requirement: Request count migration
+
+Migration 0017 SHALL backfill every mode and validate the results before commit. Preserve existing message identities, cursors, bookings, leaders and history. Unopened boards SHALL stay dormant.
+
+#### Scenario: Request count migration
+
+A failed counter update rolls back the booking transition. A failed migration leaves the previous database intact. Test the indexed review page and removal under local D1 budgets.

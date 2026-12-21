@@ -16,7 +16,7 @@ async function insertMapping(login: string, id: string): Promise<void> {
 }
 
 describe("raid ordering schema", () => {
-  it("contains the seven operational tables and two statistics rollup tables", async () => {
+  it("keeps activity, publication and pending authorizations separate from bookings", async () => {
     const result = await env.DB.prepare(
       `SELECT name FROM sqlite_schema
        WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'
@@ -25,6 +25,9 @@ describe("raid ordering schema", () => {
     ).all<{ name: string }>();
     expect(result.results.map((row) => row.name)).toEqual(
       [
+        "activity_board_messages",
+        "recent_activity",
+        "twitch_link_attempts",
         "event_receipts",
         "help_requests",
         "raid_group_follow_ups",
@@ -232,6 +235,15 @@ describe("raid ordering schema", () => {
     );
   });
 
+  it("uses the login index for cascading a rename across open and closed requests", async () => {
+    const plan = await env.DB.prepare(
+      "EXPLAIN QUERY PLAN UPDATE user_mappings SET twitch_login='renamed' WHERE twitch_login='former'",
+    ).all<{ detail: string }>();
+    const paths = plan.results.map((row) => row.detail).join(" ");
+    expect(paths).not.toContain("SCAN help_requests");
+    expect(paths).toContain("help_requests_one_active_mode_map_per_twitch");
+  });
+
   it("uses dedicated indexes for bounded waiting recovery and caller selection", async () => {
     const waitingFifoPlan = await env.DB.prepare(
       `EXPLAIN QUERY PLAN
@@ -248,7 +260,7 @@ describe("raid ordering schema", () => {
       `EXPLAIN QUERY PLAN
        SELECT id FROM help_requests
        WHERE twitch_login = 'viewer' AND game_mode = 2 AND map_id = 'customs'
-         AND state IN (0, 1)
+         AND (CASE WHEN state IN (0,1) THEN 1 END)=1
        ORDER BY id LIMIT 1`,
     ).all<{ detail: string }>();
     const stableCallerPlan = await env.DB.prepare(

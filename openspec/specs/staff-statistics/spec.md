@@ -74,3 +74,6 @@ The statistics calculation SHALL read one summary row and at most ten ranked lea
 #### Scenario: A leader changes their Discord display name
 - **WHEN** Discord renders a stored leader user ID after that user changes their display name
 - **THEN** the current Discord mention provides the readable name without a stored volunteer profile or API lookup
+
+### Requirement: Staff activity workflow
+Completing an individual assignment SHALL credit one helped requester and zero successful raids to its assigned leader, including a streamer override. Cancellation and release SHALL give no credit.

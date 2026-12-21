@@ -3,7 +3,14 @@ import { prepareTwitchPublicCommand } from "../../src/infrastructure/twitch/publ
 import { renderQueueFacts } from "../../src/presentation/public-responses";
 
 describe("public commands", () => {
-  it.each(["!queue", "  !QUEUE  "])("prepares %s without raw text", (text) => {
+  it.each([
+    "!queue",
+    "  !QUEUE  ",
+    "!queue \u{E0000}",
+    "!queue\u200b",
+    "!queue \u2063",
+    "!queue \u{E0001}",
+  ])("prepares %s without raw text", (text) => {
     expect(prepareTwitchPublicCommand(text)).toEqual({ kind: "ready", command: { name: "queue" } });
   });
 
@@ -22,6 +29,8 @@ describe("public commands", () => {
 
   it.each([
     ["!request pve customs pocket watch", "pve", "customs", "pocket watch"],
+    ["!request pve customs \u034f\u200b \u2063\u{E0000}", "pve", "customs", "General raid help"],
+    ["!request pve customs objective\u{E0001}", "pve", "customs", "objective"],
     ["!request pve customs", "pve", "customs", "General raid help"],
     ["!request pvp Ground-Zero Saving the Mole", "pvp", "ground-zero", "Saving the Mole"],
     ["  !REQUEST  PvE\tbig red\tMy Goal  ", "pve", "customs", "My Goal"],

@@ -83,20 +83,40 @@ function sourceDigest() {
   return hash.digest("hex");
 }
 
-function assertMaximumBudget(report) {
-  const budget = JSON.parse(readFileSync(MAXIMUM_BUDGET_PATH, "utf8"));
-  for (const result of report.results) {
-    const family = OPERATION_FAMILY_BY_ID[result.id];
-    const familyBudget = budget.operationFamilies[family];
-    if (familyBudget === undefined) fail(`${result.id} has no reviewed ${family} family budget`);
-    for (const counter of ["bindingCalls", "statements", "rowsRead", "rowsWritten"]) {
-      if (result.aggregate[counter].max > familyBudget[counter]) {
-        fail(
-          `${result.id} ${counter} ${String(result.aggregate[counter].max)} exceeds reviewed ${family} maximum ${String(familyBudget[counter])}`,
-        );
-      }
+function queueObservation(result, budget) {
+  const observation = result.statementGroups?.["activity.observe"];
+  const limit = budget.operationFamilies["activity:chat"];
+  if (
+    observation?.statements !== 1 ||
+    observation.rowsRead > limit.rowsRead ||
+    observation.rowsWritten > limit.rowsWritten
+  ) {
+    fail(`${result.id} must write only one bounded activity observation`);
+  }
+  return observation;
+}
+
+function assertOperationBudget(result, budget) {
+  const family = OPERATION_FAMILY_BY_ID[result.id];
+  const familyBudget = budget.operationFamilies[family];
+  if (familyBudget === undefined) fail(`${result.id} has no reviewed ${family} family budget`);
+  // Viewer commands also record presence. Keep the queue read-only and charge
+  // only the named observation to the existing activity write budget.
+  const observation = family === "discord:queue" ? queueObservation(result, budget) : undefined;
+  for (const counter of ["bindingCalls", "statements", "rowsRead", "rowsWritten"]) {
+    const measured =
+      result.aggregate[counter].max -
+      (counter === "rowsWritten" ? (observation?.rowsWritten ?? 0) : 0);
+    if (measured > familyBudget[counter]) {
+      fail(
+        `${result.id} ${counter} ${String(measured)} exceeds reviewed ${family} maximum ${String(familyBudget[counter])}`,
+      );
     }
   }
+}
+function assertMaximumBudget(report) {
+  const budget = JSON.parse(readFileSync(MAXIMUM_BUDGET_PATH, "utf8"));
+  for (const result of report.results) assertOperationBudget(result, budget);
   for (const seed of report.seeds) {
     if (seed.databaseBytes > budget.databaseBytes[String(seed.scale)]) {
       fail(`${String(seed.scale)} database bytes exceed the reviewed maximum`);
@@ -301,10 +321,7 @@ for (const operationId of new Set(combined.results.map((result) => result.id))) 
       );
     }
   }
-  if (
-    operationId.startsWith("discord.users.") &&
-    operationId !== "discord.users.complete-discord"
-  ) {
+  if (operationId.startsWith("discord.users.") && operationId !== "discord.users.complete-eft") {
     if (operationResults.some((result) => result.aggregate.rowsWritten.max !== 0)) {
       fail(`${operationId} must not write D1 rows`);
     }
@@ -312,7 +329,7 @@ for (const operationId of new Set(combined.results.map((result) => result.id))) 
     if (pageReads.size !== 1) fail(`${operationId} row reads changed with scale`);
   }
   if (
-    operationId === "discord.users.complete-discord" &&
+    operationId === "discord.users.complete-eft" &&
     operationResults.some(
       (result) => result.aggregate.rowsRead.max > 20 || result.aggregate.rowsWritten.max > 8,
     )

@@ -51,15 +51,41 @@ describe("staff insights Discord presentation", () => {
     expect(parseUserDirectoryAction("users:v1:next:BAD-NAME")).toBeUndefined();
   });
 
+  it("keeps retired keys out of visible labels and headings", () => {
+    const entry = { twitchLogin: "retired-0123456789abcdef", twitchIdentityObserved: true };
+    const directory = renderUserDirectory({ entries: [entry], hasPrevious: false, hasNext: false });
+    expect(JSON.stringify(directory.embeds)).not.toContain(entry.twitchLogin);
+    expect(JSON.stringify(directory.components)).toContain('"label":"Retired account"');
+    expect(JSON.stringify(renderUserDetail(entry, entry.twitchLogin).embeds)).not.toContain(
+      entry.twitchLogin,
+    );
+  });
+
+  it("offers a correction for login placeholders and renders EFT links literally", () => {
+    const entry = { twitchLogin: "viewer", twitchIdentityObserved: true, inGameName: "viewer" };
+    expect(JSON.stringify(renderUserDetail(entry, "viewer"))).toContain("Correct EFT name");
+    const detail = renderUserDetail(
+      { ...entry, inGameName: "[Help](https://example.com)" },
+      "viewer",
+    );
+    expect(JSON.stringify(detail)).not.toContain("Correct EFT name");
+    expect(JSON.stringify(detail)).not.toContain("[Help](");
+  });
+
   it("shows only missing-detail controls and a bounded EFT modal", () => {
     const detail = renderUserDetail(
       { twitchLogin: "viewer", twitchIdentityObserved: false },
       "page_first",
     );
-    expect(JSON.stringify(detail)).toContain("Add Discord member");
+    expect(JSON.stringify(detail)).not.toContain("Add Discord member");
     expect(JSON.stringify(detail)).toContain("Add EFT name");
     expect(JSON.stringify(detail)).toContain("`/link-twitch`");
-    const modal = buildEftNameModal("viewer", "page_first");
+    const modal = buildEftNameModal("users:v1:add_eft:viewer:page_first::0");
+    expect(parseUserDirectoryAction(modal.custom_id)).toMatchObject({
+      expectedTwitchId: null,
+      correct: false,
+    });
+    expect(parseUserDirectoryAction("users:v1:add_eft:viewer:page_first")).toBeUndefined();
     expect(modal.components[0]?.component).toMatchObject({ min_length: 1, max_length: 64 });
     expect(modal.custom_id.length).toBeLessThanOrEqual(100);
   });

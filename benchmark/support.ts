@@ -82,11 +82,11 @@ async function insertSeedChunk(
     ).bind(timestamp, timestamp, jsonRows(groups)),
     env.DB.prepare(
       `INSERT INTO user_mappings
-       (twitch_login, twitch_user_id, discord_user_id, in_game_name, created_at, updated_at)
+       (twitch_login, twitch_user_id, discord_user_id, in_game_name, created_at, updated_at,twitch_link_verified_at)
        SELECT printf('bench_%06d', json_extract(value, '$.id')),
               printf('bench-twitch-%d', json_extract(value, '$.id')),
               printf('bench-discord-%d', json_extract(value, '$.id')),
-              printf('PMC %d', json_extract(value, '$.id')), ?, ?
+              printf('PMC %d', json_extract(value, '$.id')), ?, ?,1
        FROM json_each(?)`,
     ).bind(timestamp, timestamp, requestJson),
     env.DB.prepare(
@@ -193,6 +193,12 @@ export async function resetOperationFixture(seed: SeedState): Promise<void> {
     env.DB.prepare("DELETE FROM raid_groups WHERE id > ?").bind(seed.groupCount),
     env.DB.prepare("DELETE FROM help_requests WHERE id > ?").bind(seed.scale),
     env.DB.prepare("DELETE FROM user_mappings WHERE twitch_login LIKE 'op\\_%' ESCAPE '\\'"),
+    env.DB.prepare(
+      "UPDATE activity_board_messages SET message_id=NULL,version=0,rendered=0,anchor_map=NULL,anchor_time=NULL,anchor_id=NULL,direction=1,lease_token=NULL,lease_until=NULL",
+    ),
+    env.DB.prepare("UPDATE help_requests SET board_visible=NULL WHERE id<=10 AND board_visible=1"),
+    env.DB.prepare("DELETE FROM recent_activity"),
+    env.DB.prepare("DELETE FROM twitch_link_attempts"),
     env.DB.prepare("DELETE FROM event_receipts WHERE delivery_id LIKE 'bench-op-%'"),
     env.DB.prepare(
       `UPDATE community_state
@@ -328,12 +334,12 @@ export async function seedOperationMapping(input: {
   await env.DB.prepare(
     `INSERT INTO user_mappings
      (twitch_login, twitch_user_id, discord_user_id, discord_display_name,
-      in_game_name, created_at, updated_at)
-     VALUES (?, ?, ?, 'Benchmark Viewer', 'Benchmark PMC', ?, ?)`,
+      in_game_name, created_at, updated_at,twitch_link_verified_at)
+     VALUES (?, ?, ?, 'Benchmark Viewer', 'Benchmark PMC', ?, ?,1)`,
   )
     .bind(
       `op_${input.suffix}`,
-      input.twitchUserId ?? null,
+      input.twitchUserId ?? `bench-op-${input.suffix}`,
       input.discordUserId ?? null,
       timestamp,
       timestamp,
@@ -499,7 +505,6 @@ export function discordRequestModal(
     data: {
       custom_id: `request:create:v2:${input.gameMode ?? "pve"}`,
       components: [
-        text("request:twitch-name", input.twitchLogin),
         text("request:in-game-name", "Benchmark PMC"),
         { type: 18, component: { type: 3, custom_id: "request:map", values: ["customs"] } },
         text("request:objective", "Benchmark objective"),

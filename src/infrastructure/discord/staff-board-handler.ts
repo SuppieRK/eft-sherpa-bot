@@ -9,6 +9,7 @@ import { logDiagnostic } from "../cloudflare/diagnostics";
 import type { CloudflareEnvironment } from "../cloudflare/environment";
 import { scheduleBackground, type TrackedExecutionContext } from "../cloudflare/telemetry";
 import { sendTwitchChatMessage } from "../twitch/twitch-api";
+import { publishActivity } from "./activity-board";
 import {
   DISCORD_EPHEMERAL_MESSAGE_FLAG,
   DISCORD_INTERACTION_RESPONSE_CHANNEL_MESSAGE,
@@ -115,7 +116,10 @@ async function sendRaidCalls(
     .filter((member) => member.discordUserId === undefined)
     .map((member) => `@${member.twitchLogin}`);
   const discordMentions = [...uniqueUsers.map((id) => `<@${id}>`), ...unlinkedNames].join(" ");
-  const twitchMentions = raid.members.map((member) => `@${member.twitchLogin}`).join(" ");
+  const twitchMentions = raid.members
+    .filter((member) => !member.skipTwitchCall)
+    .map((member) => `@${member.twitchLogin}`)
+    .join(" ");
   const startedAt = raid.startedAt;
   if (startedAt === undefined) {
     throw new RepositoryInvariantError("The active raid start time is missing.");
@@ -151,6 +155,7 @@ async function sendRaidCalls(
   };
   const sendTwitch = async (): Promise<void> => {
     if (raid.twitchCallStatus !== "pending") return;
+    const recipients = twitchMentions ? `: ${twitchMentions}` : "";
     const outcome = await sendTwitchChatMessage(
       environment,
       {
@@ -160,7 +165,7 @@ async function sendRaidCalls(
       {
         broadcasterId: communityConfig.twitch.broadcasterUserId,
         message: appendRaidBringSuffix(
-          `Starting ${raidName}: ${twitchMentions}. Check Discord for details.`,
+          `Starting ${raidName}${recipients}. Check Discord for details.`,
           resolvedMap,
         ),
       },
@@ -211,21 +216,24 @@ class StaffBoardHandler {
     return deferredEphemeral();
   }
 
-  private refreshBoardLater(): void {
+  private refreshBoardLater(activityChanged = true): void {
     scheduleBackground(
       this.dependencies.context,
       "discord.board_drain",
       this.dependencies.environment,
       async (environment) => {
-        await synchronizeCanonicalBoard({
-          environment,
-          communityConfig: this.dependencies.communityConfig,
-          changedAt: this.dependencies.changedAt,
-          createIfMissing: false,
-          ...(this.dependencies.context === undefined
-            ? {}
-            : { context: this.dependencies.context }),
-        });
+        await Promise.all([
+          activityChanged && publishActivity(environment, this.dependencies.communityConfig),
+          synchronizeCanonicalBoard({
+            environment,
+            communityConfig: this.dependencies.communityConfig,
+            changedAt: this.dependencies.changedAt,
+            createIfMissing: false,
+            ...(this.dependencies.context === undefined
+              ? {}
+              : { context: this.dependencies.context }),
+          }),
+        ]);
       },
     );
   }
@@ -323,8 +331,7 @@ class StaffBoardHandler {
         raid: reviewed,
         reason: "review",
         notificationUserId: interaction.discordUserId,
-      });
-      handler.refreshBoardLater();
+      }).finally(() => handler.refreshBoardLater());
       if (messageId == null) {
         return "That review message was deleted. The raid is back on the board. Review it again to open new details.";
       }
@@ -435,12 +442,12 @@ class StaffBoardHandler {
     return ephemeral("Requester pulled up. The remaining source raid stayed in place.");
   }
 
-  private async callRaid(
+  private async startRaid(
     interaction: DiscordMessageComponentInteraction,
     raid: StaffBoardRaid,
     isStreamer: boolean,
-  ): Promise<Response> {
-    const { communityConfig, changedAt } = this.dependencies;
+  ): Promise<StaffBoardRaid> {
+    const { changedAt } = this.dependencies;
     if (raid.state !== "planned" || raid.staffMessageId === undefined) {
       throw new RepositoryInvariantError("That raid is no longer available to start.");
     }
@@ -453,7 +460,7 @@ class StaffBoardHandler {
         "Only the reserved leader or streamer can start this postponed raid.",
       );
     }
-    const started = await this.repository.startRaid({
+    return this.repository.startRaid({
       groupId: raid.id,
       leaderDiscordUserId: interaction.discordUserId,
       leaderType: isStreamer ? "streamer" : "volunteer",
@@ -461,22 +468,35 @@ class StaffBoardHandler {
       canOverrideReservedLeader: isStreamer,
       changedAt,
     });
+  }
+
+  private announceRaid(started: StaffBoardRaid): void {
+    const { communityConfig, changedAt } = this.dependencies;
     scheduleBackground(
       this.dependencies.context,
       "discord.raid_calls",
       this.dependencies.environment,
       async (environment) => {
-        await sendRaidCalls(
-          started,
-          { ...this.dependencies, environment },
-          new D1MvpRepository(environment.DB),
-        );
+        const repository = new D1MvpRepository(environment.DB);
+        await sendRaidCalls(started, { ...this.dependencies, environment }, repository);
+        const current = await repository.getRaid(started.id);
+        if (
+          current?.state === "active" &&
+          current.startedAt === started.startedAt &&
+          current.staffMessageId === started.staffMessageId
+        ) {
+          await synchronizeRaidDetails({
+            environment,
+            communityConfig,
+            repository,
+            changedAt,
+            raid: current,
+            reason: "call",
+          });
+        }
       },
     );
     this.refreshBoardLater();
-    return update(
-      await raidDetailMessage({ raid: started, repository: this.repository, communityConfig }),
-    );
   }
 
   private assertRaidControlAccess(
@@ -605,7 +625,7 @@ class StaffBoardHandler {
   private async handleRaidAction(
     interaction: DiscordMessageComponentInteraction,
     action: RaidMessageAction,
-  ): Promise<Response> {
+  ): Promise<Response | StaffBoardRaid> {
     const { communityConfig } = this.dependencies;
     const raid = await this.repository.getRaid(action.raidId);
     if (raid === undefined) throw new RepositoryInvariantError("That raid no longer exists.");
@@ -621,7 +641,7 @@ class StaffBoardHandler {
     if (action.action === "pull_candidates") return this.showPullCandidates(raid);
     if (action.action === "pull_page") return this.showPullCandidates(raid, action.sourceRaidId);
     if (action.action === "pull") return this.pullRequester(interaction, action, raid);
-    if (action.action === "call") return this.callRaid(interaction, raid, isStreamer);
+    if (action.action === "call") return this.startRaid(interaction, raid, isStreamer);
 
     const isReviewedPlanned = this.assertRaidControlAccess(interaction, raid, isStreamer);
     if (isReviewedPlanned && action.action === "result") {
@@ -651,7 +671,7 @@ class StaffBoardHandler {
         expectedMessageId: interaction.messageId,
         changedAt,
       });
-      if (changed) this.refreshBoardLater();
+      if (changed) this.refreshBoardLater(false);
       return ephemeral(
         changed
           ? "Updating the raid board page."
@@ -677,7 +697,7 @@ class StaffBoardHandler {
           actionKey: interaction.interactionId,
           changedAt,
         });
-        if (changed) this.refreshBoardLater();
+        if (changed) this.refreshBoardLater(false);
         const confirmation =
           boardAction.action === "unmove" ? "Raid unpinned." : "Raid pinned to the top.";
         return ephemeral(
@@ -717,29 +737,41 @@ class StaffBoardHandler {
     ) {
       return this.handleBoardOrdering(interaction, boardAction);
     }
+    return this.mutateRaid(interaction, raidAction);
+  }
+
+  private async mutateRaid(
+    interaction: DiscordMessageComponentInteraction,
+    raidAction: RaidMessageAction | undefined,
+  ): Promise<Response> {
+    let started: StaffBoardRaid | undefined;
     const mutation = await executeDiscordMutation(
       {
         ...this.dependencies,
         repository: this.repository,
         deliveryId: interaction.interactionId,
-        eventType: boardAction === undefined ? `raid:${raidAction?.action}` : "raid:review",
+        eventType: raidAction ? `raid:${raidAction.action}` : "raid:review",
       },
       async () => {
         try {
-          if (boardAction?.action === "review") return await this.reviewRaid(interaction);
-          if (raidAction === undefined)
-            return new Response("Unsupported component", { status: 400 });
-          return await this.handleRaidAction(interaction, raidAction);
+          if (!raidAction) return await this.reviewRaid(interaction);
+          const result = await this.handleRaidAction(interaction, raidAction);
+          if (!(result instanceof Response)) started = result;
+          return result;
         } catch (error) {
           // A domain rejection is a handled action, not a retryable infrastructure failure.
           if (error instanceof RepositoryInvariantError) return ephemeral(error.message);
           throw error;
         }
       },
-    );
-    return mutation.outcome === "duplicate"
-      ? ephemeral("That action was already received.")
-      : mutation.value;
+    ).finally(() => {
+      // The start is durable even if saving its receipt fails. A replay has no start to announce.
+      if (started) this.announceRaid(started);
+    });
+    if (mutation.outcome === "duplicate") return ephemeral("That action was already received.");
+    return mutation.value instanceof Response
+      ? mutation.value
+      : update(renderRaidMessage(mutation.value));
   }
 }
 

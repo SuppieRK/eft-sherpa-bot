@@ -10,12 +10,15 @@ describe("command surface", () => {
   });
 
   it("keeps identity linking and staff operations Discord-only", () => {
-    expect(surface.discordViewer.map((command) => command.name)).toEqual(["link-twitch"]);
+    expect(surface.discordViewer.map((command) => command.name)).toEqual(["link-twitch", "cancel"]);
     expect(surface.discordStaff.map((command) => command.name)).toEqual([
       "board",
+      "activity",
+      "requests",
       "stats",
       "users",
     ]);
+    expect(surface.discordViewer[0]).not.toHaveProperty("options");
     expect(PUBLIC_COMMAND_NAMES).not.toContain("stats");
     expect(PUBLIC_COMMAND_NAMES).not.toContain("users");
   });
@@ -29,9 +32,9 @@ describe("command surface", () => {
           type: 3,
           required: true,
           choices: [
-            { name: "PvP Seasonal", value: "pvp-seasonal" },
-            { name: "PvP", value: "pvp" },
             { name: "PvE", value: "pve" },
+            { name: "PvP", value: "pvp" },
+            { name: "PvP Seasonal", value: "pvp-seasonal" },
           ],
         },
       ],

@@ -1,4 +1,4 @@
-import { requireCommunityConfig } from "../community-config.mjs";
+import { requireCommunityConfig, workerOrigin } from "../community-config.mjs";
 
 function required(name, minimumLength = 1) {
   const value = process.env[name]?.trim();
@@ -17,10 +17,10 @@ if (!/^[0-9a-f-]{36}$/i.test(required("D1_DATABASE_ID"))) {
 }
 required("D1_DATABASE_NAME");
 required("WORKER_NAME");
-const workerUrl = new URL(required("WORKER_BASE_URL"));
-if (workerUrl.protocol !== "https:") throw new Error("WORKER_BASE_URL must use HTTPS");
+workerOrigin();
 required("CLOUDFLARE_API_TOKEN", 20);
 required("DISCORD_BOT_TOKEN", 20);
+required("DISCORD_CLIENT_SECRET", 20);
 required("TWITCH_CLIENT_SECRET", 20);
 required("TWITCH_EVENTSUB_SECRET", 32);
 required("SPIKE_DIAGNOSTICS_TOKEN", 32);

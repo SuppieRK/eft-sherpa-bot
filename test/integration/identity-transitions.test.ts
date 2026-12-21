@@ -86,7 +86,7 @@ it.each(paths)("merges missing details and existing request links through %s", a
   ).resolves.toEqual({ twitch_login: "new_name" });
   await expect(
     repository.getQueueFacts({ platform: "discord", userId: "old-discord" }),
-  ).resolves.toHaveProperty("caller");
+  ).resolves.toEqual({}); // A manual association cannot grant queue access.
 });
 
 it.each(paths)("retains target details instead of old details through %s", async (path) => {
@@ -184,4 +184,52 @@ it("rolls back the identity merge when request assignment fails", async () => {
   } finally {
     await env.DB.prepare("DROP TRIGGER test_identity_assignment_failure").run();
   }
+});
+
+it.each(paths)(
+  "keeps a verified pair on same-ID rename over a manual mapping through %s",
+  async (path) => {
+    const { repository } = await seedIdentity(true);
+    await env.DB.prepare(
+      "UPDATE user_mappings SET twitch_link_verified_at=? WHERE twitch_login='old_name'",
+    )
+      .bind(originalTime.getTime())
+      .run();
+    await observe(repository, path);
+    expect(
+      await env.DB.prepare(
+        "SELECT twitch_login,discord_user_id,twitch_link_verified_at FROM user_mappings WHERE twitch_user_id='stable-viewer'",
+      ).first(),
+    ).toEqual({
+      twitch_login: "new_name",
+      discord_user_id: "old-discord",
+      twitch_link_verified_at: originalTime.getTime(),
+    });
+  },
+);
+
+it("preserves both last-seen times without reviving an expired booking on a verified rename", async () => {
+  const { repository } = await seedIdentity(false);
+  await env.DB.prepare(
+    "UPDATE user_mappings SET twitch_link_verified_at=? WHERE twitch_login='old_name'",
+  )
+    .bind(originalTime.getTime())
+    .run();
+  await env.DB.prepare(
+    "INSERT INTO recent_activity(platform,user_id,last_active_at) VALUES(0,'old-discord',?)",
+  )
+    .bind(observedAt.getTime())
+    .run();
+  await env.DB.exec("UPDATE recent_activity SET expiry_processed=1");
+  await observe(repository, "observation", new Date(observedAt.getTime() + 7200000));
+  expect(
+    await env.DB.prepare("SELECT count(*) n FROM recent_activity WHERE expiry_processed=1").first(
+      "n",
+    ),
+  ).toBe(2);
+  expect(
+    await env.DB.prepare(
+      "SELECT available_count FROM activity_board_messages WHERE game_mode=2",
+    ).first("available_count"),
+  ).toBe(0);
 });

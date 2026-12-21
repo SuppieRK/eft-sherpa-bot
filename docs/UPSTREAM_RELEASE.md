@@ -53,7 +53,7 @@ Use only maintainer-owned test accounts and the disposable test D1 database.
 13. Confirm that the raid stays planned, no leader is assigned, and no requester receives a call.
 14. Run `/stats` as the streamer and as a volunteer sherpa. Confirm that each response is visible only to its caller.
 15. Run `/users` as the streamer and as a volunteer sherpa. Test the first, middle, and last pages.
-16. Add one missing Discord member and one missing Escape from Tarkov name. Use `/link-twitch` for a correction.
+16. Add a missing Escape from Tarkov name. Test a confirmed streamer reset and use `/link-twitch` to connect both accounts again.
 17. Run `/stats` and `/users` as a user without a staff role. Confirm that the bot does not show statistics or user details.
 18. Select **Call and start raid**.
 19. Confirm that the caller becomes the leader.
@@ -67,3 +67,7 @@ Use only maintainer-owned test accounts and the disposable test D1 database.
 27. Refresh the board after several quick test requests. Confirm that the final board contains the newest queue state.
 
 Do not publish the release if one step fails.
+
+## Verify the activity board
+
+Use test accounts and a private staff channel. Verify both redirects from `/request`. Submit a booking, then run `/activity` as a volunteer. Check all three mode messages. Check that the first button for each map is next to the requester below the heading. Check both page directions with eleven visible requests. Select **Take** and check both queue replies. Check that other requests from this viewer disappear from all three lists. Check **Ping**, **Release**, and a confirmed **Complete**. Check cancellation with a separate request in the request channel. Verify that a requester cannot open the staff list. Confirm that Discord chat and Twitch chat each renew activity after the next check.

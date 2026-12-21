@@ -27,3 +27,19 @@ The Worker SHALL NOT expose `/internal/schedule/refresh` and SHALL NOT register 
 #### Scenario: Removed route is requested
 - **WHEN** an operator posts to `/internal/schedule/refresh`
 - **THEN** the Worker returns not found
+
+### Requirement: Staff activity workflow
+The one-minute poll SHALL affect only recent activity, list visibility, publication and expired authorization attempts. Expiry SHALL NOT release a leader, cancel a request, or reorder a raid.
+
+#### Scenario: More than 18 Discord channels are available
+- **WHEN** the Worker samples 36 channels over two consecutive minutes
+- **THEN** each poll checks 18 channels and the two polls cover all 36 channels
+- **AND** unassigned requests expire from the lists after 60 minutes of inactivity
+
+### Requirement: Retained activity for open requests
+
+The hourly cutoff SHALL control eligibility. Keep the last observed time for review until the last open request closes. Sweep only unprocessed observations in bounded batches.
+
+#### Scenario: Retained activity for open requests
+
+When only one verified source expires, the other recent source keeps the booking available. Newer activity restores eligibility without a second booking.

@@ -13,6 +13,12 @@
     "0010_allow_reserved_pull_sources.sql": "3aab33f49751938636d54e2d2676622ee6a4d1f78d6363760c63c69cec4c56b9",
     "0011_prune_closed_follow_ups.sql": "eeb7f680974013fddbc25530e4b3890b79ffc3a06b5de87c786acd7acb74d00f",
     "0012_unify_raid_ordering.sql": "f2e5ba15f759df86b18bc2ea5f98d700b46af22aa3db90d4737447eca3d3d818",
-    "0013_index_reviewed_requester_moves.sql": "33434cb861c75bb36e3ab8d1d744d2b0b0a35b57c362d459094a94bc445602bb"
+    "0013_index_reviewed_requester_moves.sql": "33434cb861c75bb36e3ab8d1d744d2b0b0a35b57c362d459094a94bc445602bb",
+    "0014_activity.sql": "5a96324dc85e4d4cb59fe02dd3cba7795661359b5f8e969cd752f7ac4462f0bf",
+    "0015_activity_eligibility.sql": "7ed8d4af1be3aafa8a88160fd8d87331df59b9389f6958347261cff688ec30db",
+    "0016_hourly_activity_window.sql": "16b2ac010892bdfee2a5c6894af882f93cf2acda30f3f6ad661a860667940db3",
+    "0017_request_management.sql": "a6acbcf9c4b75b8d8368d97e60251e6605a946213746c4e3df956b5a893d56e6",
+    "0018_review_all_open_requests.sql": "bdf8fc9c7a3a1ce350165da5f8d49a994731f4d7b83ef9cfcb3a42fba4b21f66",
+    "0019_index_login_history.sql": "574ff956a1420b71a12596c9de1afef0af73ba71a50de4a4b6970bc6c79a1fdb"
   }
 }

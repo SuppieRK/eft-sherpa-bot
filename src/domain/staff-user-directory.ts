@@ -4,6 +4,7 @@ export const USER_DIRECTORY_PAGE_SIZE = 10;
 
 export interface StaffUserDirectoryEntry extends UserMapping {
   twitchIdentityObserved: boolean;
+  linkVerified?: boolean;
 }
 
 export interface StaffUserDirectoryPage {
@@ -20,15 +21,11 @@ export interface StaffUserDirectoryRepository {
     cursor?: string;
   }): Promise<StaffUserDirectoryPage>;
   findUserMappingByTwitchLogin(twitchLogin: string): Promise<StaffUserDirectoryEntry | undefined>;
-  completeMissingDiscord(input: {
-    twitchLogin: string;
-    discordUserId: string;
-    discordDisplayName?: string;
-    changedAt: Date;
-  }): Promise<"updated" | "stale">;
-  completeMissingInGameName(input: {
+  completeMissingInGameNameAndGet(input: {
+    expectedTwitchId: string | null;
+    correct: boolean;
     twitchLogin: string;
     inGameName: string;
     changedAt: Date;
-  }): Promise<"updated" | "stale">;
+  }): Promise<{ outcome: "updated" | "stale"; entry?: StaffUserDirectoryEntry }>;
 }

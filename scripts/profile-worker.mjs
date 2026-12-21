@@ -194,10 +194,61 @@ function discordBoardRequest(baseUrl, fixture, index) {
   });
 }
 
-async function startMockApi() {
+const channelCount = 18;
+function mockSweep() {
+  const timestamp = new Date(Date.now() - 60000).toISOString();
+  const channels = JSON.stringify(
+    Array.from({ length: 36 }, (_, i) => ({ id: String(i + 1), type: 0 })),
+  );
+  const messages = JSON.stringify(
+    Array.from({ length: 100 }, (_, i) => ({
+      id: String(1000 + i),
+      type: 0,
+      timestamp,
+      author: {
+        id: String(100 + i),
+        username: `viewer-${i}`,
+        bot: false,
+        global_name: "Player",
+        avatar: null,
+      },
+      content: "",
+      attachments: [],
+      embeds: [],
+      mentions: [],
+      mention_roles: [],
+      components: [],
+      flags: 0,
+      pinned: false,
+      tts: false,
+      mention_everyone: false,
+      edited_timestamp: null,
+    })),
+  );
+  let reads = 0;
+  return {
+    serve(url) {
+      if (url.endsWith("/threads/active")) return '{"threads":[]}';
+      if (url.endsWith("/channels")) return channels;
+      if (url.includes("/messages?limit=100")) {
+        reads++;
+        return messages;
+      }
+      return undefined;
+    },
+    reads: () => reads,
+  };
+}
+
+async function startMockApi(sweep) {
   let messageSequence = 0;
   const server = createServer((request, response) => {
     response.setHeader("Content-Type", "application/json");
+    const body = sweep?.serve(request.url);
+    if (body) {
+      response.end(body);
+      return;
+    }
     if (request.url?.startsWith("/twitch/chat/messages") === true) {
       response.end(
         JSON.stringify({
@@ -213,6 +264,26 @@ async function startMockApi() {
     server.listen(MOCK_API_PORT, "127.0.0.1", resolve);
   });
   return server;
+}
+
+async function replaySweeps() {
+  const count = Number(process.argv[3] ?? 20);
+  if (!Number.isSafeInteger(count) || count <= 0) throw new Error("Specify a positive sweep count");
+  const sweep = mockSweep();
+  const api = await startMockApi(sweep);
+  try {
+    for (let i = 0; i < count; i++) {
+      // Run one cron invocation at a time for the CPU profile.
+      const response = await fetch(`${DEFAULT_BASE_URL}/cdn-cgi/local/scheduled?format=json`);
+      if (!response.ok) throw new Error(`Scheduled replay failed with ${response.status}`);
+      await response.text();
+    }
+    if (sweep.reads() !== channelCount * count)
+      throw new Error("Incomplete sweep replay. Check the local Worker log.");
+    console.log("Scheduled invocations", count, "channel reads", sweep.reads());
+  } finally {
+    api.close();
+  }
 }
 
 async function replay() {
@@ -320,6 +391,8 @@ if (command === "prepare") {
   await serve();
 } else if (command === "replay") {
   await replay();
+} else if (command === "sweep") {
+  await replaySweeps();
 } else {
-  throw new Error("Use profile-worker.mjs with prepare, serve, or replay");
+  throw new Error("Use profile-worker.mjs with prepare, serve, replay, or sweep");
 }

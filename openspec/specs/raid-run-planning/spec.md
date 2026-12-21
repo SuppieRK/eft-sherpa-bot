@@ -4,6 +4,10 @@
 
 Define automatic grouping, stable service order, staff-board operation, completion, and requester transitions.
 ## Requirements
+### Requirement: Synchronize conventional and activity boards
+
+Pull selectors SHALL exclude individually assigned viewers and retain navigation between source groups. An empty source SHALL offer no selectable requester. Staff actions SHALL publish affected activity lists without waiting for cron. Review creation, dismissal and postponement SHALL check the affected raid independently of changes made by triggers. After both call attempts the Worker SHALL refresh the same active start and display its saved outcomes. The Worker SHALL escape Markdown links in requester text and keep complete Unicode characters in selector descriptions.
+
 ### Requirement: New requests are assigned atomically
 Every accepted new help request SHALL commit as a planned request with exactly one open membership. The transaction SHALL fill the earliest eligible compatible unreviewed planned raid with capacity or create one new raid at the unified normal tail. Compatibility SHALL require the same game mode and map. The transaction SHALL enforce configured requester capacity and SHALL leave no committed active request without an open membership.
 
@@ -553,3 +557,39 @@ Starting SHALL activate the reviewed raid and call its current members once. Hel
 #### Scenario: A source contains historical removed membership
 - **WHEN** Helped completes a raid after one requester was postponed out of it
 - **THEN** only current completed memberships close their requests and the postponed request stays active in its follow-up raid
+
+### Requirement: Staff activity workflow
+
+When a viewer is busy, booking and regrouping SHALL skip leader-reserved follow-ups. Release SHALL regroup into an unreserved plan. A mixed review SHALL detach busy members even after a previous review froze the plan. A pending chat update SHALL leave the rendered navigation usable. Only one navigation may consume the displayed controls.
+The activity workflow SHALL share bookings with conventional grouping. The rules for taking, releasing, resolving, grouping and paging requests in `docs/activity-board.md` apply. The Worker SHALL refresh the activity lists after a new booking. Staff messages and links SHALL appear in PvE, PvP Seasonal, PvP order.
+
+#### Scenario: An older plan exists
+- **WHEN** a viewer with a frozen or reserved plan books another map
+- **THEN** only the planned booking is protected and the other eligible booking is available to staff
+- **AND** an open review, active raid or individual assignment blocks competing assignments across that viewer's bookings until it ends
+
+#### Scenario: An activity page contains several maps
+- **WHEN** staff open or navigate an activity list
+- **THEN** the heading contains only the game mode name
+- **AND** each map heading appears above the first requester in a separate text display and each right-hand button belongs to a requester row
+- **AND** a full page fits eight to ten requests within 40 components in either direction
+
+#### Scenario: One activity message fails to update after Take
+- **WHEN** Discord temporarily rejects one mode's message edit
+- **THEN** the Worker retries only the failed edit if the delay and request timeout fit the lease. It retries once for transient errors or up to twice for rate limits. It uses the Retry-After header or retry_after response field for rate limits.
+- **AND** the Worker respects Discord's rate limit and leaves unsuccessful updates pending for the scheduled check
+- **AND** an old button cannot create a competing assignment
+
+#### Scenario: A sherpa takes a fourth requester
+- **WHEN** two Take actions compete for the last slot of a sherpa with three individual assignments
+- **THEN** only one succeeds across all modes and the rejected booking keeps its existing group
+- **AND** the limit applies to volunteers and the streamer, with a private explanation at capacity
+- **AND** earlier assignments remain valid and other sherpas can take available bookings
+
+### Requirement: Activity counts by mode
+
+Each mode SHALL show available and open request counts across all pages. Open includes protected and idle bookings. Available excludes assignments, their siblings and conventional reservations. Manage rows remain visible. Label the counts as open sherpa requests and ready to take, with the one-hour activity window. Both lists SHALL use one header line per booking with the bold Twitch name, bold Discord mention when linked, relative booking time, then Last active and the last known relative activity time or N/A. Keep the goal and assignment details below the header. Activity refreshes assigned rows too. A retired Twitch account without a verified Discord contact stays in the open total and private list. It SHALL NOT count as ready. Keep existing assignments visible until staff resolve them.
+
+#### Scenario: Activity counts by mode
+
+With open requests and no visible rows, distinguish no recent activity from all requests protected. Only a zero open count means there are no open requests.

@@ -11,9 +11,18 @@
           "type": 3,
           "required": true,
           "choices": [
-            { "name": "PvP Seasonal", "value": "pvp-seasonal" },
-            { "name": "PvP", "value": "pvp" },
-            { "name": "PvE", "value": "pve" }
+            {
+              "name": "PvE",
+              "value": "pve"
+            },
+            {
+              "name": "PvP",
+              "value": "pvp"
+            },
+            {
+              "name": "PvP Seasonal",
+              "value": "pvp-seasonal"
+            }
           ]
         }
       ]
@@ -27,31 +36,13 @@
   "discordViewer": [
     {
       "name": "link-twitch",
-      "description": "Associate a Twitch name with a Discord member.",
-      "type": 1,
-      "options": [
-        {
-          "name": "name",
-          "description": "Twitch name. You can omit the @ sign.",
-          "type": 3,
-          "required": true,
-          "max_length": 25
-        },
-        {
-          "name": "discord",
-          "description": "Staff only: select the Discord member to associate.",
-          "type": 6,
-          "required": false
-        },
-        {
-          "name": "eft",
-          "description": "Optional Escape from Tarkov in-game name.",
-          "type": 3,
-          "required": false,
-          "min_length": 1,
-          "max_length": 64
-        }
-      ]
+      "description": "Verify and connect your Twitch account.",
+      "type": 1
+    },
+    {
+      "name": "cancel",
+      "description": "Withdraw one of your open help requests.",
+      "type": 1
     }
   ],
   "discordStaff": [
@@ -59,6 +50,38 @@
       "name": "board",
       "description": "Open the sherpa staff board.",
       "type": 1
+    },
+    {
+      "name": "activity",
+      "description": "Open the staff activity lists by game mode.",
+      "type": 1
+    },
+    {
+      "name": "requests",
+      "description": "Review open help requests by game mode.",
+      "type": 1,
+      "options": [
+        {
+          "name": "mode",
+          "description": "Select a mode. The default is PvE.",
+          "type": 3,
+          "required": false,
+          "choices": [
+            {
+              "name": "PvE",
+              "value": "pve"
+            },
+            {
+              "name": "PvP",
+              "value": "pvp"
+            },
+            {
+              "name": "PvP Seasonal",
+              "value": "pvp-seasonal"
+            }
+          ]
+        }
+      ]
     },
     {
       "name": "stats",
