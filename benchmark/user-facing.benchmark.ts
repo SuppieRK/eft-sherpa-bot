@@ -439,18 +439,32 @@ function operationDefinitions(input: {
     },
     {
       id: "discord.requests.page",
-      label: "Discord /requests deep page with tied creation times",
+      label: "Discord /requests deep reserved page with tied creation times",
       async prepare(seed, sample) {
+        const anchor = Math.floor(seed.scale * 0.7);
+        const frozen =
+          await env.DB.prepare(`UPDATE raid_groups SET automatic_fill=0 WHERE automatic_fill=1 AND id IN (
+          SELECT group_id FROM raid_group_members WHERE state=0 AND request_id IN (
+          SELECT id FROM help_requests WHERE game_mode=2 AND state IN(0,1) AND id>? ORDER BY id LIMIT 11)) RETURNING id`)
+            .bind(anchor)
+            .raw();
         const time = await env.DB.prepare(
           "SELECT created_at FROM help_requests WHERE id=1",
         ).first<number>("created_at");
         return {
           request: await component({
             id: OPERATION_PREFIX + "requests-" + sample,
-            customId: "requests:2:next:" + time + ":" + Math.floor(seed.scale * 0.7),
+            customId: "requests:2:next:" + time + ":" + anchor,
           }),
           async verify(response) {
-            expect((await responseText(response)).match(/requests:2:ask:/g)).toHaveLength(10);
+            const text = await responseText(response);
+            expect(text.match(/requests:2:ask:/g)).toHaveLength(10);
+            expect(text.match(/Reserved/g)).toHaveLength(10);
+            await env.DB.prepare(
+              "UPDATE raid_groups SET automatic_fill=1 WHERE id IN (SELECT value FROM json_each(?))",
+            )
+              .bind(JSON.stringify(frozen.flat()))
+              .run();
           },
         };
       },

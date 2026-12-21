@@ -357,40 +357,48 @@ describe("Twitch private-pilot commands", () => {
     ).toEqual({ count: 1, objective: "pocket watch" });
   });
 
-  it("directs an unverified Discord duplicate to linking without promising it in !queue", async () => {
-    const repo = new D1MvpRepository(env.DB);
-    await repo.createRequest({
-      sourcePlatform: "discord",
-      sourceDeliveryId: "original",
-      discordUserId: "discord-viewer",
-      twitchLogin: "viewer",
-      gameMode: "pve",
-      mapId: "customs",
-      objective: "private goal",
-      inGameName: "PMC",
-      observedAt: new Date(),
-      recipientLimit: 4,
-    });
-    const calls = vi
-      .spyOn(globalThis, "fetch")
-      .mockImplementation(() =>
-        Promise.resolve(Response.json({ data: [{ message_id: "sent-message", is_sent: true }] })),
-      );
-    for (const [id, text] of [
-      ["dup", "!request pve customs"],
-      ["check", "!queue"],
-    ] as const) {
-      const context = createExecutionContext();
-      await worker.fetch(await eventSubRequest(text, id), testEnvironment, context);
-      await waitOnExecutionContext(context);
-    }
-    const reply = requestBody(calls.mock.calls[0]?.[1]?.body);
-    expect(reply).toContain("/link-twitch");
-    expect(reply).not.toContain("!queue");
-    expect(reply).not.toContain("You already have");
-    expect(requestBody(calls.mock.calls[1]?.[1]?.body)).not.toContain("Customs");
-    expect(await env.DB.prepare("SELECT count(*) n FROM help_requests").first("n")).toBe(1);
-  });
+  it.each([false, true])(
+    "directs Discord duplicates to the original account without promising !queue after relinking (%s)",
+    async (relinked) => {
+      const repo = new D1MvpRepository(env.DB);
+      await repo.createRequest({
+        sourcePlatform: "discord",
+        sourceDeliveryId: "original",
+        discordUserId: "discord-viewer",
+        twitchUserId: "twitch-viewer",
+        twitchLogin: "viewer",
+        gameMode: "pve",
+        mapId: "customs",
+        objective: "private goal",
+        inGameName: "PMC",
+        observedAt: new Date(),
+        recipientLimit: 4,
+      });
+      if (relinked) {
+        await env.DB.exec("UPDATE user_mappings SET discord_user_id='other'");
+        await env.DB.exec("UPDATE user_mappings SET twitch_link_verified_at=1");
+      }
+      const calls = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(() =>
+          Promise.resolve(Response.json({ data: [{ message_id: "sent-message", is_sent: true }] })),
+        );
+      for (const [id, text] of [
+        ["dup", "!request pve customs"],
+        ["check", "!queue"],
+      ] as const) {
+        const context = createExecutionContext();
+        await worker.fetch(await eventSubRequest(text, id), testEnvironment, context);
+        await waitOnExecutionContext(context);
+      }
+      const reply = requestBody(calls.mock.calls[0]?.[1]?.body);
+      expect(reply).toContain("/link-twitch");
+      expect(reply).not.toContain("!queue");
+      expect(reply).not.toContain("You already have");
+      expect(requestBody(calls.mock.calls[1]?.[1]?.body)).not.toContain("Customs");
+      expect(await env.DB.prepare("SELECT count(*) n FROM help_requests").first("n")).toBe(1);
+    },
+  );
 
   it("uses authenticated Twitch identity in the combined queue response", async () => {
     const twitchFetch = vi

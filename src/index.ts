@@ -620,7 +620,7 @@ async function buildTwitchPublicReply(
     if (result.outcome === "already_active" && result.unverifiedDiscordBooking)
       return {
         replyText:
-          "No new request was created. Use /link-twitch in Discord to verify your account, then check /queue there.",
+          "No new request was created. Use /link-twitch on the original Discord account. If you already linked another account, ask the streamer for help.",
         boardChanged: false,
       };
     return {

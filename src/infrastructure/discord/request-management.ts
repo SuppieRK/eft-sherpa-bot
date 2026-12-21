@@ -30,10 +30,6 @@ function reply(
   });
 }
 type ReviewRow = ActivityRow & { status: number };
-function reviewDetails(keys: string) {
-  return `SELECT p.*,iif(p.protected IS NULL,0,(SELECT status FROM open_request_review WHERE id=p.id)) status
-    FROM (${requestDetails(keys)}) p`;
-}
 function describe(row: ReviewRow) {
   const contact = row.contact ? "<@" + row.contact + ">" : "Twitch only";
   const label = row.leader
@@ -70,7 +66,7 @@ async function readPage(db: D1Database, mode: number, cursor: Cursor) {
       .bind(mode),
     db
       .prepare(
-        `/* d1:requests.page */ ${reviewDetails(keys)} ORDER BY p.created_at ${dir},p.id ${dir}`,
+        `/* d1:requests.page */ ${requestDetails(keys, true)} ORDER BY p.created_at ${dir},p.id ${dir}`,
       )
       .bind(mode, ...(id ? [time, id] : [])),
   ]);
@@ -176,8 +172,9 @@ export async function reviewRequests(
     const back = button("Back", "requests:" + mode + ":at:" + cursor.time + ":" + cursor.id);
     const row = await db
       .prepare(
-        reviewDetails(
+        requestDetails(
           "SELECT id FROM help_requests WHERE id=? AND game_mode=? AND coalesce(action_revision,0)=? AND state IN (0,1)",
+          true,
         ),
       )
       .bind(requestId, mode, revision)

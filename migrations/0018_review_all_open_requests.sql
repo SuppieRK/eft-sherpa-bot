@@ -3,10 +3,15 @@ DROP INDEX reviewable_requests;
 CREATE INDEX reviewable_requests ON help_requests(game_mode,created_at,id)
   WHERE state IN (0,1);
 
+-- Busy viewers and released assignments must seek past leader-reserved follow-ups.
+CREATE INDEX unreserved_raid ON raid_groups(game_mode,map_id,sort_key)
+  WHERE state=0 AND automatic_fill=1 AND leader_discord_user_id IS NULL
+    AND current_member_count<requester_capacity;
+
 -- LEGACY_RAID_BOARD: only protected rows need a lookup of the current raid.
 -- Use the same status for display and the final confirmation guard.
 CREATE VIEW open_request_review AS
-SELECT r.id, m.group_id, g.staff_message_id,
+SELECT r.*, m.group_id, g.staff_message_id,
   CASE WHEN r.protected IS NULL THEN 0
        WHEN r.taken_by_discord_user_id IS NOT NULL THEN 1
        WHEN g.state=1 THEN 2

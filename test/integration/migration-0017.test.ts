@@ -83,4 +83,18 @@ it("backfills all modes including old reservations, inactive and cross-mode book
     [1, 1],
   ]);
   expect(await db.prepare("PRAGMA foreign_key_check").raw()).toEqual([]);
+  const snapshot = () =>
+    db.prepare("SELECT * FROM activity_board_messages ORDER BY game_mode").raw();
+  const saved = await snapshot();
+  await applyD1Migrations(db, migrations.slice(17, 18));
+  expect(await snapshot()).toEqual(saved);
+  expect(await db.prepare("SELECT id,status FROM open_request_review ORDER BY id").raw()).toEqual([
+    [1, 4],
+    [2, 0],
+    [3, 1],
+    [4, 5],
+    [5, 0],
+  ]);
+  expect(await db.prepare("SELECT count(*) FROM help_requests").raw()).toEqual([[6]]);
+  expect(await db.prepare("PRAGMA foreign_key_check").raw()).toEqual([]);
 });

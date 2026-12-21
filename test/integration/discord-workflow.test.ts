@@ -3937,6 +3937,51 @@ it("activity list fences shared navigation, preserves the page on sweep and rese
   expect(JSON.stringify(latest())).not.toContain("Pull goal 11");
 });
 
+it("keeps navigation consumed when an older chat redraw finishes before the new page", async () => {
+  const repo = new D1MvpRepository(env.DB);
+  for (let i = 1; i <= 21; i++) await createRepositoryRequest(repo, i);
+  await activityInteraction("open");
+  const next = activityButton(outbound.find((c) => c.method === "POST")?.body, "Next");
+  await env.DB.exec(
+    "UPDATE recent_activity SET last_active_at=last_active_at+1000 WHERE user_id='pull-twitch-1'",
+  );
+  const fetchMessage = discordFetcher.fetch.bind(discordFetcher);
+  let edits = 0;
+  const blocked = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  vi.spyOn(discordFetcher, "fetch").mockImplementation(async (url, init) => {
+    if (init?.method === "PATCH" && typeof url === "string" && url.endsWith("/message-1")) {
+      edits++;
+      if (edits === 1) await activityInteraction("navigate", next, "volunteer", "message-1");
+      if (edits === 2) {
+        blocked.resolve();
+        await resume.promise;
+      }
+    }
+    return fetchMessage(url, init);
+  });
+  const publishing = worker.scheduled(
+    { scheduledTime: changedAt.getTime() + 2000 },
+    testEnvironment,
+  );
+  await blocked.promise;
+  try {
+    const superseded = activityButton(
+      outbound.find((c) => c.method === "PATCH" && c.url.endsWith("/message-1"))?.body,
+      "Next",
+    );
+    await activityInteraction("skip", superseded, "volunteer", "message-1");
+  } finally {
+    resume.resolve();
+  }
+  await publishing;
+  expect(
+    await env.DB.prepare("SELECT anchor_id FROM activity_board_messages WHERE game_mode=2").first(
+      "anchor_id",
+    ),
+  ).toBe(10);
+});
+
 it("privately explains the four-person limit when the streamer tries to take a fifth requester", async () => {
   const repo = new D1MvpRepository(env.DB);
   const actor = config.discord.streamerUserId;

@@ -243,6 +243,10 @@ it("compares mixed operations to a fresh count from bookings, live assignments a
 it("uses the partial indexes for tied timestamps, later dates and the expiration batch", async () => {
   for (const [range, index] of [
     [
+      "SELECT id FROM raid_groups WHERE game_mode=2 AND map_id='customs' AND state=0 AND automatic_fill=1 AND leader_discord_user_id IS NULL AND current_member_count<requester_capacity ORDER BY sort_key LIMIT 1",
+      "unreserved_raid",
+    ],
+    [
       "SELECT id FROM help_requests WHERE game_mode=2 AND state IN (0,1) AND created_at=1 AND id>10 ORDER BY created_at,id LIMIT 11",
       "reviewable_requests",
     ],

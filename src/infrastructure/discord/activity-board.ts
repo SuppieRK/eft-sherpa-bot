@@ -120,12 +120,12 @@ interface Board {
   direction: number;
 }
 
-export function requestDetails(ids: string) {
+export function requestDetails(ids: string, review = false) {
   return `SELECT r.id,r.map_id,r.created_at,r.objective,coalesce(t.twitch_login,d.twitch_login,r.twitch_login) twitch_login,
-    coalesce(r.action_revision,0) revision,r.taken_by_discord_user_id leader,r.protected,
+    coalesce(r.action_revision,0) revision,r.taken_by_discord_user_id leader,${review ? "r.status," : ""}
     iif(r.source_platform=0,r.discord_user_id,t.discord_user_id) contact,
     nullif(max(coalesce(discord.last_active_at,0),coalesce(twitch.last_active_at,0)),0) active
-    FROM (${ids}) p JOIN help_requests r ON r.id=p.id
+    FROM (${ids}) p CROSS JOIN ${review ? "open_request_review" : "help_requests"} r ON r.id=p.id
     LEFT JOIN user_mappings t ON r.source_platform=1 AND t.twitch_user_id=r.twitch_user_id AND t.twitch_link_verified_at IS NOT NULL
     LEFT JOIN user_mappings d ON r.source_platform=0 AND d.discord_user_id=r.discord_user_id AND d.twitch_link_verified_at IS NOT NULL
     LEFT JOIN recent_activity discord ON discord.platform=0 AND discord.user_id=iif(r.source_platform=0,r.discord_user_id,t.discord_user_id)
@@ -341,7 +341,7 @@ export async function publishActivity(
     try {
       created = await writePost(environment, channel, board, leaseUntil);
       const saved = await db
-        .prepare(`UPDATE activity_board_messages SET message_id=?,rendered=?,lease_until=NULL,lease_token=NULL,
+        .prepare(`UPDATE activity_board_messages SET message_id=?,rendered=iif(rendered=0 AND version<>?2,0,?2),lease_until=NULL,lease_token=NULL,
         direction=CASE WHEN version=?2 THEN ? ELSE direction END,anchor_id=CASE WHEN version=?2 THEN ? ELSE anchor_id END WHERE game_mode=? AND lease_token=? RETURNING version`)
         .bind(
           board.message_id,

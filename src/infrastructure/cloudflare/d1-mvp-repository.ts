@@ -55,6 +55,13 @@ const DISCORD_MUTATION_CLAIM_MS = 5 * 60 * 1_000;
 const TWITCH_COMMAND_CLAIM_MS = 2 * 60 * 1_000;
 export const BOARD_DRAIN_LEASE_MS = 30 * 1_000;
 const MAX_REQUESTERS_PER_RAID = 4;
+const compatibleRaid = `g.game_mode=request.game_mode AND g.map_id=request.map_id
+  AND g.state=0 AND g.automatic_fill=1 AND g.current_member_count<g.requester_capacity`;
+const unreservedRaid = `${compatibleRaid} AND g.leader_discord_user_id IS NULL`;
+// Separate indexed seeks keep a long run of reserved follow-ups out of the busy path.
+const intakeRaid = `CASE WHEN request.protected IS NULL
+  THEN (SELECT g.id FROM raid_groups g WHERE ${compatibleRaid} ORDER BY g.sort_key LIMIT 1)
+  ELSE (SELECT g.id FROM raid_groups g WHERE ${unreservedRaid} ORDER BY g.sort_key LIMIT 1) END`;
 const MATERIALIZATION_BOARD_LOOKAHEAD = 2;
 const MATERIALIZATION_BATCH_SIZE =
   BOARD_PAGE_SIZE * MAX_REQUESTERS_PER_RAID * MATERIALIZATION_BOARD_LOOKAHEAD;
@@ -794,14 +801,7 @@ export class D1MvpRepository
                SELECT 1 FROM raid_group_members AS member
                WHERE member.request_id = request.id AND member.state = 0
              )
-             AND NOT EXISTS (
-               SELECT 1 FROM raid_groups AS eligible
-               WHERE eligible.game_mode = request.game_mode
-                 AND eligible.map_id = request.map_id
-                 AND eligible.state = 0 AND eligible.automatic_fill = 1
-                 AND (request.protected IS NULL OR eligible.leader_discord_user_id IS NULL)
-                 AND eligible.current_member_count < eligible.requester_capacity
-             )`,
+             AND (${intakeRaid}) IS NULL`,
         )
         .bind(
           SORT_STEP,
@@ -826,20 +826,13 @@ export class D1MvpRepository
                    WHERE member.group_id = raid.id AND member.state = 0),
                   ?, ?
            FROM help_requests AS request
-           JOIN raid_groups AS raid
-             ON raid.game_mode = request.game_mode
-            AND raid.map_id = request.map_id
-            AND raid.state = 0 AND raid.automatic_fill = 1
-            AND (request.protected IS NULL OR raid.leader_discord_user_id IS NULL)
-            AND raid.current_member_count < raid.requester_capacity
+           JOIN raid_groups AS raid ON raid.id=(${intakeRaid})
            WHERE request.source_platform = ? AND request.source_delivery_id = ?
              AND request.state IN (0, 1) AND request.taken_by_discord_user_id IS NULL
              AND NOT EXISTS (
                SELECT 1 FROM raid_group_members AS member
                WHERE member.request_id = request.id AND member.state = 0
              )
-           ORDER BY raid.sort_key
-           LIMIT 1
            RETURNING request_id`,
         )
         .bind(timestamp, timestamp, platform, input.sourceDeliveryId),
@@ -863,8 +856,9 @@ export class D1MvpRepository
       source_delivery_id AS sourceDeliveryId${
         platform === 1
           ? `,
-      EXISTS(SELECT 1 FROM user_mappings WHERE twitch_user_id=help_requests.twitch_user_id
-        AND twitch_link_verified_at IS NOT NULL) AS linked`
+      EXISTS(SELECT 1 FROM user_mappings u WHERE u.twitch_user_id=help_requests.twitch_user_id
+        AND u.twitch_link_verified_at IS NOT NULL
+        AND (help_requests.source_platform=1 OR u.discord_user_id=help_requests.discord_user_id)) AS linked`
           : ""
       }`;
     const deliverySelectedIndex = statements.length;
@@ -1475,20 +1469,18 @@ export class D1MvpRepository
   }
 
   private regroup(requestId: number, recipientLimit: number, now: number) {
-    const compatible = `g.game_mode=r.game_mode AND g.map_id=r.map_id AND g.state=0
-      AND g.automatic_fill=1 AND g.leader_discord_user_id IS NULL AND g.current_member_count<g.requester_capacity`;
     return [
       this.database
         .prepare(`INSERT INTO raid_groups
         (game_mode,sort_key,map_id,requester_capacity,created_at,updated_at)
         SELECT game_mode,coalesce((SELECT max(sort_key) FROM raid_groups WHERE state IN (0,1)),0)+?,
           map_id,?,?,?
-        FROM help_requests r WHERE r.id=? AND NOT EXISTS(SELECT 1 FROM raid_groups g WHERE ${compatible})`)
+        FROM help_requests request WHERE request.id=? AND NOT EXISTS(SELECT 1 FROM raid_groups g WHERE ${unreservedRaid})`)
         .bind(SORT_STEP, recipientLimit, now, now, requestId),
       this.database
         .prepare(`INSERT INTO raid_group_members(group_id,request_id,position,created_at,updated_at)
-        SELECT g.id,r.id,(SELECT coalesce(max(position),0)+1 FROM raid_group_members WHERE group_id=g.id AND state=0),?,?
-        FROM help_requests r JOIN raid_groups g ON ${compatible} WHERE r.id=? ORDER BY g.sort_key LIMIT 1`)
+        SELECT g.id,request.id,(SELECT coalesce(max(position),0)+1 FROM raid_group_members WHERE group_id=g.id AND state=0),?,?
+        FROM help_requests request JOIN raid_groups g ON ${unreservedRaid} WHERE request.id=? ORDER BY g.sort_key LIMIT 1`)
         .bind(now, now, requestId),
       this.database.prepare(
         "SELECT json(CASE WHEN changes()=1 THEN 'true' ELSE 'regroup failed' END)",
