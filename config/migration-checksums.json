@@ -16,6 +16,7 @@
     "0013_index_reviewed_requester_moves.sql": "33434cb861c75bb36e3ab8d1d744d2b0b0a35b57c362d459094a94bc445602bb",
     "0014_activity.sql": "5a96324dc85e4d4cb59fe02dd3cba7795661359b5f8e969cd752f7ac4462f0bf",
     "0015_activity_eligibility.sql": "7ed8d4af1be3aafa8a88160fd8d87331df59b9389f6958347261cff688ec30db",
-    "0016_hourly_activity_window.sql": "16b2ac010892bdfee2a5c6894af882f93cf2acda30f3f6ad661a860667940db3"
+    "0016_hourly_activity_window.sql": "16b2ac010892bdfee2a5c6894af882f93cf2acda30f3f6ad661a860667940db3",
+    "0017_request_management.sql": "f8f1e1d44ce6174f51d9ab3593845edc6603bf591f349b19c479f27226a1b51e"
   }
 }

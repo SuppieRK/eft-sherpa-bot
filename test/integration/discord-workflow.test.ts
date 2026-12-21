@@ -3824,6 +3824,8 @@ async function activityInteraction(
   customId?: string,
   actor = "volunteer",
   messageId = "message-1",
+  name = "activity",
+  mode?: string,
 ) {
   const execution = createExecutionContext();
   const response = await worker.fetch(
@@ -3837,7 +3839,14 @@ async function activityInteraction(
         },
         ...(customId
           ? { type: 3, message: { id: messageId }, data: { custom_id: customId, values: [] } }
-          : { type: 2, data: { type: 1, name: "activity" } }),
+          : {
+              type: 2,
+              data: {
+                type: 1,
+                name,
+                options: mode ? [{ name: "mode", type: 3, value: mode }] : [],
+              },
+            }),
       }),
     ),
     testEnvironment,
@@ -3868,6 +3877,8 @@ it("activity list opens three staff messages with ten grouped rows and no duplic
   const pve = posts.find((call) => JSON.stringify(call.body).includes("PvE"))?.body;
   expect(pve).toMatchObject({ flags: 32768, allowed_mentions: { parse: [] } });
   const payload = JSON.stringify(pve);
+  expect(payload).toContain("11 available · 11 open");
+  expect(JSON.stringify(posts[1]?.body)).toContain("No open requests.");
   expect(payload.match(/"label":"Take"/g)).toHaveLength(10);
   expect(payload.match(/Customs/g)).toHaveLength(1);
   expect(payload).not.toContain("Woods");
@@ -4385,7 +4396,7 @@ it.each([200, 429, 503])(
         outbound.findLast((c) => c.method === "PATCH" && c.url.endsWith("/" + id))?.body ?? {},
       );
     expect(edited("message-1")).toContain("Manage");
-    expect(edited("message-2")).toContain("No active requests.");
+    expect(edited("message-2")).toContain("All requesters are currently occupied or reserved.");
     expect(edits).toBe(status === 200 ? 1 : 2);
   },
 );
@@ -4478,7 +4489,9 @@ it("drains a Seasonal refresh that was already publishing when PvE was taken", a
   await refreshing;
   const edits = outbound.filter((c) => c.method === "PATCH" && c.url.endsWith("/message-2"));
   expect(edits).toHaveLength(2);
-  expect(JSON.stringify(edits.at(-1)?.body)).toContain("No active requests.");
+  expect(JSON.stringify(edits.at(-1)?.body)).toContain(
+    "All requesters are currently occupied or reserved.",
+  );
 });
 
 it.each([403, 429, 503])(
@@ -4525,7 +4538,11 @@ it("activity list streamer Ping skips a revoked Twitch contact on a Discord book
   const repo = new D1MvpRepository(env.DB);
   await createRepositoryRequest(repo, 1);
   await env.DB.prepare("UPDATE help_requests SET source_platform=0,discord_user_id='viewer'").run();
-  await env.DB.prepare("INSERT INTO recent_activity VALUES(0,'viewer',?)").bind(Date.now()).run();
+  await env.DB.prepare(
+    "INSERT INTO recent_activity(platform,user_id,last_active_at) VALUES(0,'viewer',?)",
+  )
+    .bind(Date.now())
+    .run();
   await env.DB.prepare(
     "UPDATE user_mappings SET discord_user_id='viewer',twitch_link_verified_at=1",
   ).run();
@@ -4563,4 +4580,84 @@ it("activity list immediately publishes a new Discord booking without waiting fo
   await waitOnExecutionContext(execution);
   const edit = outbound.find((call) => call.method === "PATCH" && call.url.endsWith("/" + board));
   expect(JSON.stringify(edit?.body ?? {})).toContain("activity:take:");
+});
+
+const staffRequests = async (
+  id: string,
+  customId?: string,
+  actor = config.discord.streamerUserId,
+  mode?: string,
+) => (await activityInteraction(id, customId, actor, "private", "requests", mode)).json();
+
+it("distinguishes idle requests and displays their age only on the private staff list", async () => {
+  const repo = new D1MvpRepository(env.DB);
+  await createRepositoryRequest(repo, 1);
+  await createRepositoryRequest(repo, 2);
+  await env.DB.exec("DELETE FROM recent_activity");
+  await activityInteraction("idle");
+  expect(JSON.stringify(outbound)).toContain("0 available · 2 open");
+  expect(JSON.stringify(outbound)).toContain(
+    "No activity detected from available requesters in the last hour.",
+  );
+  const volunteer = await staffRequests("read", undefined, "volunteer");
+  expect(volunteer).toMatchObject({
+    type: 4,
+    data: { flags: 32832, allowed_mentions: { parse: [] } },
+  });
+  expect(JSON.stringify(volunteer)).toContain("Requested <t:");
+  expect(JSON.stringify(volunteer)).toContain("Last active N/A");
+  expect(JSON.stringify(volunteer)).not.toContain("Remove");
+  expect(JSON.stringify(await staffRequests("viewer", undefined, "viewer"))).not.toContain(
+    "Pull goal",
+  );
+  expect(JSON.stringify(await staffRequests("mode", undefined, "volunteer", "pvp"))).toContain(
+    "PvP · Requests",
+  );
+});
+
+it("pages by creation and id, confirms silent removal, and backs up from an emptied last page", async () => {
+  const repo = new D1MvpRepository(env.DB);
+  for (let i = 1; i <= 11; i++) await createRepositoryRequest(repo, i);
+  await env.DB.exec("UPDATE help_requests SET created_at=10000");
+  const first = await staffRequests("first");
+  expect(JSON.stringify(first)).toContain("11 open · 0 reserved or in progress");
+  expect(JSON.stringify(first)).toContain("Last active <t:");
+  expect(JSON.stringify(first).match(/"label":"Remove"/g)).toHaveLength(10);
+  const page = await staffRequests("second", activityButton(first, "Next"));
+  expect(JSON.stringify(page)).toContain("Pull goal 11");
+  const confirmation = await staffRequests("confirm", activityButton(page, "Remove"));
+  expect(JSON.stringify(confirmation)).toContain("Pull goal 11");
+  const back = await staffRequests("back", activityButton(confirmation, "Back"));
+  expect(JSON.stringify(back)).toContain("Pull goal 11");
+  const remove = activityButton(confirmation, "Remove");
+  await staffRequests("forged", remove, "volunteer");
+  expect(
+    await env.DB.prepare("SELECT open_count FROM activity_board_messages WHERE game_mode=2").first(
+      "open_count",
+    ),
+  ).toBe(11);
+  const result = await staffRequests("yes", remove);
+  expect(result).toMatchObject({ type: 7 });
+  expect(JSON.stringify(result)).toContain("10 open");
+  expect(JSON.stringify(result)).toContain("Pull goal 1");
+  expect(JSON.stringify(result)).not.toContain("Pull goal 11");
+  await staffRequests("yes", remove);
+  expect(
+    await env.DB.prepare("SELECT open_count FROM activity_board_messages WHERE game_mode=2").first(
+      "open_count",
+    ),
+  ).toBe(10);
+  expect(outbound).toEqual([]);
+});
+
+it("guards confirmation against a new reservation and does not list protected rows", async () => {
+  await createRepositoryRequest(new D1MvpRepository(env.DB), 1);
+  const first = await staffRequests("first");
+  const confirmation = await staffRequests("confirm", activityButton(first, "Remove"));
+  await env.DB.exec("UPDATE raid_groups SET automatic_fill=0");
+  const stale = await staffRequests("stale", activityButton(confirmation, "Remove"));
+  expect(JSON.stringify(stale)).toContain("changed");
+  const page = JSON.stringify(await staffRequests("review"));
+  expect(page).toContain("1 open · 1 reserved or in progress");
+  expect(page).not.toContain("Pull goal");
 });

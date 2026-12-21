@@ -579,3 +579,11 @@ The activity workflow SHALL share bookings with conventional grouping. The rules
 - **THEN** only one succeeds across all modes and the rejected booking keeps its existing group
 - **AND** the limit applies to volunteers and the streamer, with a private explanation at capacity
 - **AND** earlier assignments remain valid and other sherpas can take available bookings
+
+### Requirement: Activity counts by mode
+
+Each mode SHALL show available and open request counts across all pages. Open includes protected and idle bookings. Available excludes assignments, their siblings and conventional reservations. Manage rows remain visible.
+
+#### Scenario: Activity counts by mode
+
+With open requests and no visible rows, distinguish no recent activity from all requests protected. Only a zero open count means there are no open requests.

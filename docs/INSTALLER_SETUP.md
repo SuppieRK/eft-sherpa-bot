@@ -152,6 +152,16 @@ The legacy word `SPIKE` remains in one secret name. It does not enable a spike c
 
 Use [Streamer setup](STREAMER_SETUP.md) to run the configuration check and deployment. Then use [Upstream and deployment verification](UPSTREAM_RELEASE.md) for the smoke test.
 
+## Upgrade to migration 0017
+
+**Warning** The previous Worker deletes old activity times. A Worker rollback alone cannot restore these times or undo the database changes. Pause requests and scheduled work before a database restore. A restore can discard later changes.
+
+1. Save a D1 Time Travel bookmark. Record the number of open requests, raids and accounts.
+2. Apply migration 0017 before you deploy the new Worker. The migration counts every open request by mode. It stops if the totals do not match. If it fails, stop the deployment and check the migration history.
+3. Check that the request, raid and account counts did not change. Check that the sum of `activity_board_messages.open_count` equals the number of requests in state 0 or 1. Run `PRAGMA foreign_key_check`. It must return no rows.
+4. Deploy the same revision and register the Discord commands again. Check `/activity` and `/requests` in the staff channel. No new setting is necessary. A previous activity time can be unavailable if the old Worker deleted it.
+5. If you must return to 0016, pause writes and use the saved bookmark with the matching Worker and command list. Check the counts again before you resume service.
+
 ## Account links and staff activity
 
 **Warning** Before an upgrade, check the bot permissions in Discord. The bot now checks all server channels and active threads where it can read messages. A previous channel list or an empty setting no longer limits activity checks. This includes private channels that the bot can read.

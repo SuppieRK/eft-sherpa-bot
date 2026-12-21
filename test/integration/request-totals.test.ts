@@ -1,0 +1,256 @@
+import { env } from "cloudflare:workers";
+import { expect, it } from "vitest";
+import { D1MvpRepository } from "../../src/infrastructure/cloudflare/d1-mvp-repository";
+
+const db = env.DB;
+const repo = new D1MvpRepository(db);
+const now = Date.now();
+function book(id: string, mapId = "woods", gameMode: "pve" | "pvp" = "pve", owner = "viewer") {
+  return repo.createRequest({
+    sourcePlatform: "twitch",
+    sourceDeliveryId: id,
+    twitchUserId: owner,
+    twitchLogin: owner,
+    gameMode,
+    inGameName: "PMC",
+    mapId,
+    objective: "Extract",
+    recipientLimit: 4,
+    observedAt: new Date(now),
+  });
+}
+const counts = () =>
+  db
+    .prepare(
+      "SELECT game_mode,open_count,available_count,protected_count FROM activity_board_messages ORDER BY game_mode",
+    )
+    .raw();
+it("adds and subtracts each contribution exactly once, including hidden siblings and replays", async () => {
+  const id = (await book("one")).request.id;
+  await book("one");
+  await book("duplicate");
+  await book("two", "customs", "pvp");
+  expect(await counts()).toEqual([
+    [0, 0, 0, 0],
+    [1, 1, 1, 0],
+    [2, 1, 1, 0],
+  ]);
+  const args = {
+    requestId: id,
+    actor: "guide",
+    streamer: true,
+    revision: 0,
+    now,
+    recipientLimit: 4,
+  };
+  expect(await repo.changeAssignment({ ...args, action: "take" })).toBe(true);
+  expect(await counts()).toEqual([
+    [0, 0, 0, 0],
+    [1, 1, 0, 1],
+    [2, 1, 0, 1],
+  ]);
+  expect(
+    await repo.changeAssignment({ ...args, action: "release", mapId: "woods", revision: 1 }),
+  ).toBe(true);
+  expect(await counts()).toEqual([
+    [0, 0, 0, 0],
+    [1, 1, 1, 0],
+    [2, 1, 1, 0],
+  ]);
+  await db.prepare("UPDATE help_requests SET state=3").run();
+  expect(await counts()).toEqual([
+    [0, 0, 0, 0],
+    [1, 0, 0, 0],
+    [2, 0, 0, 0],
+  ]);
+  expect(
+    await db
+      .prepare("SELECT count(*) n FROM activity_board_messages WHERE version>rendered")
+      .first("n"),
+  ).toBe(0);
+});
+
+it("keeps reservations request-specific, including while inactive, then protects siblings during review", async () => {
+  await book("one");
+  await book("two", "customs", "pvp");
+  await db.prepare("DELETE FROM recent_activity").run();
+  await db.prepare("UPDATE raid_groups SET automatic_fill=0 WHERE id=1").run();
+  expect(await counts()).toEqual([
+    [0, 0, 0, 0],
+    [1, 1, 0, 0],
+    [2, 1, 0, 1],
+  ]);
+  await db.prepare("UPDATE raid_groups SET staff_message_id='review' WHERE id=1").run();
+  expect(await counts()).toEqual([
+    [0, 0, 0, 0],
+    [1, 1, 0, 1],
+    [2, 1, 0, 1],
+  ]);
+  await book("three", "customs");
+  expect(await counts()).toEqual([
+    [0, 0, 0, 0],
+    [1, 1, 0, 1],
+    [2, 2, 0, 2],
+  ]);
+  await db
+    .prepare("UPDATE raid_groups SET staff_message_id=NULL,updated_at=? WHERE id=1")
+    .bind(now)
+    .run();
+  expect(await counts()).toEqual([
+    [0, 0, 0, 0],
+    [1, 1, 1, 0],
+    [2, 2, 1, 1],
+  ]);
+  await db
+    .prepare("UPDATE raid_groups SET automatic_fill=1,updated_at=? WHERE id=1")
+    .bind(now)
+    .run();
+  expect(await counts()).toEqual([
+    [0, 0, 0, 0],
+    [1, 1, 1, 0],
+    [2, 2, 2, 0],
+  ]);
+});
+
+it("aborts a guarded removal when its counter write fails and rolls back a later batch failure", async () => {
+  const requestId = (await book("rollback")).request.id;
+  const before = await counts();
+  const remove = () =>
+    repo.changeAssignment({
+      action: "remove",
+      requestId,
+      mode: 2,
+      streamer: true,
+      actor: "streamer",
+      revision: 0,
+      recipientLimit: 4,
+      now,
+    });
+  await db
+    .prepare(
+      "CREATE TRIGGER reject_counts BEFORE UPDATE OF open_count ON activity_board_messages BEGIN SELECT RAISE(ABORT,'rejected count'); END",
+    )
+    .run();
+  try {
+    await expect(remove()).rejects.toThrow("rejected count");
+  } finally {
+    await db.exec("DROP TRIGGER reject_counts");
+  }
+  await expect(
+    db.batch([
+      db.prepare("UPDATE help_requests SET state=3"),
+      db.prepare("UPDATE activity_board_messages SET available_count=-1"),
+    ]),
+  ).rejects.toThrow("invalid mode counts");
+  expect(await counts()).toEqual(before);
+  expect(await db.prepare("SELECT state FROM raid_group_members").first("state")).toBe(0);
+  expect(await db.prepare("SELECT count(*) n FROM recent_activity").first("n")).toBe(1);
+  expect(await remove()).toBe(true);
+  expect(await counts()).toEqual([
+    [0, 0, 0, 0],
+    [1, 0, 0, 0],
+    [2, 0, 0, 0],
+  ]);
+});
+
+it("resolves concurrent Take and Remove exactly once, including a stale revision after release", async () => {
+  const requestId = (await book("race")).request.id;
+  const args = {
+    requestId,
+    mode: 2,
+    streamer: true,
+    actor: "streamer",
+    revision: 0,
+    recipientLimit: 4,
+    now,
+  };
+  const remove = () => repo.changeAssignment({ ...args, action: "remove" });
+  const [taken, removed] = await Promise.all([
+    repo.changeAssignment({ ...args, action: "take" }),
+    remove(),
+  ]);
+  expect([taken, removed].sort((a, b) => Number(a) - Number(b))).toEqual([false, true]);
+  if (taken) {
+    expect((await counts())[2]).toEqual([2, 1, 0, 1]);
+    expect(
+      await repo.changeAssignment({ ...args, action: "release", mapId: "woods", revision: 1 }),
+    ).toBe(true);
+    expect(await remove()).toBe(false);
+  }
+  expect((await counts())[2]).toEqual(taken ? [2, 1, 1, 0] : [2, 0, 0, 0]);
+});
+
+it("compares mixed operations to a fresh count from bookings, live assignments and observations after each step", async () => {
+  let seed = 119;
+  const random = (size: number) => {
+    seed = (seed * 16807) % 2147483647;
+    return seed % size;
+  };
+  for (let i = 0; i < 60; i++) {
+    // Each transition depends on the state under test.
+    const owner = "v" + random(4);
+    const id = random(3);
+    const map = ["woods", "customs", "factory"][id] ?? "woods";
+    const mode = id === 0 ? "pvp" : "pve";
+    const row = await db
+      .prepare(
+        "SELECT id,coalesce(action_revision,0) rev,taken_by_discord_user_id leader FROM help_requests WHERE twitch_user_id=? AND map_id=? AND state=1",
+      )
+      .bind(owner, map)
+      .first<{ id: number; rev: number; leader: string | null }>();
+    if (!row) await book("step" + i, map, mode, owner);
+    else {
+      const action = row.leader
+        ? random(2)
+          ? "release"
+          : "complete"
+        : random(2)
+          ? "remove"
+          : "take";
+      await repo.changeAssignment({
+        action,
+        requestId: row.id,
+        revision: row.rev,
+        actor: "staff",
+        streamer: true,
+        recipientLimit: 4,
+        mapId: map,
+        mode: id === 0 ? 1 : 2,
+        now,
+      });
+    }
+    const expected = await db
+      .prepare(`WITH facts AS (
+     SELECT r.id,r.game_mode,
+      EXISTS(SELECT 1 FROM help_requests s WHERE s.state=1 AND s.twitch_user_id=r.twitch_user_id AND s.taken_by_discord_user_id IS NOT NULL) busy,
+      EXISTS(SELECT 1 FROM recent_activity a WHERE a.platform=1 AND a.user_id=r.twitch_user_id AND a.last_active_at>? ) recent
+     FROM help_requests r WHERE r.state IN(0,1))
+     SELECT b.game_mode,count(f.id),count(f.id) FILTER(WHERE NOT busy AND recent),count(f.id) FILTER(WHERE busy)
+     FROM activity_board_messages b LEFT JOIN facts f USING(game_mode) GROUP BY b.game_mode ORDER BY b.game_mode`)
+      .bind(now - 3600000)
+      .raw();
+    expect(await counts(), "step " + i).toEqual(expected);
+  }
+}, 20000);
+
+it("uses the partial indexes for tied timestamps, later dates and the expiration batch", async () => {
+  for (const [range, index] of [
+    [
+      "SELECT id FROM help_requests WHERE game_mode=2 AND state IN (0,1) AND protected IS NULL AND created_at=1 AND id>10 ORDER BY created_at,id LIMIT 11",
+      "reviewable_requests",
+    ],
+    [
+      "SELECT id FROM help_requests WHERE game_mode=2 AND state IN (0,1) AND protected IS NULL AND created_at<1 ORDER BY created_at DESC,id DESC LIMIT 11",
+      "reviewable_requests",
+    ],
+    [
+      "SELECT platform,user_id FROM recent_activity WHERE expiry_processed IS NULL AND last_active_at<=1 ORDER BY last_active_at LIMIT 100",
+      "recent_activity_expiry",
+    ],
+  ] as const) {
+    const { results } = await db.prepare("EXPLAIN QUERY PLAN " + range).all<{ detail: string }>();
+    expect(results[0]?.detail).toContain(index);
+    expect(results[0]?.detail).toContain("SEARCH");
+    expect(JSON.stringify(results)).not.toContain("TEMP B-TREE");
+  }
+});

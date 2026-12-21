@@ -65,6 +65,7 @@ import {
   requestModalGameMode,
   validateDiscordRequestModal,
 } from "./infrastructure/discord/request-form";
+import { reviewRequests } from "./infrastructure/discord/request-management";
 import {
   DISCORD_STAFF_BOARD_COMMAND,
   parseRaidMessageAction,
@@ -244,6 +245,10 @@ async function handleDiscordApplicationCommand(
   if (interaction.commandName === DISCORD_STAFF_BOARD_COMMAND) {
     return openDiscordStaffBoard(interaction, dependencies);
   }
+  if (interaction.commandName === "requests") {
+    if (!hasStaffAccess(interaction, dependencies.communityConfig)) return staffDenied();
+    return reviewRequests(interaction, dependencies);
+  }
   if (interaction.commandName === "activity") {
     if (!hasStaffAccess(interaction, dependencies.communityConfig)) return staffDenied();
     dependencies.context.waitUntilTask("discord.activity", (environment) =>
@@ -395,6 +400,10 @@ async function handleDiscordMessageComponent(
     return changed
       ? Response.json({ type: 6 })
       : discordEphemeralMessage("The board changed. Use its current controls.");
+  }
+  if (interaction.customId.startsWith("requests:")) {
+    if (!hasStaffAccess(interaction, dependencies.communityConfig)) return staffDenied();
+    return reviewRequests(interaction, dependencies);
   }
   if (interaction.customId.startsWith("activity:")) {
     if (!hasStaffAccess(interaction, dependencies.communityConfig)) return staffDenied();
@@ -895,7 +904,7 @@ async function handleTwitchEventSub(
     context.waitUntilTask("twitch.activity", ({ DB }) =>
       recordActivity(DB, 1, new Map([[event.chatterUserId, observedAt.getTime()]])),
     );
-  await repository.completeTwitchCommand({
+  const delivery = await repository.completeTwitchCommand({
     deliveryId: verification.headers.messageId,
     claimToken: commandClaim.claimToken,
     replyText: commandResult.replyText,
@@ -904,18 +913,15 @@ async function handleTwitchEventSub(
   context.waitUntilTask("twitch.receipt_cleanup", async (backgroundEnvironment) => {
     await new D1MvpRepository(backgroundEnvironment.DB).maintainExpiredReceipts(observedAt);
   });
-  const delivery = await repository.claimTwitchReplyDelivery(verification.headers.messageId);
-  if (delivery !== undefined) {
-    context.waitUntilTask("twitch.reply_delivery", async (backgroundEnvironment) => {
-      await deliverTwitchReply({
-        environment: backgroundEnvironment,
-        communityConfig,
-        repository: new D1MvpRepository(backgroundEnvironment.DB),
-        deliveryId: verification.headers.messageId,
-        delivery,
-      });
+  context.waitUntilTask("twitch.reply_delivery", async (backgroundEnvironment) => {
+    await deliverTwitchReply({
+      environment: backgroundEnvironment,
+      communityConfig,
+      repository: new D1MvpRepository(backgroundEnvironment.DB),
+      deliveryId: verification.headers.messageId,
+      delivery,
     });
-  }
+  });
   if (commandResult.boardChanged) {
     context.waitUntilTask("twitch.activity_board", (background) =>
       publishActivity(background, communityConfig),

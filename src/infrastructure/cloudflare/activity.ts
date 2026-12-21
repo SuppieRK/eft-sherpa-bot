@@ -14,7 +14,7 @@ export async function recordActivity(
     .prepare(`/* d1:activity.observe */ INSERT INTO recent_activity(platform,user_id,last_active_at)
     SELECT ?1, item.key, item.value FROM json_each(?2) item
     WHERE EXISTS (SELECT 1 FROM open_request_sources WHERE platform=?1 AND user_id=item.key)
-    ON CONFLICT(platform,user_id) DO UPDATE SET last_active_at=excluded.last_active_at
+    ON CONFLICT(platform,user_id) DO UPDATE SET last_active_at=excluded.last_active_at,expiry_processed=NULL
     WHERE last_active_at<excluded.last_active_at`)
     .bind(platform, JSON.stringify(Object.fromEntries(observations)))
     .run();
@@ -62,8 +62,9 @@ export async function sweepActivity(
   const db = environment.DB;
   await recordActivity(db, 0, observations);
   const expire = db
-    .prepare(`DELETE FROM recent_activity WHERE (platform,user_id) IN
-      (SELECT platform,user_id FROM recent_activity WHERE last_active_at<=? ORDER BY last_active_at LIMIT 100) RETURNING platform`)
+    .prepare(`UPDATE recent_activity SET expiry_processed=1 WHERE (platform,user_id) IN
+      (SELECT platform,user_id FROM recent_activity WHERE expiry_processed IS NULL
+       AND last_active_at<=? ORDER BY last_active_at LIMIT 100) RETURNING platform`)
     .bind(cutoff);
   const [expired] = await db.batch([
     expire,

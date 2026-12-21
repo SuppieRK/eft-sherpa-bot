@@ -1,6 +1,12 @@
 {
   "schemaVersion": 2,
   "operationFamilies": {
+    "discord:requests-page": {
+      "bindingCalls": 1,
+      "statements": 2,
+      "rowsRead": 90,
+      "rowsWritten": 0
+    },
     "discord:request": { "bindingCalls": 8, "statements": 20, "rowsRead": 350, "rowsWritten": 40 },
     "activity:open": { "bindingCalls": 10, "statements": 10, "rowsRead": 350, "rowsWritten": 24 },
     "activity:take": { "bindingCalls": 16, "statements": 20, "rowsRead": 450, "rowsWritten": 40 },

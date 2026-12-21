@@ -466,3 +466,11 @@ Numbered forward migration 0013 SHALL add the capped eligible-destination servic
 #### Scenario: Eligible destination is deep in the backlog
 - **WHEN** a reviewed raid seeks its next destination among 100,000 requests
 - **THEN** the indexed lookup reads capped candidates instead of scanning full or reviewed raids
+
+### Requirement: Request count migration
+
+Migration 0017 SHALL backfill every mode and validate the results before commit. Preserve existing message identities, cursors, bookings, leaders and history. Unopened boards SHALL stay dormant.
+
+#### Scenario: Request count migration
+
+A failed counter update rolls back the booking transition. A failed migration leaves the previous database intact. Test the indexed review page and removal under local D1 budgets.

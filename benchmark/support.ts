@@ -193,7 +193,9 @@ export async function resetOperationFixture(seed: SeedState): Promise<void> {
     env.DB.prepare("DELETE FROM raid_groups WHERE id > ?").bind(seed.groupCount),
     env.DB.prepare("DELETE FROM help_requests WHERE id > ?").bind(seed.scale),
     env.DB.prepare("DELETE FROM user_mappings WHERE twitch_login LIKE 'op\\_%' ESCAPE '\\'"),
-    env.DB.prepare("DELETE FROM activity_board_messages"),
+    env.DB.prepare(
+      "UPDATE activity_board_messages SET message_id=NULL,version=0,rendered=0,anchor_map=NULL,anchor_time=NULL,anchor_id=NULL,direction=1,lease_token=NULL,lease_until=NULL",
+    ),
     env.DB.prepare("UPDATE help_requests SET board_visible=NULL WHERE id<=10 AND board_visible=1"),
     env.DB.prepare("DELETE FROM recent_activity"),
     env.DB.prepare("DELETE FROM twitch_link_attempts"),

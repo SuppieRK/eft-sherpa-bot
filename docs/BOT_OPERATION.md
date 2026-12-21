@@ -46,6 +46,18 @@ Select **Manage** to see private details.
 
 Only the streamer can override another leader. Confirm each override. A planned raid with a leader or with automatic filling off protects only the requests in that raid. Other eligible requests from the same viewer can appear as soon as the viewer books them. An open review, an active raid or an individual assignment blocks other requests from that viewer. A pin alone does not reserve a viewer.
 
+### Check open requests
+
+The totals on each activity list include all pages for that mode. **Available** counts requests with recent activity that staff can take. **Open** also includes requests from people with no recent activity and requests that are reserved or in progress. One person can have more than one request. A request with **Manage** is already in progress.
+
+Use `/requests` in the staff channel. Select a mode or use the default, PvE. Only you see the reply. The list shows up to ten requests per page, oldest first. It includes requests from people with no recent activity. It gives the number of reserved requests and requests in progress, but skips their details. **Previous** and **Next** change only your page. **Refresh** starts at the first page.
+
+**Requested** shows the age of the booking. **Last active** shows the last activity the bot recorded. **N/A** means the bot has no record. The streamer decides when a request is too old.
+
+**Warning** Removal cancels one request for everyone. The bot sends no notification to the requester.
+
+Only the streamer can select **Remove**. Check the name, mode, map and goal. Select **Remove** again to confirm, or **Back** to keep the request. If another sherpa takes the request first, the bot keeps it.
+
 ## Staff controls
 
 Use `/board` in the staff channel. The board shows ten raids per page in one list. Active raids appear first. Pinned planned raids appear next, with the latest pin first. Other planned raids follow in FIFO order.

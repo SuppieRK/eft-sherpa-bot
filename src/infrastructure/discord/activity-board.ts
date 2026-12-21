@@ -15,7 +15,7 @@ import {
 } from "./messages";
 import { discordReceipt } from "./mutation-lifecycle";
 
-interface ActivityRow {
+export interface ActivityRow {
   id: number;
   revision: number;
   map_id: string;
@@ -45,13 +45,7 @@ export function modeTitle(mode: number) {
   return gameModeLabel(gameModeFromCode(mode) ?? "pve");
 }
 
-function render(
-  mode: number,
-  version: number,
-  rows: ActivityRow[],
-  previousPage: boolean,
-  nextPage: boolean,
-) {
+function render(board: Board, rows: ActivityRow[], previousPage: boolean, nextPage: boolean) {
   const sections = [];
   for (const [i, row] of rows.entries()) {
     if (row.map_id !== rows[i - 1]?.map_id) {
@@ -76,7 +70,14 @@ function render(
       ),
     });
   }
-  const title = `## ${modeTitle(mode)}${rows.length ? "" : "\nNo active requests."}`;
+  const { game_mode: mode, version, available_count, open_count, protected_count } = board;
+  let title = `## ${modeTitle(mode)}\n${available_count} available · ${open_count} open`;
+  if (!rows.length) {
+    if (!open_count) title += "\nNo open requests.";
+    else if (protected_count === open_count)
+      title += "\nAll requesters are currently occupied or reserved.";
+    else title += "\nNo activity detected from available requesters in the last hour.";
+  }
   return {
     flags: 32768,
     allowed_mentions: { parse: [] },
@@ -101,6 +102,9 @@ function render(
 }
 
 interface Board {
+  available_count: number;
+  open_count: number;
+  protected_count: number;
   game_mode: number;
   version: number;
   message_id: string | null;
@@ -108,6 +112,18 @@ interface Board {
   anchor_time: number | null;
   anchor_id: number | null;
   direction: number;
+}
+
+export function requestDetails(ids: string) {
+  return `SELECT r.id,r.map_id,r.created_at,r.objective,coalesce(t.twitch_login,d.twitch_login,r.twitch_login) twitch_login,
+    coalesce(r.action_revision,0) revision,r.taken_by_discord_user_id leader,
+    iif(r.source_platform=0,r.discord_user_id,t.discord_user_id) contact,
+    nullif(max(coalesce(discord.last_active_at,0),coalesce(twitch.last_active_at,0)),0) active
+    FROM (${ids}) p JOIN help_requests r ON r.id=p.id
+    LEFT JOIN user_mappings t ON r.source_platform=1 AND t.twitch_user_id=r.twitch_user_id AND t.twitch_link_verified_at IS NOT NULL
+    LEFT JOIN user_mappings d ON r.source_platform=0 AND d.discord_user_id=r.discord_user_id AND d.twitch_link_verified_at IS NOT NULL
+    LEFT JOIN recent_activity discord ON discord.platform=0 AND discord.user_id=iif(r.source_platform=0,r.discord_user_id,t.discord_user_id)
+    LEFT JOIN recent_activity twitch ON twitch.platform=1 AND twitch.user_id=iif(r.source_platform=1,r.twitch_user_id,d.twitch_user_id)`;
 }
 
 async function page(db: D1Database, board: Board) {
@@ -132,15 +148,7 @@ async function page(db: D1Database, board: Board) {
       )
       .join(" UNION ALL ") + order;
   const { results } = await db
-    .prepare(`SELECT r.id,r.map_id,r.created_at,r.objective,coalesce(t.twitch_login,d.twitch_login,r.twitch_login) twitch_login,
-    coalesce(r.action_revision,0) revision,r.taken_by_discord_user_id leader,
-    iif(r.source_platform=0,r.discord_user_id,t.discord_user_id) contact,
-    max(coalesce(discord.last_active_at,0),coalesce(twitch.last_active_at,0),r.created_at) active
-    FROM (${ids}) p JOIN help_requests r ON r.id=p.id
-    LEFT JOIN user_mappings t ON r.source_platform=1 AND t.twitch_user_id=r.twitch_user_id AND t.twitch_link_verified_at IS NOT NULL
-    LEFT JOIN user_mappings d ON r.source_platform=0 AND d.discord_user_id=r.discord_user_id AND d.twitch_link_verified_at IS NOT NULL
-    LEFT JOIN recent_activity discord ON discord.platform=0 AND discord.user_id=iif(r.source_platform=0,r.discord_user_id,t.discord_user_id)
-    LEFT JOIN recent_activity twitch ON twitch.platform=1 AND twitch.user_id=iif(r.source_platform=1,r.twitch_user_id,d.twitch_user_id)
+    .prepare(`${requestDetails(ids)}
     ORDER BY p.map_id ${dir},p.created_at ${dir},p.id ${dir}`)
     .bind(
       board.game_mode,
@@ -299,13 +307,7 @@ export async function publishActivity(
         } else if (board.direction === -1) current.next = false;
         else current.previous = false;
       }
-      const payload = render(
-        board.game_mode,
-        board.version,
-        current.rows,
-        current.previous,
-        current.next,
-      );
+      const payload = render(board, current.rows, current.previous, current.next);
       if (board.message_id) {
         try {
           await editActivityPost(environment, channel, board.message_id, payload, leaseUntil);

@@ -20,3 +20,13 @@ Check discovery with no channel configuration. Verify that access denied in one 
 Submit a second request for the same mode and map with a different goal. Check that the reply identifies the existing booking and that its goal, membership and queue position stay the same. In Discord, check the original date. A new submission renews activity for eligible bookings. A frozen or reserved booking stays off the list and the private reply explains why. Replay the original interaction ID and check that the original confirmation returns.
 
 Use signed Worker requests, mocked provider calls, local D1 migrations and transactions, Discord payload and deployment tests, and all four benchmark scales. Check that two consecutive one-minute polls cover 72 channels in two groups of 36 and that idle activity expires after 60 minutes. Verify authorization failures, stale versions, overlap, rollbacks and delivery recovery. Check the last available slot with concurrent Take actions. Verify the one-hour cutoff, command timestamps, the four-person limit and migration of earlier assignments. Verify 8, 9 and 10 rows, page round trips, overlapping refreshes and failed cross-mode edits. Check live rendering and authorization separately on DEV after CI.
+
+## Review open requests
+
+Use the existing mode message rows for the open, available and protected counts. Version zero means staff have not opened the lists. Each open booking contributes one to open and at most one to available or protected. A leader's Manage row is protected. A hidden sibling can also be protected. Trigger updates subtract the old contribution and add the new one in the same transaction. Replays and renewals cannot increment a total twice. The migration checks all open bookings before commit. No repair command or periodic recount is necessary.
+
+Keep one observation per authoritative source while the person has open requests. An indexed marker removes an expired observation from the next sweep. This preserves the time for review. Renewals clear the marker. Closing the final request clears the observations. LEGACY_RAID_BOARD comments identify the conventional reservation rules to remove when that workflow retires. Keep protection for individual assignments.
+
+- Check migration rollback with an incorrect total. Check more than 1,000 requests, saved messages, historical rows and dormant modes.
+- Compare totals with independent counts across mixed transitions. Test concurrent Take and Remove, rollback, renewed activity, linked identities and expiry.
+- Check private staff pages in creation order, including ties. Check streamer confirmation, read-only volunteer pages, protected rows and the last removal on a page. Measure page reads and confirmed removal at all four scales.

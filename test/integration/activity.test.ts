@@ -66,16 +66,24 @@ it.each([403, 429])(
       "https://discord.test/api/v10/channels/10001/messages?limit=100",
       "https://discord.test/api/v10/channels/10002/messages?limit=100",
     ]);
-    expect((await db.prepare("SELECT * FROM recent_activity").all()).results).toEqual([
-      { platform: 0, user_id: "12345", last_active_at: now - 60_000 },
-    ]);
+    expect(
+      (
+        await db
+          .prepare(
+            "SELECT platform,user_id,last_active_at FROM recent_activity WHERE expiry_processed IS NULL",
+          )
+          .all()
+      ).results,
+    ).toEqual([{ platform: 0, user_id: "12345", last_active_at: now - 60_000 }]);
     expect(
       (await db.prepare("SELECT twitch_login FROM help_requests WHERE board_visible=1").all())
         .results,
     ).toEqual([{ twitch_login: "verified" }]);
-    expect(await db.prepare("SELECT count(*) AS n FROM activity_board_messages").first("n")).toBe(
-      0,
-    );
+    expect(
+      await db
+        .prepare("SELECT count(*) AS n FROM activity_board_messages WHERE version>0")
+        .first("n"),
+    ).toBe(0);
   },
 );
 
@@ -466,7 +474,10 @@ it("combines only verified observations, removes a revoked contact from a conven
   await book("viewer");
   await db.prepare("DELETE FROM recent_activity").run();
   await db.prepare("UPDATE user_mappings SET discord_user_id='discord'").run();
-  await db.prepare("INSERT INTO recent_activity VALUES(0,'discord',?)").bind(now).run();
+  await db
+    .prepare("INSERT INTO recent_activity(platform,user_id,last_active_at) VALUES(0,'discord',?)")
+    .bind(now)
+    .run();
   expect(
     await db.prepare("SELECT board_visible FROM help_requests").first("board_visible"),
   ).toBeNull();
@@ -651,19 +662,39 @@ it("resolves verified duplicate bookings by protection and age, deferring two li
 
 it("updates the activity time on a clean board and drains a burst of expired observations", async () => {
   await book("renewed");
-  await db.prepare("INSERT INTO activity_board_messages(game_mode,rendered) VALUES(2,1)").run();
-  await db.prepare("UPDATE recent_activity SET last_active_at=last_active_at+100").run();
-  expect(await db.prepare("SELECT version FROM activity_board_messages").first("version")).toBe(2);
-  await db.prepare("UPDATE activity_board_messages SET lease_token='publisher'").run();
-  await db.prepare("UPDATE recent_activity SET last_active_at=last_active_at+100").run();
-  expect(await db.prepare("SELECT version FROM activity_board_messages").first("version")).toBe(3);
-  await db.prepare("DELETE FROM activity_board_messages").run();
   await db
-    .prepare("INSERT INTO recent_activity SELECT 0,key,1 FROM json_each(?)")
+    .prepare("UPDATE activity_board_messages SET version=1,rendered=1 WHERE game_mode=2")
+    .run();
+  await db.prepare("UPDATE recent_activity SET last_active_at=last_active_at+100").run();
+  expect(
+    await db
+      .prepare("SELECT version FROM activity_board_messages WHERE game_mode=2")
+      .first("version"),
+  ).toBe(2);
+  await db
+    .prepare("UPDATE activity_board_messages SET lease_token='publisher' WHERE game_mode=2")
+    .run();
+  await db.prepare("UPDATE recent_activity SET last_active_at=last_active_at+100").run();
+  expect(
+    await db
+      .prepare("SELECT version FROM activity_board_messages WHERE game_mode=2")
+      .first("version"),
+  ).toBe(3);
+  await db
+    .prepare("UPDATE activity_board_messages SET version=0,rendered=0,lease_token=NULL")
+    .run();
+  await db
+    .prepare(
+      "INSERT INTO recent_activity(platform,user_id,last_active_at) SELECT 0,key,1 FROM json_each(?)",
+    )
     .bind(JSON.stringify(Array(101).fill(1)))
     .run();
   await createWorker(testCommunityConfig).scheduled({ scheduledTime: now }, env);
-  expect(await db.prepare("SELECT count(*) n FROM recent_activity").first("n")).toBe(1);
+  expect(
+    await db
+      .prepare("SELECT count(*) n FROM recent_activity WHERE expiry_processed IS NULL")
+      .first("n"),
+  ).toBe(1);
 });
 
 it("reconciles membership changes and first activity on a linked second source", async () => {
@@ -672,12 +703,18 @@ it("reconciles membership changes and first activity on a linked second source",
     .prepare("UPDATE user_mappings SET discord_user_id='viewer',twitch_link_verified_at=?")
     .bind(now)
     .run();
-  await db.prepare("INSERT INTO activity_board_messages(game_mode,rendered) VALUES(2,1)").run();
   await db
-    .prepare("INSERT INTO recent_activity VALUES(0,'viewer',?)")
+    .prepare("UPDATE activity_board_messages SET version=1,rendered=1 WHERE game_mode=2")
+    .run();
+  await db
+    .prepare("INSERT INTO recent_activity(platform,user_id,last_active_at) VALUES(0,'viewer',?)")
     .bind(now + 1)
     .run();
-  expect(await db.prepare("SELECT version FROM activity_board_messages").first("version")).toBe(2);
+  expect(
+    await db
+      .prepare("SELECT version FROM activity_board_messages WHERE game_mode=2")
+      .first("version"),
+  ).toBe(2);
   await db
     .prepare(
       "INSERT INTO raid_groups(sort_key,map_id,requester_capacity,automatic_fill,created_at,updated_at) VALUES(987654,'woods',4,0,?,?)",
@@ -836,3 +873,53 @@ it.each([null, "reserved"])(
     );
   },
 );
+
+it("retains both source timestamps, expires only once, and restores availability on a newer observation", async () => {
+  await book("viewer", now - 3600000);
+  await db
+    .prepare("UPDATE user_mappings SET discord_user_id='discord',twitch_link_verified_at=?")
+    .bind(now)
+    .run();
+  await db
+    .prepare("INSERT INTO recent_activity(platform,user_id,last_active_at) VALUES(0,'discord',?)")
+    .bind(now)
+    .run();
+  const worker = createWorker(testCommunityConfig);
+  const totals = () =>
+    db
+      .prepare("SELECT available_count FROM activity_board_messages WHERE game_mode=2")
+      .first("available_count");
+  await worker.scheduled({ scheduledTime: now }, env);
+  expect(await totals()).toBe(1);
+  await worker.scheduled({ scheduledTime: now + 3600000 }, env);
+  expect(await totals()).toBe(0);
+  expect(
+    await db
+      .prepare(
+        "SELECT platform,last_active_at,expiry_processed FROM recent_activity ORDER BY platform",
+      )
+      .raw(),
+  ).toEqual([
+    [0, now, 1],
+    [1, now - 3600000, 1],
+  ]);
+  await worker.scheduled({ scheduledTime: now + 3600001 }, env);
+  expect(await totals()).toBe(0);
+  await book("viewer2", now + 3600002);
+  await repo.createRequest({
+    sourcePlatform: "twitch",
+    sourceDeliveryId: "next",
+    twitchUserId: "viewer",
+    twitchLogin: "viewer",
+    gameMode: "pve",
+    mapId: "customs",
+    objective: "Help",
+    inGameName: "Player",
+    recipientLimit: 4,
+    observedAt: new Date(now + 3600002),
+  });
+  expect(await totals()).toBe(3);
+  expect(
+    await db.prepare("SELECT expiry_processed FROM recent_activity WHERE user_id='viewer'").first(),
+  ).toEqual({ expiry_processed: null });
+});

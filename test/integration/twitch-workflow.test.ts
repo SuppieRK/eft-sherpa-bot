@@ -280,7 +280,12 @@ describe("Twitch private-pilot commands", () => {
       await worker.fetch(latest, testEnvironment, context);
       await waitOnExecutionContext(context);
       expect((await env.DB.prepare("SELECT * FROM recent_activity").all()).results).toEqual([
-        { platform: 1, user_id: "twitch-viewer", last_active_at: timestamp },
+        {
+          platform: 1,
+          user_id: "twitch-viewer",
+          last_active_at: timestamp,
+          expiry_processed: null,
+        },
       ]);
       const delayed = createExecutionContext();
       await worker.fetch(older, testEnvironment, delayed);
@@ -569,7 +574,7 @@ describe("Twitch private-pilot commands", () => {
 
   it("handles overlapping copies of one request delivery once", async () => {
     await env.DB.prepare(
-      "INSERT INTO activity_board_messages(game_mode,message_id,rendered) VALUES(2,'pve-activity',1)",
+      "UPDATE activity_board_messages SET message_id='pve-activity',version=1,rendered=1 WHERE game_mode=2",
     ).run();
     await env.DB.prepare(
       `INSERT INTO community_state

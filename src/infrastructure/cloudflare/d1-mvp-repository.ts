@@ -267,12 +267,11 @@ interface PullSourceRow {
 export interface PullRequesterResult {
   destination: StaffBoardRaid;
   sourceDisposition: "closed" | "pushed" | "retained";
-  pushTarget?: StaffBoardRaid;
 }
 
 interface PullRequesterInput {
   destinationGroupId: number;
-  authorizedDestination?: Pick<StaffBoardRaid, "state" | "leaderDiscordUserId">;
+  authorizedDestination?: StaffBoardRaid;
   sourceGroupId: number;
   requestId: number;
   actionKey: string;
@@ -281,8 +280,8 @@ interface PullRequesterInput {
 
 interface PullRequesterPlan {
   destination: StaffBoardRaid;
-  source: StaffBoardRaid;
-  remainder: StaffBoardMember[];
+  sourceSortKey: number;
+  remainder: number[];
   remainderJson: string;
   boundary: PullBoundaryRow | null;
   canPush: boolean;
@@ -500,7 +499,7 @@ function pullSourceIdSql(
   const selectedId = selectedSource ? "?" : `(${eligiblePullSourceSql()})`;
   const navigation = neighbors
     ? `,
-    (${eligiblePullSourceSql("AND source.service_key < selected.service_key", true)}) AS previousSourceId,
+    ${selectedSource ? "(" + eligiblePullSourceSql("AND source.service_key < selected.service_key", true) + ")" : "NULL"} AS previousSourceId,
     (${eligiblePullSourceSql("AND source.service_key > selected.service_key")}) AS nextSourceId`
     : "";
   return `WITH destination AS (
@@ -509,16 +508,14 @@ function pullSourceIdSql(
             WHERE id = ? AND state IN (0, 1) AND automatic_fill = 0
               ${requireStaffMessage ? "AND staff_message_id IS NOT NULL" : ""}
               AND current_member_count < requester_capacity
-          ), selected AS (
-            SELECT source.id AS groupId, source.service_key
-            FROM destination JOIN raid_groups AS source ON source.id = ${selectedId}
-            WHERE source.id <> destination.id
-              AND source.game_mode = destination.game_mode AND source.map_id = destination.map_id
-              AND source.state = 0 AND source.staff_message_id IS NULL
-              AND (source.automatic_fill = 1 OR source.leader_discord_user_id IS NOT NULL)
-              AND source.current_member_count > 0
           )
-          SELECT groupId ${navigation} FROM selected CROSS JOIN destination`;
+          SELECT selected.id AS groupId ${navigation} FROM destination
+          JOIN raid_groups selected ON selected.id = ${selectedId}
+          WHERE selected.id <> destination.id
+              AND selected.game_mode = destination.game_mode AND selected.map_id = destination.map_id
+              AND selected.state = 0 AND selected.staff_message_id IS NULL
+              AND (selected.automatic_fill = 1 OR selected.leader_discord_user_id IS NOT NULL)
+              AND selected.current_member_count > 0`;
 }
 
 function pullSourceWithNavigation(source: StaffBoardRaid, row: PullSourceRow): PullRequesterSource {
@@ -718,12 +715,12 @@ export class D1MvpRepository
         .prepare(
           `INSERT OR IGNORE INTO help_requests
            (source_platform, source_delivery_id, discord_user_id, twitch_user_id, twitch_login,
-            in_game_name, game_mode, map_id, objective, notes, state, created_at, updated_at)
+            in_game_name, game_mode, map_id, objective, notes, state, created_at, updated_at,board_visible)
          VALUES (
            ?, ?,
            coalesce(?, (SELECT discord_user_id FROM user_mappings WHERE twitch_login = ?)),
            coalesce(?, (SELECT twitch_user_id FROM user_mappings WHERE twitch_login = ?)),
-           ?, ?, ?, ?, ?, ?, 1, ?, ?
+           ?, ?, ?, ?, ?, ?, 1, ?, ?, iif(iif(?1=0,?3,?5) IS NOT NULL,1,NULL)
          )
          RETURNING ${requestProjection()}`,
         )
@@ -750,7 +747,7 @@ export class D1MvpRepository
             SELECT 1 FROM help_requests WHERE source_platform=0 AND source_delivery_id=?4
           )
         ))
-        ON CONFLICT(platform,user_id) DO UPDATE SET last_active_at=excluded.last_active_at
+        ON CONFLICT(platform,user_id) DO UPDATE SET last_active_at=excluded.last_active_at,expiry_processed=NULL
         WHERE last_active_at<=excluded.last_active_at`)
         .bind(
           platform,
@@ -1330,7 +1327,8 @@ export class D1MvpRepository
   }
 
   async changeAssignment(input: {
-    action: "take" | "release" | "complete" | "cancel" | "withdraw";
+    action: "take" | "release" | "complete" | "cancel" | "withdraw" | "remove";
+    mode?: number;
     mapId?: string;
     requestId: number;
     revision: number;
@@ -1340,11 +1338,15 @@ export class D1MvpRepository
     recipientLimit: number;
   }): Promise<boolean | "at_capacity"> {
     const { actor, requestId, revision, now } = input;
-    if (input.action === "withdraw" || input.action === "cancel") {
-      const permission =
-        input.action === "withdraw"
-          ? "id IN (SELECT request_id FROM open_request_sources WHERE platform=0 AND user_id=?4)"
-          : "taken_by_discord_user_id IS NOT NULL AND (taken_by_discord_user_id=?4 OR ?5)";
+    if (input.action === "withdraw" || input.action === "cancel" || input.action === "remove") {
+      if (input.action === "remove" && (!input.streamer || input.mode === undefined)) return false;
+      const permission = {
+        withdraw:
+          "id IN (SELECT request_id FROM open_request_sources WHERE platform=0 AND user_id=?4)",
+        cancel: "taken_by_discord_user_id IS NOT NULL AND (taken_by_discord_user_id=?4 OR ?5)",
+        remove: `game_mode=?4 AND protected IS NULL AND taken_by_discord_user_id IS NULL
+          AND NOT EXISTS(SELECT 1 FROM unavailable_requesters WHERE request_id=help_requests.id)`,
+      }[input.action];
       const change = this.database
         .prepare(`UPDATE help_requests SET state=3,board_visible=NULL,taken_by_discord_user_id=NULL,
         action_revision=coalesce(action_revision,0)+1,updated_at=?1
@@ -1353,8 +1355,8 @@ export class D1MvpRepository
           now,
           requestId,
           revision,
-          actor,
-          ...(input.action === "withdraw" ? [] : [Number(input.streamer)]),
+          input.action === "remove" ? input.mode : actor,
+          ...(input.action === "cancel" ? [Number(input.streamer)] : []),
         );
       const statements = [change, this.boardDirtyStatement(now, true)];
       if (input.action === "withdraw") {
@@ -1365,7 +1367,7 @@ export class D1MvpRepository
             .prepare(`INSERT INTO recent_activity(platform,user_id,last_active_at)
           SELECT 0,?1,?2 WHERE changes()=1 AND EXISTS(
             SELECT 1 FROM open_request_sources WHERE platform=0 AND user_id=?1)
-          ON CONFLICT(platform,user_id) DO UPDATE SET last_active_at=excluded.last_active_at
+          ON CONFLICT(platform,user_id) DO UPDATE SET last_active_at=excluded.last_active_at,expiry_processed=NULL
           WHERE last_active_at<excluded.last_active_at`)
             .bind(actor, now),
         );
@@ -1386,7 +1388,7 @@ export class D1MvpRepository
     if (input.action === "release") {
       if (!input.mapId) return false;
       const release = this.database
-        .prepare(`UPDATE help_requests SET taken_by_discord_user_id=NULL,
+        .prepare(`UPDATE help_requests SET taken_by_discord_user_id=NULL,protected=NULL,
         action_revision=coalesce(action_revision,0)+1,updated_at=?,
         board_visible=(SELECT 1 FROM open_request_sources s JOIN recent_activity a USING(platform,user_id)
           WHERE s.request_id=help_requests.id AND a.last_active_at>? LIMIT 1)
@@ -1413,7 +1415,7 @@ export class D1MvpRepository
       }
     }
     const change = this.database
-      .prepare(`UPDATE help_requests SET taken_by_discord_user_id=?,
+      .prepare(`UPDATE help_requests SET taken_by_discord_user_id=?,protected=1,
       action_revision=coalesce(action_revision,0)+1, board_visible=1,state=1,updated_at=?
       WHERE id=? AND state IN (0,1) AND coalesce(action_revision,0)=?
         AND EXISTS(SELECT 1 FROM open_request_sources WHERE request_id=help_requests.id AND (platform=0 OR ?))
@@ -1455,11 +1457,10 @@ export class D1MvpRepository
     const timestamp = epoch(input.changedAt);
     const busy = await this.database
       .prepare(`SELECT m.request_id AS id,g.current_member_count AS count,g.requester_capacity AS capacity
-      FROM raid_group_members m JOIN raid_groups g ON g.id=m.group_id
+      FROM (SELECT 1 FROM help_requests WHERE state=1 AND taken_by_discord_user_id IS NOT NULL LIMIT 1) busy
+      CROSS JOIN raid_group_members m CROSS JOIN raid_groups g ON g.id=m.group_id
       WHERE m.group_id=? AND m.state=0 AND g.state=0
-      AND EXISTS(SELECT 1 FROM help_requests WHERE state=1 AND taken_by_discord_user_id IS NOT NULL)
-      AND EXISTS(
-        SELECT 1 FROM individually_busy WHERE request_id=m.request_id)`)
+      AND EXISTS(SELECT 1 FROM individually_busy WHERE request_id=m.request_id)`)
       .bind(input.groupId)
       .all<{ id: number; count: number; capacity: number }>();
     if (busy.results.length === busy.results[0]?.count)
@@ -1495,9 +1496,17 @@ export class D1MvpRepository
     if (Number(result?.meta.changes ?? 0) === 0) {
       throw new RepositoryInvariantError("That raid is no longer available to review.");
     }
-    const raid = await this.getRaid(input.groupId);
+    const raid = await this.openRaid(input.groupId);
     if (raid === undefined) throw new RepositoryInvariantError("The reviewed raid was not found.");
     return raid;
+  }
+
+  private async openRaid(id: number) {
+    const { results } = await this.database
+      .prepare(raidSelectSql("WHERE raid.id=? AND raid.state IN (0,1)", 0))
+      .bind(id)
+      .all<RaidRow>();
+    return mapRaidRows(results)[0];
   }
 
   async getPullRequesterCandidates(
@@ -1518,7 +1527,7 @@ export class D1MvpRepository
       )
       .first<PullSourceRow>();
     if (selected === null) return undefined;
-    const source = await this.getRaid(selected.groupId);
+    const source = await this.openRaid(selected.groupId);
     if (source === undefined || source.members.length === 0) return undefined;
     return { source: pullSourceWithNavigation(source, selected) };
   }
@@ -1553,7 +1562,10 @@ export class D1MvpRepository
     );
   }
 
-  private async pullBoundary(source: StaffBoardRaid): Promise<PullBoundaryRow | null> {
+  private async pullBoundary(
+    destination: StaffBoardRaid,
+    sourceSortKey: number,
+  ): Promise<PullBoundaryRow | null> {
     return this.database
       .prepare(
         `SELECT id AS groupId,
@@ -1568,39 +1580,49 @@ export class D1MvpRepository
            AND state IN (0, 1) AND sort_key > ?
          ORDER BY sort_key LIMIT 1`,
       )
-      .bind(gameModeCode(source.gameMode), source.mapId, source.sortKey)
+      .bind(gameModeCode(destination.gameMode), destination.mapId, sourceSortKey)
       .first<PullBoundaryRow>();
   }
 
   private async planPullRequester(input: PullRequesterInput): Promise<PullRequesterPlan> {
-    const [destination, source] = await Promise.all([
-      this.getRaid(input.destinationGroupId),
-      this.getRaid(input.sourceGroupId),
+    // The destination is already authorized. Only current member IDs and the
+    // source order are needed for the plan. The transaction rechecks both.
+    const [destination, members] = await Promise.all([
+      input.authorizedDestination ?? this.getRaid(input.destinationGroupId),
+      this.database
+        .prepare(`SELECT g.game_mode,g.map_id,g.sort_key,m.request_id
+        FROM raid_groups g JOIN raid_group_members m ON m.group_id=g.id AND m.state=0
+        WHERE g.id=? AND g.state=0 AND g.staff_message_id IS NULL
+          AND (g.automatic_fill=1 OR g.leader_discord_user_id IS NOT NULL)
+        ORDER BY m.position`)
+        .bind(input.sourceGroupId)
+        .all<{ game_mode: number; map_id: string; sort_key: number; request_id: number }>(),
     ]);
+    const source = members.results[0];
     if (
       destination === undefined ||
+      destination.id !== input.destinationGroupId ||
       !["planned", "active"].includes(destination.state) ||
       destination.automaticFill ||
       destination.staffMessageId === undefined ||
       destination.members.length >= destination.requesterCapacity ||
-      source?.state !== "planned" ||
-      (!source.automaticFill && source.leaderDiscordUserId === undefined) ||
-      source.staffMessageId !== undefined ||
-      source.id === destination.id ||
-      source.mapId !== destination.mapId ||
-      source.gameMode !== destination.gameMode
+      !source ||
+      input.sourceGroupId === destination.id ||
+      source.map_id !== destination.mapId ||
+      source.game_mode !== gameModeCode(destination.gameMode)
     ) {
       throw new RepositoryInvariantError(
         "That pull selection is out of date. Review the raid again.",
       );
     }
-    if (!source.members.some((member) => member.requestId === input.requestId)) {
+    const ids = members.results.map((row) => row.request_id);
+    if (!ids.includes(input.requestId)) {
       throw new RepositoryInvariantError("That requester is no longer available to pull.");
     }
-    const remainder = source.members.filter((member) => member.requestId !== input.requestId);
-    const remainderIds = remainder.map((member) => member.requestId);
-    const remainderJson = JSON.stringify(remainderIds);
-    const boundary = remainder.length === 0 ? null : await this.pullBoundary(source);
+    const remainder = ids.filter((id) => id !== input.requestId);
+    const remainderJson = JSON.stringify(remainder);
+    const boundary =
+      remainder.length === 0 ? null : await this.pullBoundary(destination, source.sort_key);
     const canPush =
       boundary !== null &&
       boundary.state === "planned" &&
@@ -1616,7 +1638,7 @@ export class D1MvpRepository
     }
     return {
       destination,
-      source,
+      sourceSortKey: source.sort_key,
       remainder,
       remainderJson,
       boundary,
@@ -1672,9 +1694,9 @@ export class D1MvpRepository
            JOIN raid_groups AS target ON target.id = ?`,
         )
         .bind(
-          gameModeCode(plan.source.gameMode),
-          plan.source.mapId,
-          plan.source.sortKey,
+          gameModeCode(plan.destination.gameMode),
+          plan.destination.mapId,
+          plan.sourceSortKey,
           plan.remainderJson,
           plan.remainderJson,
           input.sourceGroupId,
@@ -1716,7 +1738,6 @@ export class D1MvpRepository
     input: PullRequesterInput,
     plan: PullRequesterPlan,
   ): D1PreparedStatement {
-    const authorizedDestination = input.authorizedDestination ?? plan.destination;
     let sourceStateAssertion = `source.state = 3 AND source.outcome = 1
                                 AND source.current_member_count = 0`;
     let sourceStateBindings: unknown[] = [];
@@ -1810,8 +1831,8 @@ export class D1MvpRepository
          WHERE destination.id = ?`,
       )
       .bind(
-        authorizedDestination.state === "active" ? 1 : 0,
-        authorizedDestination.leaderDiscordUserId ?? null,
+        plan.destination.state === "active" ? 1 : 0,
+        plan.destination.leaderDiscordUserId ?? null,
         ...sourceStateBindings,
         plan.timestamp,
         ...pushBindings,
@@ -1826,7 +1847,7 @@ export class D1MvpRepository
 
   async pullRequester(input: PullRequesterInput): Promise<PullRequesterResult> {
     const plan = await this.planPullRequester(input);
-    const { boundary, sourceDisposition, timestamp } = plan;
+    const { sourceDisposition, timestamp } = plan;
     const statements: D1PreparedStatement[] = [
       this.database
         .prepare(
@@ -1858,19 +1879,13 @@ export class D1MvpRepository
         "That pull selection is out of date. Review the raid again.",
       );
     }
-    const [updatedDestination, pushTarget] = await Promise.all([
-      this.getRaid(input.destinationGroupId),
-      sourceDisposition === "pushed" && boundary !== null
-        ? this.getRaid(boundary.groupId)
-        : Promise.resolve(undefined),
-    ]);
+    const updatedDestination = await this.openRaid(input.destinationGroupId);
     if (updatedDestination === undefined) {
       throw new RepositoryInvariantError("The requester pull was not stored.");
     }
     return {
       destination: updatedDestination,
       sourceDisposition,
-      ...(pushTarget === undefined ? {} : { pushTarget }),
     };
   }
 
@@ -3031,12 +3046,14 @@ export class D1MvpRepository
     claimToken: string;
     replyText: string;
     replyToMessageId?: string;
-  }): Promise<TwitchReplyReceipt> {
+  }): Promise<TwitchReplyDeliveryClaim> {
+    // Fence the first send in the same write as command completion. Retries still claim separately.
+    const sendToken = crypto.randomUUID();
     const row = await this.database
       .prepare(
         `UPDATE event_receipts
          SET twitch_reply_text = ?, twitch_reply_to_message_id = ?, reply_status = 0,
-             twitch_processing_until = NULL, twitch_processing_token = NULL
+             twitch_processing_until = NULL, twitch_processing_token = NULL,twitch_send_token=?
          WHERE platform = 1 AND delivery_id = ? AND reply_status IS NULL
            AND twitch_processing_token = ?
          RETURNING twitch_reply_text AS replyText,
@@ -3046,12 +3063,18 @@ export class D1MvpRepository
                    twitch_processing_token AS processingToken,
                    twitch_send_token AS sendToken`,
       )
-      .bind(input.replyText, input.replyToMessageId ?? null, input.deliveryId, input.claimToken)
+      .bind(
+        input.replyText,
+        input.replyToMessageId ?? null,
+        sendToken,
+        input.deliveryId,
+        input.claimToken,
+      )
       .first<TwitchReceiptRow>();
     if (row === null) {
       throw new RepositoryInvariantError("The Twitch command processing claim expired.");
     }
-    return twitchReplyReceipt(row);
+    return { sendToken, receipt: twitchReplyReceipt(row) };
   }
 
   async releaseTwitchCommand(deliveryId: string, claimToken: string): Promise<void> {

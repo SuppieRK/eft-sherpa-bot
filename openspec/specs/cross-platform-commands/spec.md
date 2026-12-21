@@ -188,3 +188,11 @@ Discord Twitch-link edits, missing-Discord edits, missing-EFT-name edits, and st
 
 - **WHEN** the existing wall-clock claim lease expires after completion storage failed
 - **THEN** a later valid exact delivery can reclaim it using the existing random-token fencing rules
+
+### Requirement: Private staff request review
+
+In the staff channel, /requests SHALL default to PvE and show open, unprotected requests for the selected mode in creation and ID order. Each private page SHALL show up to ten rows with identity, map, goal, request age and last recorded activity or N/A. Show the open and protected totals. Recheck staff access on each action.
+
+#### Scenario: Private staff request review
+
+Volunteers can page and refresh. Only the streamer can confirm silent removal. A changed revision or new reservation prevents removal. Activity alone does not invalidate confirmation.

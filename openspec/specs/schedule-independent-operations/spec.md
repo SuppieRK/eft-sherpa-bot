@@ -35,3 +35,11 @@ The one-minute poll SHALL affect only recent activity, list visibility, publicat
 - **WHEN** the Worker samples 72 channels over two consecutive minutes
 - **THEN** each poll checks 36 channels and the two polls cover all 72 channels
 - **AND** unassigned requests expire from the lists after 60 minutes of inactivity
+
+### Requirement: Retained activity for open requests
+
+The hourly cutoff SHALL control eligibility. Keep the last observed time for review until the last open request closes. Sweep only unprocessed observations in bounded batches.
+
+#### Scenario: Retained activity for open requests
+
+When only one verified source expires, the other recent source keeps the booking available. Newer activity restores eligibility without a second booking.

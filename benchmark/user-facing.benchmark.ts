@@ -438,6 +438,47 @@ function operationDefinitions(input: {
       },
     },
     {
+      id: "discord.requests.page",
+      label: "Discord /requests deep page with tied creation times",
+      async prepare(seed, sample) {
+        const time = await env.DB.prepare(
+          "SELECT created_at FROM help_requests WHERE id=1",
+        ).first<number>("created_at");
+        return {
+          request: await component({
+            id: OPERATION_PREFIX + "requests-" + sample,
+            customId: "requests:2:next:" + time + ":" + Math.floor(seed.scale * 0.7),
+          }),
+          async verify(response) {
+            expect((await responseText(response)).match(/requests:2:ask:/g)).toHaveLength(10);
+          },
+        };
+      },
+    },
+    {
+      id: "discord.requests.remove",
+      label: "Streamer confirms removal and refills /requests",
+      async prepare(seed, sample) {
+        const raid = await seedOperationRaid({
+          seed,
+          suffix: "remove",
+          memberCount: 1,
+          state: "planned",
+          streamerDiscordUserId: streamerId,
+          automaticFill: true,
+        });
+        return {
+          request: await component({
+            id: OPERATION_PREFIX + "remove-" + sample,
+            customId: "requests:2:remove:0:0:" + raid.requestIds[0] + ":0",
+          }),
+          async verify(response) {
+            expect(await responseText(response)).toContain("Request removed.");
+          },
+        };
+      },
+    },
+    {
       id: "discord.activity.take",
       label: "Discord Take from an automatic group",
       async prepare(seed, sample) {
@@ -451,7 +492,7 @@ function operationDefinitions(input: {
         });
         const id = raid.requestIds[0] as number;
         await env.DB.prepare(
-          "INSERT INTO activity_board_messages(game_mode,message_id,rendered) VALUES(2,'activity',1)",
+          "UPDATE activity_board_messages SET message_id='activity',version=1,rendered=1 WHERE game_mode=2",
         ).run();
         return {
           request: await component({

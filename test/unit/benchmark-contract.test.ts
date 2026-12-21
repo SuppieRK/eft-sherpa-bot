@@ -50,10 +50,13 @@ describe("local user-facing benchmark contract", () => {
     expect(surface.discordStaff.map((command) => command.name)).toEqual([
       "board",
       "activity",
+      "requests",
       "stats",
       "users",
     ]);
     const families = new Set(Object.values(OPERATION_FAMILY_BY_ID));
+    expect(OPERATION_FAMILY_BY_ID["discord.requests.page"]).toBe("discord:requests-page");
+    expect(OPERATION_FAMILY_BY_ID["discord.requests.remove"]).toBe("activity:take");
     for (const family of [
       "discord:request",
       "discord:queue",

@@ -14,6 +14,7 @@ describe("command surface", () => {
     expect(surface.discordStaff.map((command) => command.name)).toEqual([
       "board",
       "activity",
+      "requests",
       "stats",
       "users",
     ]);

@@ -193,6 +193,21 @@ export async function activityAction(
     return privateReply(
       "You already have four active requests across all modes. Complete or release one before taking another.",
     );
+  refreshAfterRequestChange(dependencies);
+  return verb === "take"
+    ? Response.json({ type: 6 })
+    : privateReply(
+        `${title} · ${verb === "complete" ? "Completed" : verb === "release" ? "Released" : "Canceled"}`,
+        [],
+        true,
+      );
+}
+
+export function refreshAfterRequestChange({
+  context,
+  communityConfig,
+  changedAt,
+}: DiscordInteractionDependencies) {
   context.waitUntilTask("discord.activity_update", async (background) => {
     await Promise.all([
       publishActivity(background, communityConfig),
@@ -205,13 +220,6 @@ export async function activityAction(
       }),
     ]);
   });
-  return verb === "take"
-    ? Response.json({ type: 6 })
-    : privateReply(
-        `${title} · ${verb === "complete" ? "Completed" : verb === "release" ? "Released" : "Canceled"}`,
-        [],
-        true,
-      );
 }
 
 export function observeViewerCommand(

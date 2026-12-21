@@ -6,7 +6,7 @@ EFT Sherpa Bot plans Escape from Tarkov help raids for the butcoffee community. 
 
 - Twitch viewers use `!request [mode] [map] [goal]` and `!queue`.
 - Discord viewers use `/request`, `/queue`, `/cancel`, and `/link-twitch`.
-- The streamer and volunteer sherpas use `/board`, `/activity`, `/stats`, and `/users` in the Discord staff channel.
+- The streamer and volunteer sherpas use `/board`, `/activity`, `/requests`, `/stats`, and `/users` in the Discord staff channel.
 - The bot groups requests only when the game mode and map are the same.
 - The activity lists show recent requesters by mode and map. Sherpas can take requests independently.
 - Staff review the complete goals and notes before they call the raid.

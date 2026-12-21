@@ -57,6 +57,33 @@
       "type": 1
     },
     {
+      "name": "requests",
+      "description": "Review open help requests by game mode.",
+      "type": 1,
+      "options": [
+        {
+          "name": "mode",
+          "description": "Select a mode. The default is PvE.",
+          "type": 3,
+          "required": false,
+          "choices": [
+            {
+              "name": "PvE",
+              "value": "pve"
+            },
+            {
+              "name": "PvP",
+              "value": "pvp"
+            },
+            {
+              "name": "PvP Seasonal",
+              "value": "pvp-seasonal"
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "stats",
       "description": "View all-time sherpa statistics.",
       "type": 1
