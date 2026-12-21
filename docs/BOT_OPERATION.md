@@ -52,7 +52,7 @@ Only the streamer can override another leader. Confirm each override. A planned 
 
 ### Check open requests
 
-The totals on each activity list include all pages for that mode. **Available** counts requests with recent activity that staff can take. **Open** also includes requests from people with no recent activity and requests that are reserved or in progress. One person can have more than one request. A request with **Manage** is already in progress.
+A request with **Manage** is already in progress. It counts only toward **Open sherpa requests**.
 
 Use `/requests` in the staff channel. Select a mode or use the default, PvE. Only you see the reply. The list shows all open requests, including idle, reserved and assigned requests. Each page shows up to ten requests, oldest first. **Busy elsewhere** means the person has another request in review or in progress. **Previous** and **Next** change only your page. **Refresh** starts at the first page.
 
