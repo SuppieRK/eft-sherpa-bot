@@ -599,7 +599,7 @@ describe("Twitch private-pilot commands", () => {
       gameMode: "pve",
       mapId: "customs",
       objective: "Old goal",
-      observedAt: new Date(1000),
+      observedAt: new Date(Date.now() - 10000),
       recipientLimit: 4,
     });
     vi.spyOn(globalThis, "fetch").mockImplementation((url) =>
@@ -616,6 +616,20 @@ describe("Twitch private-pilot commands", () => {
       context,
     );
     await waitOnExecutionContext(context);
+    const counts = () =>
+      env.DB.prepare(
+        "SELECT open_count,available_count FROM activity_board_messages WHERE game_mode=2",
+      ).raw();
+    expect(await counts()).toEqual([[2, 1]]);
+    await env.DB.exec(
+      "INSERT INTO recent_activity(platform,user_id,last_active_at) VALUES(1,'former',1000) ON CONFLICT(platform,user_id) DO UPDATE SET last_active_at=last_active_at+1000,expiry_processed=NULL",
+    );
+    expect(await counts()).toEqual([[2, 1]]);
+    expect(
+      await env.DB.prepare(
+        "SELECT board_visible,last_active_at>0 FROM open_request_review JOIN recent_activity ON platform=1 AND user_id=twitch_user_id WHERE user_id='former'",
+      ).raw(),
+    ).toEqual([[null, 1]]);
     const members = (await repo.getRaid(1))?.members;
     expect(members?.[0]).toMatchObject({ skipTwitchCall: true, twitchLogin: "Retired account" });
     expect(members?.[1]?.twitchLogin).toBe("viewer");

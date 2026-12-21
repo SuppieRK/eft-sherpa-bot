@@ -19,6 +19,24 @@ BEGIN
     AND board_visible IS NULL AND protected IS NULL;
 END;
 
+-- An unreachable Twitch account cannot be taken. Keep the last known time for
+-- /requests and use the normal expiry path so existing assignments stay visible.
+CREATE TRIGGER retire_twitch_activity AFTER UPDATE OF twitch_login,discord_user_id ON user_mappings
+WHEN NEW.twitch_login GLOB 'retired-*' AND (NEW.twitch_link_verified_at IS NULL OR NEW.discord_user_id IS NULL)
+BEGIN
+  UPDATE recent_activity SET expiry_processed=1
+    WHERE platform=1 AND user_id=NEW.twitch_user_id AND expiry_processed IS NULL;
+END;
+
+-- Ignore delayed chat deliveries until the stable ID has a usable login again.
+CREATE TRIGGER ignore_retired_chat BEFORE INSERT ON recent_activity
+WHEN NEW.platform=1 AND EXISTS(SELECT 1 FROM user_mappings
+  WHERE twitch_user_id=NEW.user_id AND twitch_login GLOB 'retired-*'
+    AND (twitch_link_verified_at IS NULL OR discord_user_id IS NULL))
+BEGIN
+  SELECT RAISE(IGNORE);
+END;
+
 CREATE TRIGGER activity_renewal AFTER UPDATE OF last_active_at ON recent_activity
 BEGIN
   -- The 0016 Worker updates only the time during a rolling upgrade.

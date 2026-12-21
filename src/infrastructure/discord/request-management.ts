@@ -7,6 +7,7 @@ import {
   type ActivityRow,
   button,
   modeTitle,
+  openRequests,
   requestDetails,
   requestTimes,
   safeText,
@@ -123,7 +124,7 @@ async function renderPage(
   });
   return reply(
     update,
-    `## ${modeTitle(mode)} · Requests\n${totals.open_count} open · ${totals.protected_count} reserved or in progress${notice}`,
+    `## ${modeTitle(mode)} · Requests\n${openRequests(totals.open_count)} · ${totals.protected_count} reserved or in progress${notice}`,
     [
       button("Previous", prefix + "prev:" + key(rows[0]), !page.previous),
       refresh,

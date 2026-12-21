@@ -70,6 +70,44 @@ it("adds and subtracts each contribution exactly once, including hidden siblings
   ).toBe(0);
 });
 
+it("retains Manage after retirement and stops counting an unreachable viewer after release", async () => {
+  const id = (await book("retired")).request.id;
+  const args = {
+    requestId: id,
+    actor: "guide",
+    streamer: true,
+    revision: 0,
+    now,
+    recipientLimit: 4,
+  };
+  expect(await repo.changeAssignment({ ...args, action: "take" })).toBe(true);
+  await db.exec(
+    "UPDATE user_mappings SET twitch_login='retired-abcdef0123456789' WHERE twitch_user_id='viewer'",
+  );
+  expect(await db.prepare("SELECT board_visible,protected FROM help_requests").raw()).toEqual([
+    [1, 1],
+  ]);
+  expect(
+    await repo.changeAssignment({ ...args, action: "release", mapId: "woods", revision: 1 }),
+  ).toBe(true);
+  expect((await counts())[2]).toEqual([2, 1, 0, 0]);
+});
+
+it("keeps a retired account reachable through verified Discord until reset", async () => {
+  await book("linked");
+  await db.exec(
+    "UPDATE user_mappings SET discord_user_id='viewer-discord',twitch_link_verified_at=updated_at WHERE twitch_user_id='viewer'",
+  );
+  await db.exec(
+    "UPDATE user_mappings SET twitch_login='retired-abcdef0123456789' WHERE twitch_user_id='viewer'",
+  );
+  expect((await counts())[2]).toEqual([2, 1, 1, 0]);
+  await db.exec(
+    "UPDATE user_mappings SET discord_user_id=NULL,twitch_link_verified_at=NULL WHERE twitch_user_id='viewer'",
+  );
+  expect((await counts())[2]).toEqual([2, 1, 0, 0]);
+});
+
 it("keeps reservations request-specific, including while inactive, then protects siblings during review", async () => {
   await book("one");
   await book("two", "customs", "pvp");

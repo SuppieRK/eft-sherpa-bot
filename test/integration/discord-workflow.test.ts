@@ -4889,7 +4889,7 @@ it("pages by creation and id, confirms silent removal, and backs up from an empt
   for (let i = 1; i <= 11; i++) await createRepositoryRequest(repo, i);
   await env.DB.exec("UPDATE help_requests SET created_at=10000");
   const first = await staffRequests("first");
-  expect(JSON.stringify(first)).toContain("11 open · 0 reserved or in progress");
+  expect(JSON.stringify(first)).toContain("11 open sherpa requests · 0 reserved or in progress");
   expect(JSON.stringify(first)).toContain("Last active <t:");
   expect(JSON.stringify(first).match(/"label":"Remove"/g)).toHaveLength(10);
   const page = await staffRequests("second", activityButton(first, "Next"));
@@ -4927,13 +4927,13 @@ it("rejects a stale confirmation and lets the streamer review and remove a newly
   const stale = await staffRequests("stale", activityButton(confirmation, "Remove"));
   expect(JSON.stringify(stale)).toContain("changed");
   const page = await staffRequests("review");
-  expect(JSON.stringify(page)).toContain("1 open · 1 reserved or in progress");
+  expect(JSON.stringify(page)).toContain("1 open sherpa request · 1 reserved or in progress");
   expect(JSON.stringify(page)).toContain("Pull goal");
   expect(JSON.stringify(page)).toContain("Reserved");
   const again = await staffRequests("again", activityButton(page, "Remove"));
   expect(JSON.stringify(again)).toContain("Reserved");
   const result = await staffRequests("cancel-reserved", activityButton(again, "Remove"));
-  expect(JSON.stringify(result)).toContain("0 open · 0 reserved or in progress");
+  expect(JSON.stringify(result)).toContain("0 open sherpa requests · 0 reserved or in progress");
   expect(await env.DB.prepare("SELECT state,current_member_count FROM raid_groups").raw()).toEqual([
     [3, 0],
   ]);
@@ -4975,7 +4975,7 @@ it("removes individual assignments without credit and releases the viewer's othe
   const button = activityButton(confirm, "Remove");
   await staffRequests("forged", button, "volunteer");
   const result = await staffRequests("unassign", button);
-  expect(JSON.stringify(result)).toContain("1 open · 0 reserved or in progress");
+  expect(JSON.stringify(result)).toContain("1 open sherpa request · 0 reserved or in progress");
   expect(JSON.stringify(result)).toContain("Sibling");
   expect(
     await env.DB.prepare(
@@ -5013,7 +5013,7 @@ it("updates an active raid on streamer removal and deletes its details after the
     return staffRequests("remove" + id, activityButton(ask, "Remove"));
   };
   const remaining = await remove("first", stale);
-  expect(JSON.stringify(remaining)).toContain("1 open · 1 reserved or in progress");
+  expect(JSON.stringify(remaining)).toContain("1 open sherpa request · 1 reserved or in progress");
   expect((await repo.getRaid(1))?.members.map((m) => m.requestId)).toEqual([2]);
   expect(outbound.some((c) => c.method === "PATCH" && c.url.endsWith("/raid-details"))).toBe(true);
   await remove("last", remaining);

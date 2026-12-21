@@ -97,10 +97,12 @@ export class D1IdentityTransitions {
       this.database.prepare(
         "SELECT json_extract('{}',CASE WHEN changes()=1 THEN '$' ELSE 'identity_changed' END)",
       ),
+      // Two equality seeks avoid a source-wide scan through the union view.
       this.database
         .prepare(`UPDATE activity_board_messages SET version=version+1
         WHERE version>0 AND game_mode IN (SELECT game_mode FROM help_requests
-          WHERE id IN (SELECT request_id FROM open_request_sources WHERE platform=1 AND user_id IN (?,?)))`)
+          WHERE id IN (SELECT request_id FROM open_request_sources WHERE platform=1 AND user_id=?
+            UNION ALL SELECT request_id FROM open_request_sources WHERE platform=1 AND user_id=?))`)
         .bind(former, input.twitchUserId),
       this.database.prepare(
         "UPDATE community_state SET board_dirty_version=board_dirty_version+1 WHERE staff_board_message_id IS NOT NULL",

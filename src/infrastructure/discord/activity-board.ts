@@ -51,9 +51,13 @@ export function requestTimes(row: ActivityRow) {
   return `${relative(row.created_at)} · Last active ${row.active === null ? "N/A" : relative(row.active)}`;
 }
 
+export function openRequests(count: number) {
+  return `${count} open sherpa ${count === 1 ? "request" : "requests"}`;
+}
+
 function activityTitle(board: Board, empty: boolean) {
   const { game_mode: mode, available_count, open_count, protected_count } = board;
-  let title = `## ${modeTitle(mode)}\n${open_count} open sherpa ${open_count === 1 ? "request" : "requests"} · ${available_count} ready to take (requester active in the last hour)`;
+  let title = `## ${modeTitle(mode)}\n${openRequests(open_count)} · ${available_count} ready to take (requester active in the last hour)`;
   if (empty) {
     if (!open_count) title += "\nNo open requests.";
     else if (protected_count === open_count)

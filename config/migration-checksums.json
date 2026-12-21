@@ -19,6 +19,6 @@
     "0016_hourly_activity_window.sql": "16b2ac010892bdfee2a5c6894af882f93cf2acda30f3f6ad661a860667940db3",
     "0017_request_management.sql": "a6acbcf9c4b75b8d8368d97e60251e6605a946213746c4e3df956b5a893d56e6",
     "0018_review_all_open_requests.sql": "bdf8fc9c7a3a1ce350165da5f8d49a994731f4d7b83ef9cfcb3a42fba4b21f66",
-    "0019_index_login_history.sql": "fdbeab4b77dd1ee4e9f6bc6921bb20e05e5e949349b7f538d4f6a9e3aa7d5631"
+    "0019_index_login_history.sql": "574ff956a1420b71a12596c9de1afef0af73ba71a50de4a4b6970bc6c79a1fdb"
   }
 }
