@@ -273,9 +273,7 @@ async function editActivityPost(
       await updateDiscordMessage(environment, channel, messageId, payload);
       return;
     } catch (error) {
-      const rateLimited = error instanceof DiscordApiError && error.status === 429;
-      if (attempt >= (rateLimited ? 2 : 1)) throw error;
-      const delay = editRetryDelay(error);
+      const delay = editRetryDelay(error, attempt);
       if (!delay || Date.now() + delay + DISCORD_REQUEST_TIMEOUT_MS >= leaseUntil) throw error;
       await new Promise((resolve) => setTimeout(resolve, delay));
       if (Date.now() + DISCORD_REQUEST_TIMEOUT_MS >= leaseUntil) throw error;
@@ -284,7 +282,9 @@ async function editActivityPost(
   // oxlint-enable no-await-in-loop
 }
 
-function editRetryDelay(error: unknown) {
+function editRetryDelay(error: unknown, attempt: number) {
+  const rateLimited = error instanceof DiscordApiError && error.status === 429;
+  if (attempt >= (rateLimited ? 2 : 1)) return undefined;
   if (error instanceof DiscordApiError) {
     if (error.status === 429) return error.retryAfterMs;
     if (error.status >= 500) return 500;

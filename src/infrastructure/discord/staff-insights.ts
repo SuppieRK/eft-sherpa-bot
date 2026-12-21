@@ -121,10 +121,11 @@ export function renderStaffStatistics(statistics: StaffStatistics): StaffInsight
 const markdownEscapeReplacement = String.raw`\$1`;
 
 function directoryEntry(entry: StaffUserDirectoryEntry): string {
+  const verification = entry.linkVerified ? "verified" : "unverified";
   const discordIdentity =
     entry.discordUserId === undefined
       ? "Not linked"
-      : `<@${entry.discordUserId}> (${entry.linkVerified ? "verified" : "unverified"})`;
+      : `<@${entry.discordUserId}> (${verification})`;
   const inGameName =
     entry.inGameName === undefined
       ? "Missing"

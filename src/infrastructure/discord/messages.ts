@@ -50,7 +50,7 @@ async function discordFetch(
   });
   if (!response.ok) {
     let retryAfter = Number(response.headers.get("Retry-After"));
-    if (response.status === 429 && !(retryAfter > 0)) {
+    if (response.status === 429 && (retryAfter <= 0 || !Number.isFinite(retryAfter))) {
       const body = await response.json<{ retry_after?: number }>().catch(() => null);
       retryAfter = Number(body?.retry_after);
     } else await response.body?.cancel();

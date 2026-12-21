@@ -424,6 +424,7 @@ function nextMoveRaidSql(source: string): string {
 }
 
 function raidSelectSql(where: string, memberState?: number | "pull"): string {
+  const state = memberState === "pull" ? 0 : memberState;
   return `/* d1:raid.hydrate */ SELECT raid.id,
                  CASE raid.game_mode WHEN 0 THEN 'pvp-seasonal'
                       WHEN 1 THEN 'pvp' ELSE 'pve' END AS gameMode,
@@ -459,7 +460,7 @@ function raidSelectSql(where: string, memberState?: number | "pull"): string {
           FROM raid_groups AS raid
           LEFT JOIN raid_group_members AS member
             ON member.group_id = raid.id
-           ${memberState === undefined ? "" : `AND member.state = ${memberState === "pull" ? 0 : memberState}`}
+           ${state === undefined ? "" : `AND member.state = ${state}`}
           LEFT JOIN help_requests AS request ON request.id = member.request_id
            ${
              memberState === "pull"
@@ -760,7 +761,9 @@ export class D1MvpRepository
           `INSERT OR IGNORE INTO help_requests
            (source_platform, source_delivery_id, discord_user_id, twitch_user_id, twitch_login,
             in_game_name, game_mode, map_id, objective, notes, state, created_at, updated_at,board_visible)
-         SELECT ?, ?, coalesce(?,discord_user_id),coalesce(?,twitch_user_id),
+         SELECT ?, ?, coalesce(?,discord_user_id),
+           CASE WHEN ?4 IS NOT NULL AND twitch_user_id IS NOT ?4
+             THEN json_extract('{}','identity_changed') ELSE twitch_user_id END,
            twitch_login,coalesce(?,in_game_name,twitch_login), ?, ?, ?, ?, 1, ?, ?, iif(iif(?1=0,?3,?4) IS NOT NULL,1,NULL)
          FROM user_mappings WHERE twitch_login=?
          RETURNING ${requestProjection()}`,

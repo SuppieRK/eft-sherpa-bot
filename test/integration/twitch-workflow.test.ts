@@ -7,6 +7,7 @@ import { D1Metrics, instrumentD1Database } from "../../src/infrastructure/cloudf
 import { D1MvpRepository } from "../../src/infrastructure/cloudflare/d1-mvp-repository";
 import type { CloudflareEnvironment } from "../../src/infrastructure/cloudflare/environment";
 import { createTwitchEventSubSignature } from "../../src/infrastructure/twitch/eventsub";
+import { beforeBatch } from "../fixtures/before-batch";
 import { testCommunityConfig } from "../fixtures/community";
 
 const testEnvironment = env as CloudflareEnvironment;
@@ -587,6 +588,47 @@ describe("Twitch private-pilot commands", () => {
       ["occupied", "third"],
       ["viewer", "former"],
     ]);
+  });
+
+  it("rolls back a booking when the login changes owners before the batch", async () => {
+    const repo = new D1MvpRepository(env.DB, () => Promise.resolve("retired-abcdef0123456789"));
+    await repo.observeTwitchIdentity({
+      twitchLogin: "viewer",
+      twitchUserId: "former",
+      observedAt: new Date(1000),
+    });
+    const racing = new D1MvpRepository(
+      beforeBatch(() =>
+        repo.observeTwitchIdentity({
+          twitchLogin: "viewer",
+          twitchUserId: "next",
+          observedAt: new Date(3000),
+        }),
+      ),
+    );
+    await expect(
+      racing.createRequest({
+        sourcePlatform: "twitch",
+        sourceDeliveryId: "race",
+        twitchUserId: "former",
+        twitchLogin: "viewer",
+        gameMode: "pve",
+        mapId: "woods",
+        objective: "Delayed",
+        observedAt: new Date(2000),
+        recipientLimit: 4,
+      }),
+    ).rejects.toThrow("identity_changed");
+    expect(
+      await env.DB.prepare(
+        "SELECT twitch_user_id FROM user_mappings WHERE twitch_login='viewer'",
+      ).raw(),
+    ).toEqual([["next"]]);
+    expect(
+      await env.DB.prepare(
+        "SELECT sum(open_count),sum(available_count) FROM activity_board_messages",
+      ).raw(),
+    ).toEqual([[0, 0]]);
   });
 
   it("keeps a retired account's booking separate and unreachable by the recycled Twitch name", async () => {

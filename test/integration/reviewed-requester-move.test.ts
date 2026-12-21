@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { expect, it } from "vitest";
 import { D1Metrics, instrumentD1Database } from "../../src/infrastructure/cloudflare/d1-metrics";
 import { D1MvpRepository } from "../../src/infrastructure/cloudflare/d1-mvp-repository";
+import { beforeBatch } from "../fixtures/before-batch";
 
 const at = new Date("2096-10-14T12:00:00Z");
 
@@ -44,24 +45,6 @@ function move(repo: D1MvpRepository, source: Awaited<ReturnType<typeof fixture>>
     requestId,
     actionKey: "reviewed-move",
     changedAt: at,
-  });
-}
-
-function beforeBatch(action: () => Promise<void>): D1Database {
-  let pending = true;
-  return new Proxy(env.DB, {
-    get(db, key) {
-      if (key === "batch")
-        return async (statements: D1PreparedStatement[]) => {
-          if (pending) {
-            pending = false;
-            await action();
-          }
-          return db.batch(statements);
-        };
-      const value = Reflect.get(db, key);
-      return typeof value === "function" ? value.bind(db) : value;
-    },
   });
 }
 
