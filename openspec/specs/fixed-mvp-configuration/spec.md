@@ -78,4 +78,8 @@ All outstanding work SHALL remain durable. The shared board SHALL display ten ra
 - **THEN** query statements and writes remain bounded and page reads do not grow in proportion to page depth
 
 ### Requirement: Staff activity workflow
-The installer SHALL supply both provider client secrets, a public HTTPS origin and an optional channel selection. `*` selects readable guild conversations and accessible active threads. Empty selection disables Discord polling.
+The installer SHALL supply both provider client secrets and a public HTTPS origin. The Worker SHALL discover channels and active threads in the configured guild on each scheduled poll. Discord permissions SHALL determine access without a channel selection setting.
+
+#### Scenario: A channel denies message access
+- **WHEN** Discord denies access to one channel during a poll
+- **THEN** the Worker continues to process readable messages in other channels and active threads

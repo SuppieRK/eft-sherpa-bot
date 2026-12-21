@@ -93,15 +93,9 @@ export function requireCommunityConfig(environment = process.env) {
   });
 }
 
-export function activitySettings(environment = process.env) {
+export function workerOrigin(environment = process.env) {
   const origin = new URL(text(environment, "WORKER_BASE_URL"));
   if (origin.protocol !== "https:" || origin.href !== origin.origin + "/")
     throw new Error("WORKER_BASE_URL must be an HTTPS origin");
-  const channels = text(environment, "DISCORD_ACTIVITY_CHANNEL_IDS");
-  if (channels === "*")
-    return { OAUTH_ORIGIN: origin.origin, DISCORD_ACTIVITY_CHANNEL_IDS: channels };
-  const ids = channels ? channels.split(",").map((value) => value.trim()) : [];
-  if (ids.some((id) => !stablePlatformId.test(id)))
-    throw new Error("Use * or comma-separated Discord activity channel IDs");
-  return { OAUTH_ORIGIN: origin.origin, DISCORD_ACTIVITY_CHANNEL_IDS: [...new Set(ids)].join(",") };
+  return origin.origin;
 }

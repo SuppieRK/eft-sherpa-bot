@@ -29,6 +29,8 @@ let outbound: Array<{ method: string; url: string; body: Record<string, unknown>
 const discordFetcher = {
   async fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
     const request = input instanceof Request ? input : new Request(input, init);
+    if (request.url.endsWith("/threads/active")) return Response.json({ threads: [] });
+    if (request.url.endsWith("/channels")) return Response.json([]);
     const body =
       request.method === "POST" || request.method === "PATCH"
         ? ((await request.json()) as Record<string, unknown>)

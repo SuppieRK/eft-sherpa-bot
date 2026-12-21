@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { activitySettings } from "./community-config.mjs";
+import { workerOrigin } from "./community-config.mjs";
 import { checkedJson } from "./deployment/fetch-json.mjs";
 import { WORKER_SECRET_NAMES, workerSecrets } from "./deployment/render-worker-secrets.mjs";
 import { repairLegacyRequests } from "./deployment/repair-legacy-requests.mjs";
@@ -31,15 +31,9 @@ for (const file of ["wrangler.jsonc", "config/wrangler.mvp.example.jsonc"]) {
   assert.deepEqual(config.triggers.crons, ["* * * * *"], file);
 }
 
-assert.deepEqual(
-  activitySettings({ ...environment, DISCORD_ACTIVITY_CHANNEL_IDS: "12345,67890" }),
-  {
-    OAUTH_ORIGIN: "https://worker.example",
-    DISCORD_ACTIVITY_CHANNEL_IDS: "12345,67890",
-  },
-);
-assert.throws(() => activitySettings({ ...environment, DISCORD_ACTIVITY_CHANNEL_IDS: "wrong" }));
-assert.throws(() => activitySettings({ ...environment, WORKER_BASE_URL: "http://example.com" }));
+assert.equal(workerOrigin(environment), "https://worker.example");
+assert.throws(() => workerOrigin({ ...environment, WORKER_BASE_URL: "http://example.com" }));
+assert.throws(() => workerOrigin({ ...environment, WORKER_BASE_URL: "https://example.com/path" }));
 
 {
   const secretEnvironment = Object.fromEntries(

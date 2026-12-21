@@ -27,13 +27,7 @@ export async function sweepActivity(
   guildId: string,
 ) {
   const cutoff = now - ACTIVITY_WINDOW_MS;
-  const channels = new Set(
-    environment.DISCORD_ACTIVITY_CHANNEL_IDS === "*"
-      ? await discoverActivityChannels(environment, guildId)
-      : environment.DISCORD_ACTIVITY_CHANNEL_IDS?.split(",")
-          .map((id) => id.trim())
-          .filter((id) => /^\d{5,25}$/.test(id)),
-  );
+  const channels = new Set(await discoverActivityChannels(environment, guildId));
   const observations = new Map<string, number>();
   // Reserve subrequests for discovery and publication on the Free plan. Rotate large servers without storing a cursor.
   const sorted = [...channels].sort();

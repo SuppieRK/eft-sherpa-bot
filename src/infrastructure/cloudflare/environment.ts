@@ -6,7 +6,6 @@ export interface CloudflareEnvironment extends CommunityEnvironment {
   DISCORD_API_BASE_URL?: string;
   DISCORD_API_FETCHER?: Pick<Fetcher, "fetch">;
   DISCORD_BOT_TOKEN?: string;
-  DISCORD_ACTIVITY_CHANNEL_IDS?: string;
   DISCORD_CLIENT_SECRET?: string;
   TWITCH_CLIENT_SECRET?: string;
   OAUTH_ORIGIN?: string;

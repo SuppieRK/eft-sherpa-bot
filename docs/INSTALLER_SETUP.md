@@ -138,7 +138,6 @@ Enable Discord Developer Mode before you copy a server, channel, role, or user I
 | `DISCORD_STREAMER_USER_ID` | `Variable` | The streamer's Discord user ID | Discord: open the streamer user menu → **Copy User ID** | 17 to 20 digits; do not use the display name or mention |
 | `DISCORD_BOT_TOKEN` | `Secret` | The bot token that you recorded during Discord setup | Discord Developer Portal: the bot application → **Bot** → **Token** or **Reset Token** | Use the bot token; do not use the public key or client secret |
 | `DISCORD_CLIENT_SECRET` | `Secret` | The client secret for the same application | Discord Developer Portal → **OAuth2** → **Client Secret** | Use at least 20 characters. Keep the bot token separate. |
-| `DISCORD_ACTIVITY_CHANNEL_IDS` | `Variable` | Enter `*` for all readable server channels or a list of channel IDs separated by commas | In Discord, enable Developer Mode. Open the menu for each channel and select **Copy Channel ID**. | Use numeric IDs from this server. Leave the variable empty to disable Discord activity checks. |
 
 ### Bot settings
 
@@ -155,12 +154,14 @@ Use [Streamer setup](STREAMER_SETUP.md) to run the configuration check and deplo
 
 ## Account links and staff activity
 
+**Warning** Before an upgrade, check the bot permissions in Discord. The bot now checks all server channels and active threads where it can read messages. A previous channel list or an empty setting no longer limits activity checks. This includes private channels that the bot can read.
+
 The technical installer must complete these steps before the first deployment with migration 0014.
 
 1. Copy the HTTPS origin from `WORKER_BASE_URL`. Remove the final slash. The deployment uses this value for `OAUTH_ORIGIN`.
 2. In Discord Developer Portal, open the bot application. Select **OAuth2** and **Redirects**. Add the origin followed by `/oauth/discord`. Save the change.
 3. In Twitch Developer Console, open **Applications** and **Manage**. Add the origin followed by `/oauth/twitch` to the redirect URLs. Keep the existing URLs. Save the change.
-4. Give the bot **View Channel** and **Read Message History** in the channels you select. Keep the staff channel private. Tell members which channels count for activity. The Worker needs no Gateway connection or Message Content intent.
+4. Give the bot **View Channel** and **Read Message History** where activity should count. For voice channel chat, the bot also needs **Connect**. Keep the staff channel private. Tell members which channels count for activity. The Worker needs no Gateway connection or Message Content intent.
 5. Check the two client secrets in the production environment. Keep Worker invocation logs off to exclude callback URLs. The bot uses each grant once. It stores the verified IDs and discards the access tokens.
 6. Record a D1 Time Travel bookmark and the open request and raid counts. Apply the numbered migrations in order. Check that the counts stay the same. Existing manual links need verification before Discord booking. Migration 0014 checks the latest 1,000 bookings for initial activity.
 
@@ -170,6 +171,6 @@ Migration 0016 extends the activity window to 60 minutes. It checks the latest 1
 
 For a manual upgrade, set `triggers.crons` to `["* * * * *"]` in your local Wrangler configuration. After deployment, check that the Worker has one trigger that runs every minute.
 
-Every minute the Worker reads up to 100 recent messages per selected channel. With `*`, it discovers text, announcement, voice and stage channels and accessible active threads. It checks up to 36 channels per run and rotates through larger lists. It can miss older messages in busy channels. It stores only the latest activity time and source ID for open requesters. Messages from bots and webhooks do not count.
+Every minute the Worker discovers text, announcement, voice and stage channels and accessible active threads. It checks up to 36 channels per run and rotates through larger lists. It reads up to 100 recent messages per channel. It can miss older messages in busy channels. It stores only the latest activity time and source ID for open requesters. Messages from bots and webhooks do not count.
 
 **Warning** An older Worker cannot manage individual assignments. Before rollback, pause new bookings, release each assignment, and stop the activity trigger. Restore the previous Worker and command list together. Keep the additive schema. A database restore can remove later bookings.

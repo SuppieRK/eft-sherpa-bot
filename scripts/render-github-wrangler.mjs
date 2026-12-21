@@ -1,5 +1,5 @@
 import { mkdir, writeFile } from "node:fs/promises";
-import { activitySettings, requireCommunityConfig } from "./community-config.mjs";
+import { requireCommunityConfig, workerOrigin } from "./community-config.mjs";
 
 function required(name) {
   const value = process.env[name];
@@ -43,7 +43,7 @@ const configuration = {
   ],
   vars: {
     APP_ENV: "mvp",
-    ...activitySettings(),
+    OAUTH_ORIGIN: workerOrigin(),
     COMMUNITY_ID: community.communityId,
     TWITCH_BROADCASTER_USER_ID: community.twitch.broadcasterUserId,
     TWITCH_BOT_USER_ID: community.twitch.botUserId,

@@ -1,9 +1,14 @@
 import { env } from "cloudflare:workers";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createWorker } from "../../src";
 import { D1MvpRepository } from "../../src/infrastructure/cloudflare/d1-mvp-repository";
 import { testCommunityConfig } from "../fixtures/community";
 
+beforeEach(() => {
+  vi.spyOn(globalThis, "fetch").mockImplementation((url) =>
+    Promise.resolve(Response.json(String(url).endsWith("/threads/active") ? { threads: [] } : [])),
+  );
+});
 afterEach(() => vi.restoreAllMocks());
 
 const db = env.DB;
@@ -24,41 +29,54 @@ function book(id: string, at = now) {
   });
 }
 
-it("shows new bookings, then expires only idle sources while one Discord channel is unavailable", async () => {
-  for (const id of ["verified", "manual", "silent"]) await book(id, now - 61 * 60_000);
-  expect(
-    await db.prepare("SELECT count(*) FROM help_requests WHERE board_visible=1").first("count(*)"),
-  ).toBe(3);
-  await db
-    .prepare(`UPDATE user_mappings SET discord_user_id=CASE twitch_login WHEN 'verified' THEN '12345' ELSE '12346' END,
+it.each([403, 429])(
+  "expires only idle sources while one Discord channel returns %i",
+  async (status) => {
+    for (const id of ["verified", "manual", "silent"]) await book(id, now - 61 * 60_000);
+    expect(
+      await db
+        .prepare("SELECT count(*) FROM help_requests WHERE board_visible=1")
+        .first("count(*)"),
+    ).toBe(3);
+    await db
+      .prepare(`UPDATE user_mappings SET discord_user_id=CASE twitch_login WHEN 'verified' THEN '12345' ELSE '12346' END,
     twitch_link_verified_at=CASE twitch_login WHEN 'verified' THEN 1 END WHERE twitch_login!='silent'`)
-    .run();
-  const messages = ["12345", "12346", "12347"].map((id) => ({
-    author: { id },
-    type: 0,
-    timestamp: new Date(now - 60_000).toISOString(),
-  }));
-  const calls = vi
-    .spyOn(globalThis, "fetch")
-    .mockResolvedValueOnce(Response.json(messages))
-    .mockResolvedValueOnce(new Response(null, { status: 429 }));
-  await createWorker(testCommunityConfig).scheduled(
-    { scheduledTime: now },
-    { ...env, DISCORD_ACTIVITY_CHANNEL_IDS: "10001,10002" },
-  );
-  expect(calls.mock.calls.map(([url]) => (url instanceof Request ? url.url : url))).toEqual([
-    "https://discord.test/api/v10/channels/10001/messages?limit=100",
-    "https://discord.test/api/v10/channels/10002/messages?limit=100",
-  ]);
-  expect((await db.prepare("SELECT * FROM recent_activity").all()).results).toEqual([
-    { platform: 0, user_id: "12345", last_active_at: now - 60_000 },
-  ]);
-  expect(
-    (await db.prepare("SELECT twitch_login FROM help_requests WHERE board_visible=1").all())
-      .results,
-  ).toEqual([{ twitch_login: "verified" }]);
-  expect(await db.prepare("SELECT count(*) AS n FROM activity_board_messages").first("n")).toBe(0);
-});
+      .run();
+    const messages = ["12345", "12346", "12347"].map((id) => ({
+      author: { id },
+      type: 0,
+      timestamp: new Date(now - 60_000).toISOString(),
+    }));
+    const calls = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        Response.json([
+          { id: "10001", type: 0 },
+          { id: "10002", type: 0 },
+        ]),
+      )
+      .mockResolvedValueOnce(Response.json({ threads: [] }))
+      .mockResolvedValueOnce(Response.json(messages))
+      .mockResolvedValueOnce(new Response(null, { status }));
+    await createWorker(testCommunityConfig).scheduled({ scheduledTime: now }, env);
+    expect(calls.mock.calls.map(([url]) => (url instanceof Request ? url.url : url))).toEqual([
+      `https://discord.test/api/v10/guilds/${testCommunityConfig.discord.guildId}/channels`,
+      `https://discord.test/api/v10/guilds/${testCommunityConfig.discord.guildId}/threads/active`,
+      "https://discord.test/api/v10/channels/10001/messages?limit=100",
+      "https://discord.test/api/v10/channels/10002/messages?limit=100",
+    ]);
+    expect((await db.prepare("SELECT * FROM recent_activity").all()).results).toEqual([
+      { platform: 0, user_id: "12345", last_active_at: now - 60_000 },
+    ]);
+    expect(
+      (await db.prepare("SELECT twitch_login FROM help_requests WHERE board_visible=1").all())
+        .results,
+    ).toEqual([{ twitch_login: "verified" }]);
+    expect(await db.prepare("SELECT count(*) AS n FROM activity_board_messages").first("n")).toBe(
+      0,
+    );
+  },
+);
 
 it("lets exactly one leader Take, even after expiry, and prevents intake replay from refilling the empty raid", async () => {
   await book("viewer");
@@ -478,23 +496,25 @@ it("combines only verified observations, removes a revoked contact from a conven
 it("rotates the 36-channel activity sample each minute and expires activity at 60 minutes", async () => {
   const start = Date.UTC(2026, 0, 1, 12, 0);
   await book("viewer", start - 59 * 60_000);
-  const channels = Array.from({ length: 72 }, (_, i) => String(10000 + i));
-  const environment = { ...env, DISCORD_ACTIVITY_CHANNEL_IDS: channels.join(",") };
+  const channels = Array.from({ length: 72 }, (_, i) => ({ id: String(10000 + i), type: 0 }));
   const worker = createWorker(testCommunityConfig);
-  const api = vi
-    .spyOn(globalThis, "fetch")
-    .mockImplementation(() => Promise.resolve(Response.json([])));
+  const reads: string[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation((url) => {
+    const path = new URL(url instanceof Request ? url.url : url).pathname;
+    if (path.endsWith("/threads/active")) return Promise.resolve(Response.json({ threads: [] }));
+    if (path.endsWith("/channels")) return Promise.resolve(Response.json(channels));
+    reads.push(path);
+    return Promise.resolve(Response.json([]));
+  });
   const visible = () =>
     db.prepare("SELECT board_visible FROM help_requests").first("board_visible");
 
-  await worker.scheduled({ scheduledTime: start }, environment);
-  expect(api).toHaveBeenCalledTimes(36);
+  await worker.scheduled({ scheduledTime: start }, env);
+  expect(reads).toHaveLength(36);
   expect(await visible()).toBe(1);
-  await worker.scheduled({ scheduledTime: start + 60_000 }, environment);
-  expect(api).toHaveBeenCalledTimes(72);
-  expect(
-    new Set(api.mock.calls.map(([url]) => (url instanceof Request ? url.url : String(url)))).size,
-  ).toBe(72);
+  await worker.scheduled({ scheduledTime: start + 60_000 }, env);
+  expect(reads).toHaveLength(72);
+  expect(new Set(reads).size).toBe(72);
   expect(await visible()).toBeNull();
 });
 
@@ -517,10 +537,7 @@ it("discovers server text channels, announcements and active threads without ret
       ]),
     );
   });
-  await createWorker(testCommunityConfig).scheduled(
-    { scheduledTime: now },
-    { ...env, DISCORD_ACTIVITY_CHANNEL_IDS: "*" },
-  );
+  await createWorker(testCommunityConfig).scheduled({ scheduledTime: now }, env);
   const paths = api.mock.calls.map(
     ([url]) => new URL(url instanceof Request ? url.url : url).pathname,
   );
