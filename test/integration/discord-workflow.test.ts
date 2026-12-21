@@ -4661,3 +4661,18 @@ it("guards confirmation against a new reservation and does not list protected ro
   expect(page).toContain("1 open · 1 reserved or in progress");
   expect(page).not.toContain("Pull goal");
 });
+
+it("rejects incomplete or malformed private review controls before a removal", async () => {
+  await createRepositoryRequest(new D1MvpRepository(env.DB), 1);
+  for (const control of [
+    "requests:2:remove:0:0:1:",
+    "requests:2:remove::0:1:0",
+    "requests:2:next",
+    "requests:2:prev:1:1:1",
+    "requests:2:first:1:1",
+  ]) {
+    const response = await staffRequests("malformed-" + control, control);
+    expect(response).toMatchObject({ type: 4, data: { content: "Open /requests again." } });
+  }
+  expect(await env.DB.prepare("SELECT state FROM help_requests").first("state")).toBe(1);
+});

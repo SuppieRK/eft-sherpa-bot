@@ -35,7 +35,7 @@ function describe(row: ActivityRow) {
   return `**${safeText(row.twitch_login, 48)}** · ${contact} · **${resolveTarkovMap(row.map_id)?.name ?? "Unknown map"}**\n${safeText(row.objective, 150)}\nRequested ${relative(row.created_at)} · Last active ${row.active === null ? "N/A" : relative(row.active)}`;
 }
 
-type Cursor = { direction: string; time: number; id: number };
+type Cursor = { direction: "at" | "prev" | "next" | "first"; time: number; id: number };
 async function readPage(db: D1Database, mode: number, cursor: Cursor) {
   const { direction, time, id } = cursor;
   const reverse = direction === "prev";
@@ -86,28 +86,31 @@ export async function reviewRequests(
   const actor = interaction.discordUserId;
   const streamer = actor === communityConfig.discord.streamerUserId;
   const update = "customId" in interaction;
-  const parts = update ? interaction.customId.split(":") : [];
-  const mode = update
-    ? Number(parts[1])
-    : gameModeCode(parseGameMode(interaction.options.mode) ?? "pve");
-  const [, , direction = "first", stamp = "0", anchor = "0", target = "0", version = "0"] = parts;
-  const cursor = { direction, time: Number(stamp), id: Number(anchor) };
-  const requestId = Number(target),
-    revision = Number(version);
   const invalid = () =>
     Response.json({ type: 4, data: { flags: 64, content: "Open /requests again." } });
-  if (
-    ![0, 1, 2].includes(mode) ||
-    ![cursor.time, cursor.id, requestId, revision].every((n) => Number.isSafeInteger(n) && n >= 0)
-  )
-    return invalid();
+  const control = update
+    ? interaction.customId
+    : "requests:" + gameModeCode(parseGameMode(interaction.options.mode) ?? "pve") + ":first";
+  const match =
+    /^requests:([012]):(first|(?:prev|next|at):\d+:\d+|(?:ask|remove):\d+:\d+:\d+:\d+)$/.exec(
+      control,
+    );
+  if (!match) return invalid();
+  const [, modeCode, action, stamp = "0", anchor = "0", target = "0", version = "0"] =
+    control.split(":");
+  const mode = Number(modeCode);
+  const direction = action === "prev" || action === "next" || action === "first" ? action : "at";
+  const cursor: Cursor = { direction, time: Number(stamp), id: Number(anchor) };
+  const requestId = Number(target),
+    revision = Number(version);
+  if (![cursor.time, cursor.id, requestId, revision].every(Number.isSafeInteger)) return invalid();
   const prefix = "requests:" + mode + ":";
   const refresh = button("Refresh", prefix + "first");
   let notice = "";
-  if (direction === "ask" || direction === "remove") {
-    if (!streamer || !requestId || parts.length !== 7) return invalid();
+  if (action === "ask" || action === "remove") {
+    if (!streamer || !requestId) return invalid();
     const back = button("Back", prefix + "at:" + stamp + ":" + anchor);
-    if (direction === "ask") {
+    if (action === "ask") {
       const row = await db
         .prepare(
           requestDetails(
@@ -120,7 +123,7 @@ export async function reviewRequests(
         return reply(
           true,
           `## Remove this ${modeTitle(mode)} request?\n${describe(row)}\nThis permanently cancels the request without notifying the requester.`,
-          [button("Remove", prefix + "remove:" + parts.slice(3).join(":"), false, 4), back],
+          [button("Remove", control.replace(":ask:", ":remove:"), false, 4), back],
         );
     } else {
       const result = await executeDiscordMutation(
@@ -144,13 +147,14 @@ export async function reviewRequests(
       }
     }
     if (!notice) notice = "\nThe request changed. Nothing was removed.";
-    cursor.direction = "at";
-  } else if (!["first", "at", "prev", "next"].includes(direction)) return invalid();
+  }
 
   let page = await readPage(db, mode, cursor);
   if (!page.rows.length && cursor.id) {
-    page = await readPage(db, mode, { ...cursor, direction: "prev" });
-    page.next = false;
+    if (direction !== "prev") {
+      page = await readPage(db, mode, { ...cursor, direction: "prev" });
+      page.next = false;
+    }
     if (!page.rows.length) page = await readPage(db, mode, { direction: "first", time: 0, id: 0 });
   }
   const { totals, rows } = page;

@@ -133,7 +133,7 @@ WHEN OLD.state IN (0,1) AND (NEW.state IN (2,3) OR
 BEGIN
   UPDATE help_requests SET protected=NULL,
     board_visible=(SELECT 1 FROM open_request_sources s JOIN recent_activity a USING(platform,user_id)
-      WHERE s.request_id=help_requests.id AND a.last_active_at>NEW.updated_at-3600000 LIMIT 1)
+      WHERE s.request_id=help_requests.id AND a.expiry_processed IS NULL AND a.last_active_at>NEW.updated_at-3600000 LIMIT 1)
   WHERE id IN (SELECT request_id FROM open_request_sources WHERE platform=OLD.source_platform
               AND user_id=iif(OLD.source_platform=0,OLD.discord_user_id,OLD.twitch_user_id))
     AND protected=1 AND NOT EXISTS(SELECT 1 FROM unavailable_requesters WHERE request_id=help_requests.id);
@@ -154,6 +154,9 @@ END;
 
 CREATE TRIGGER activity_renewal AFTER UPDATE OF last_active_at ON recent_activity
 BEGIN
+  -- The 0016 Worker updates only the time during a rolling upgrade.
+  UPDATE recent_activity SET expiry_processed=NULL
+    WHERE NEW.expiry_processed IS 1 AND platform=NEW.platform AND user_id=NEW.user_id;
   UPDATE activity_board_messages SET version=version+1
     WHERE version>0 AND (version=rendered OR lease_token IS NOT NULL) AND game_mode IN (SELECT game_mode FROM help_requests
       WHERE board_visible=1 AND taken_by_discord_user_id IS NULL AND id IN (
@@ -163,7 +166,6 @@ BEGIN
                WHERE platform=NEW.platform AND user_id=NEW.user_id)
     AND board_visible IS NULL AND protected IS NULL;
 END;
-
 
 DROP TRIGGER activity_expiry;
 CREATE TRIGGER activity_expiry AFTER DELETE ON recent_activity
@@ -186,7 +188,6 @@ BEGIN
     AND NOT EXISTS (SELECT 1 FROM open_request_sources s JOIN recent_activity a
                     USING(platform,user_id) WHERE s.request_id=help_requests.id AND a.expiry_processed IS NULL);
 END;
-
 
 -- LEGACY_RAID_BOARD: only an actual review or active raid blocks other bookings.
 -- No activity prerequisite: an idle reservation is protected too.
@@ -226,7 +227,7 @@ WHEN NEW.state=0 AND NEW.staff_message_id IS NULL AND (OLD.staff_message_id IS N
 BEGIN
   UPDATE help_requests SET protected=NULL,
     board_visible=(SELECT 1 FROM open_request_sources s JOIN recent_activity a USING(platform,user_id)
-      WHERE s.request_id=help_requests.id AND a.last_active_at>NEW.updated_at-3600000 LIMIT 1)
+      WHERE s.request_id=help_requests.id AND a.expiry_processed IS NULL AND a.last_active_at>NEW.updated_at-3600000 LIMIT 1)
   WHERE id IN (SELECT request_id FROM raid_member_bookings WHERE group_id=NEW.id)
     AND ((NEW.automatic_fill=1 AND NEW.leader_discord_user_id IS NULL) OR
       NOT EXISTS(SELECT 1 FROM raid_group_members WHERE group_id=NEW.id AND request_id=help_requests.id AND state=0))
@@ -251,12 +252,11 @@ BEGIN
   UPDATE help_requests SET protected=NULL,
     board_visible=iif(EXISTS(SELECT 1 FROM recent_activity),
       (SELECT 1 FROM open_request_sources s JOIN recent_activity a USING(platform,user_id)
-       WHERE s.request_id=help_requests.id AND a.last_active_at>NEW.updated_at-3600000 LIMIT 1),NULL)
+       WHERE s.request_id=help_requests.id AND a.expiry_processed IS NULL AND a.last_active_at>NEW.updated_at-3600000 LIMIT 1),NULL)
   WHERE id IN (SELECT related_id FROM related_open_requests WHERE request_id=NEW.request_id
     AND EXISTS(SELECT 1 FROM raid_groups WHERE id=NEW.group_id AND state=0 AND staff_message_id IS NULL))
     AND protected=1 AND NOT EXISTS(SELECT 1 FROM unavailable_requesters WHERE request_id=help_requests.id);
 END;
-
 
 -- Identity changes can protect or unblock a booking without changing its visibility.
 DROP TRIGGER revoke_link;
@@ -264,12 +264,17 @@ CREATE TRIGGER revoke_link AFTER UPDATE OF twitch_user_id,discord_user_id ON use
 WHEN OLD.discord_user_id IS NOT NULL AND (NEW.discord_user_id IS NOT OLD.discord_user_id OR NEW.twitch_user_id IS NOT OLD.twitch_user_id)
 BEGIN
   DELETE FROM twitch_link_attempts WHERE discord_user_id=OLD.discord_user_id;
+  -- Clearing both IDs is the temporary transfer step of a stable-ID rename.
+  DELETE FROM recent_activity WHERE (NEW.twitch_user_id IS NOT NULL OR NEW.discord_user_id IS NOT NULL)
+    AND (platform,user_id) IN ((0,OLD.discord_user_id),(1,OLD.twitch_user_id))
+    AND NOT EXISTS(SELECT 1 FROM open_request_sources s
+      WHERE s.platform=recent_activity.platform AND s.user_id=recent_activity.user_id);
   UPDATE user_mappings SET twitch_link_verified_at=NULL WHERE twitch_login=NEW.twitch_login AND twitch_link_verified_at IS NOT NULL;
   UPDATE help_requests SET action_revision=coalesce(action_revision,0)+1,
     protected=(SELECT blocked FROM request_eligibility WHERE id=help_requests.id),
     board_visible=iif(taken_by_discord_user_id IS NOT NULL OR
       (NOT EXISTS(SELECT 1 FROM unavailable_requesters WHERE request_id=help_requests.id)
-       AND EXISTS(SELECT 1 FROM recent_activity WHERE platform=help_requests.source_platform AND last_active_at>NEW.updated_at-3600000
+       AND EXISTS(SELECT 1 FROM recent_activity WHERE platform=help_requests.source_platform AND expiry_processed IS NULL AND last_active_at>NEW.updated_at-3600000
         AND user_id=iif(platform=0,help_requests.discord_user_id,help_requests.twitch_user_id))),1,NULL)
     WHERE id IN (SELECT id FROM help_requests WHERE source_platform=0 AND state IN (0,1) AND discord_user_id=OLD.discord_user_id
       UNION ALL SELECT id FROM help_requests WHERE source_platform=1 AND state IN (0,1) AND twitch_user_id=OLD.twitch_user_id);
@@ -303,7 +308,7 @@ BEGIN
     protected=(SELECT blocked FROM request_eligibility WHERE id=help_requests.id),
     board_visible=iif(taken_by_discord_user_id IS NOT NULL OR (
       EXISTS(SELECT 1 FROM open_request_sources s JOIN recent_activity a USING(platform,user_id)
-        WHERE s.request_id=help_requests.id AND a.last_active_at>NEW.twitch_link_verified_at-3600000)
+        WHERE s.request_id=help_requests.id AND a.expiry_processed IS NULL AND a.last_active_at>NEW.twitch_link_verified_at-3600000)
       AND NOT EXISTS(SELECT 1 FROM unavailable_requesters WHERE request_id=help_requests.id)),1,NULL)
     WHERE id IN (SELECT request_id FROM open_request_sources WHERE platform=0 AND user_id=NEW.discord_user_id);
 END;

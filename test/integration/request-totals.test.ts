@@ -254,3 +254,34 @@ it("uses the partial indexes for tied timestamps, later dates and the expiration
     expect(JSON.stringify(results)).not.toContain("TEMP B-TREE");
   }
 });
+
+it("clears expiry on a renewal from the previous Worker and keeps independent sources on reset", async () => {
+  await book("old");
+  await db
+    .prepare("UPDATE user_mappings SET discord_user_id='other',twitch_link_verified_at=?")
+    .bind(now)
+    .run();
+  await db
+    .prepare("INSERT INTO recent_activity(platform,user_id,last_active_at) VALUES(0,'other',?)")
+    .bind(now)
+    .run();
+  await db.exec("UPDATE recent_activity SET expiry_processed=1");
+  expect((await counts())[2]).toEqual([2, 1, 0, 0]);
+  await db
+    .prepare(`INSERT INTO recent_activity(platform,user_id,last_active_at) VALUES(1,'viewer',?)
+ ON CONFLICT(platform,user_id) DO UPDATE SET last_active_at=excluded.last_active_at`)
+    .bind(now + 1)
+    .run();
+  expect(
+    await db.prepare("SELECT expiry_processed FROM recent_activity WHERE platform=1").raw(),
+  ).toEqual([[null]]);
+  await db
+    .prepare("UPDATE user_mappings SET discord_user_id=NULL,updated_at=?")
+    .bind(now + 2)
+    .run();
+  expect(await db.prepare("SELECT platform FROM recent_activity").raw()).toEqual([[1]]);
+  await db.exec("UPDATE recent_activity SET expiry_processed=1 WHERE expiry_processed IS NULL");
+  expect((await counts())[2]).toEqual([2, 1, 0, 0]);
+  await db.exec("UPDATE help_requests SET state=3");
+  expect(await db.prepare("SELECT platform FROM recent_activity").raw()).toEqual([]);
+});

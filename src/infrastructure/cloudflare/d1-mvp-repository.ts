@@ -1391,7 +1391,7 @@ export class D1MvpRepository
         .prepare(`UPDATE help_requests SET taken_by_discord_user_id=NULL,protected=NULL,
         action_revision=coalesce(action_revision,0)+1,updated_at=?,
         board_visible=(SELECT 1 FROM open_request_sources s JOIN recent_activity a USING(platform,user_id)
-          WHERE s.request_id=help_requests.id AND a.last_active_at>? LIMIT 1)
+          WHERE s.request_id=help_requests.id AND a.expiry_processed IS NULL AND a.last_active_at>? LIMIT 1)
         WHERE id=? AND state=1 AND coalesce(action_revision,0)=?
           AND taken_by_discord_user_id IS NOT NULL AND (taken_by_discord_user_id=? OR ?)`)
         .bind(now, now - ACTIVITY_WINDOW_MS, requestId, revision, actor, Number(input.streamer));

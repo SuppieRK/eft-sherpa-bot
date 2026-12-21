@@ -207,3 +207,29 @@ it.each(paths)(
     });
   },
 );
+
+it("preserves both last-seen times without reviving an expired booking on a verified rename", async () => {
+  const { repository } = await seedIdentity(false);
+  await env.DB.prepare(
+    "UPDATE user_mappings SET twitch_link_verified_at=? WHERE twitch_login='old_name'",
+  )
+    .bind(originalTime.getTime())
+    .run();
+  await env.DB.prepare(
+    "INSERT INTO recent_activity(platform,user_id,last_active_at) VALUES(0,'old-discord',?)",
+  )
+    .bind(observedAt.getTime())
+    .run();
+  await env.DB.exec("UPDATE recent_activity SET expiry_processed=1");
+  await observe(repository, "observation", new Date(observedAt.getTime() + 7200000));
+  expect(
+    await env.DB.prepare("SELECT count(*) n FROM recent_activity WHERE expiry_processed=1").first(
+      "n",
+    ),
+  ).toBe(2);
+  expect(
+    await env.DB.prepare(
+      "SELECT available_count FROM activity_board_messages WHERE game_mode=2",
+    ).first("available_count"),
+  ).toBe(0);
+});
