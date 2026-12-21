@@ -127,12 +127,11 @@ async function renderPage(
 }
 
 function parseControl(control: string) {
-  const valid =
-    /^requests:[012]:(?:first|(?:prev|next|at):\d+:\d+|ask:\d+:\d+:\d+:\d+|remove:\d+:\d+:\d+:\d+:[0-5])$/.test(
-      control,
-    );
-  if (!valid) return undefined;
-  const [, modeCode, action, stamp = "0", anchor = "0", target = "0", version = "0", status] =
+  const navigation = /^requests:[012]:(?:first|(?:prev|next|at):\d+:\d+)$/.test(control);
+  const prompt = /^requests:[012]:ask:(?:\d+:){3}\d+$/.test(control);
+  const confirmation = /^requests:[012]:remove:(?:\d+:){4}[0-5]$/.test(control);
+  if (!navigation && !prompt && !confirmation) return undefined;
+  const [, modeCode, action, stamp = "0", anchor = "0", target = "0", version = "0", status = "0"] =
     control.split(":");
   const mode = Number(modeCode);
   const direction = action === "prev" || action === "next" || action === "first" ? action : "at";

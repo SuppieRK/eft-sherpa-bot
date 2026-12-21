@@ -4837,6 +4837,9 @@ it("rejects incomplete or malformed private review controls before a removal", a
   for (const control of [
     "requests:2:remove:0:0:1:",
     "requests:2:remove::0:1:0",
+    "requests:2:remove:0:0:1:0",
+    "requests:2:remove:0:0:1:0:6",
+    "requests:2:ask:0:0:1:0:0",
     "requests:2:next",
     "requests:2:prev:1:1:1",
     "requests:2:first:1:1",
