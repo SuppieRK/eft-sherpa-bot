@@ -152,15 +152,15 @@ The legacy word `SPIKE` remains in one secret name. It does not enable a spike c
 
 Use [Streamer setup](STREAMER_SETUP.md) to run the configuration check and deployment. Then use [Upstream and deployment verification](UPSTREAM_RELEASE.md) for the smoke test.
 
-## Upgrade to migration 0017
+## Upgrade to migrations 0017 and 0018
 
-**Warning** The previous Worker deletes old activity times. A Worker rollback alone cannot restore these times or undo the database changes. Pause requests and scheduled work before a database restore. A restore can discard later changes.
+**Warning** Workers before migration 0017 delete old activity times. A Worker rollback alone cannot restore these times or undo the database changes. Pause requests and scheduled work before a database restore. A restore can discard later changes.
 
 1. Save a D1 Time Travel bookmark. Record the number of open requests, raids and accounts.
-2. Apply migration 0017 before you deploy the new Worker. The migration counts every open request by mode. It stops if the totals do not match. If it fails, stop the deployment and check the migration history.
+2. Apply the pending migrations in order before you deploy the new Worker. Migration 0017 counts every open request by mode. It stops if the totals do not match. Migration 0018 replaces the page index and adds a view for all open requests. If a migration fails, stop the deployment and check the migration history.
 3. Check that the request, raid and account counts did not change. Check that the sum of `activity_board_messages.open_count` equals the number of requests in state 0 or 1. Run `PRAGMA foreign_key_check`. It must return no rows.
 4. Deploy the same revision and register the Discord commands again. Check `/activity` and `/requests` in the staff channel. No new setting is necessary. A previous activity time can be unavailable if the old Worker deleted it.
-5. If you must return to 0016, pause writes and use the saved bookmark with the matching Worker and command list. Check the counts again before you resume service.
+5. To return to the 0017 Worker, keep the 0018 schema. The old Worker hides reserved requests. If you must return to 0016, pause writes and use the saved pre-0017 bookmark with the matching Worker and command list. Check the counts again before you resume service.
 
 ## Account links and staff activity
 
@@ -181,6 +181,6 @@ Migration 0016 extends the activity window to 60 minutes. It checks the latest 1
 
 For a manual upgrade, set `triggers.crons` to `["* * * * *"]` in your local Wrangler configuration. After deployment, check that the Worker has one trigger that runs every minute.
 
-Every minute the Worker discovers text, announcement, voice and stage channels and accessible active threads. It checks up to 36 channels per run and rotates through larger lists. It reads up to 100 recent messages per channel. It can miss older messages in busy channels. It stores only the latest activity time and source ID for open requesters. Messages from bots and webhooks do not count.
+Every minute the Worker discovers text, announcement, voice and stage channels and accessible active threads. It checks up to 18 channels per run and rotates through larger lists. It reads up to 100 recent messages per channel. It can miss older messages in busy channels. It stores only the latest activity time and source ID for open requesters. Messages from bots and webhooks do not count.
 
 **Warning** An older Worker cannot manage individual assignments. Before rollback, pause new bookings, release each assignment, and stop the activity trigger. Restore the previous Worker and command list together. Keep the additive schema. A database restore can remove later bookings.

@@ -359,51 +359,19 @@ describe("staff user directory repository", () => {
     expect(metrics.snapshot()).toMatchObject({ statements: 4, rowsWritten: 0 });
   });
 
-  it("fills only absent details and preserves unique Discord associations", async () => {
-    await insertUser(1);
-    await insertUser(2, { discordId: "discord-used", inGameName: "Existing PMC" });
-    await insertUser(3);
-    const repository = new D1MvpRepository(env.DB);
-
-    await expect(
-      repository.completeMissingDiscord({
-        twitchLogin: "viewer_001",
-        discordUserId: "discord-new",
-        discordDisplayName: "New member",
-        changedAt: now,
-      }),
-    ).resolves.toBe("updated");
-    await expect(
-      repository.completeMissingDiscord({
-        twitchLogin: "viewer_001",
-        discordUserId: "different",
-        changedAt: now,
-      }),
-    ).resolves.toBe("stale");
-    await expect(
-      repository.completeMissingInGameName({
-        twitchLogin: "viewer_001",
-        inGameName: "New PMC",
-        changedAt: now,
-      }),
-    ).resolves.toBe("updated");
-    await expect(
-      repository.completeMissingInGameName({
-        twitchLogin: "viewer_001",
-        inGameName: "Replacement",
-        changedAt: now,
-      }),
-    ).resolves.toBe("stale");
-    await expect(
-      repository.completeMissingDiscord({
-        twitchLogin: "viewer_003",
-        discordUserId: "discord-used",
-        changedAt: now,
-      }),
-    ).rejects.toThrow();
-    await expect(repository.findUserMappingByTwitchLogin("viewer_001")).resolves.toMatchObject({
-      discordUserId: "discord-new",
-      inGameName: "New PMC",
+  it("preserves existing Discord associations during missing-name completion", async () => {
+    await insertUser(1, { discordId: "discord-used" });
+    const repo = new D1MvpRepository(env.DB);
+    const input = { twitchLogin: "viewer_001", inGameName: "New PMC", changedAt: now };
+    expect(await repo.completeMissingInGameNameAndGet(input)).toMatchObject({
+      outcome: "updated",
+      entry: { discordUserId: "discord-used", inGameName: "New PMC" },
+    });
+    expect(
+      await repo.completeMissingInGameNameAndGet({ ...input, inGameName: "Replacement" }),
+    ).toMatchObject({
+      outcome: "stale",
+      entry: { discordUserId: "discord-used", inGameName: "New PMC" },
     });
   });
 
@@ -411,17 +379,17 @@ describe("staff user directory repository", () => {
     await insertUser(1);
     const repository = new D1MvpRepository(env.DB);
     const outcomes = await Promise.all([
-      repository.completeMissingInGameName({
+      repository.completeMissingInGameNameAndGet({
         twitchLogin: "viewer_001",
         inGameName: "First PMC",
         changedAt: now,
       }),
-      repository.completeMissingInGameName({
+      repository.completeMissingInGameNameAndGet({
         twitchLogin: "viewer_001",
         inGameName: "Second PMC",
         changedAt: now,
       }),
     ]);
-    expect(outcomes.sort()).toEqual(["stale", "updated"]);
+    expect(outcomes.map((result) => result.outcome).sort()).toEqual(["stale", "updated"]);
   });
 });

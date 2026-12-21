@@ -1,5 +1,19 @@
 # Profile Worker CPU Use
 
+## Scheduled activity check
+
+1. Run `npm run profile:worker` with a clean local profile database.
+2. Use the Wrangler profiler as described below. Keep the local server on port 8787.
+3. In a second terminal, run `node scripts/profile-worker.mjs sweep 3` to warm up the Worker.
+4. Start the profiler. Run `node scripts/profile-worker.mjs sweep 60`. Stop the profiler.
+5. Check for 60 invocations and 1,080 channel reads. Check the Worker log for errors.
+
+The local server simulates 36 channels. Each poll reads 18 channels with 100 synthetic messages each. The same 100 authors appear in each channel. This measures discovery, parsing, activity checks and idle publication. Large attachments, a full expiry batch and Discord edits can increase CPU time.
+
+On Linux, you can also record the first value in `/proc/<pid>/task/<pid>/schedstat` for the Worker process before and after the 60 runs. Divide the difference in nanoseconds by 60,000,000 to get average milliseconds per invocation. This figure includes local services. Check deployed CPU time separately in Cloudflare.
+
+## HTTP requests
+
 Use this procedure to compare Worker CPU use before and after a code change. It uses local workerd. It does not use a Cloudflare account, a remote D1 database, or real platform credentials.
 
 1. Run `npm run profile:worker`.

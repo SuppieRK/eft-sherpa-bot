@@ -35,6 +35,7 @@ export type CreateHelpRequestOutcome =
       queueChanged: false;
       request: HelpRequestRecord;
       createdAt: number;
+      unverifiedDiscordBooking?: boolean;
       protectedPlan: boolean;
     };
 

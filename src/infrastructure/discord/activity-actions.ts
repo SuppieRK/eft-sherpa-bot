@@ -256,25 +256,6 @@ async function saveAssignment(
   return privateReply(title + " · " + label, [], true);
 }
 
-export function refreshAfterRequestChange({
-  context,
-  communityConfig,
-  changedAt,
-}: DiscordInteractionDependencies) {
-  context.waitUntilTask("discord.activity_update", async (background) => {
-    await Promise.all([
-      publishActivity(background, communityConfig),
-      synchronizeCanonicalBoard({
-        environment: background,
-        communityConfig,
-        changedAt,
-        context,
-        createIfMissing: false,
-      }),
-    ]);
-  });
-}
-
 export function observeViewerCommand(
   actor: string,
   { context, changedAt, communityConfig }: DiscordInteractionDependencies,
@@ -323,22 +304,24 @@ function withdrawalPage(results: Withdrawal[], start: number, update: boolean) {
   });
 }
 
-function updateWithdrawnRaid(
-  row: Withdrawal,
+export function refreshAfterRequestChange(
   { context, communityConfig, changedAt, repository }: DiscordInteractionDependencies,
+  row?: Pick<Withdrawal, "group_id" | "staff_message_id">,
 ) {
-  context.waitUntilTask("discord.withdraw", async (background) => {
+  context.waitUntilTask("discord.activity_update", async (background) => {
     const input = { environment: background, communityConfig, changedAt, context };
-    await Promise.all([
+    const deliveries = await Promise.allSettled([
       publishActivity(background, communityConfig),
       synchronizeCanonicalBoard({ ...input, createIfMissing: false }),
     ]);
-    if (row.group_id && row.staff_message_id) {
+    if (row?.group_id && row.staff_message_id) {
       const raid = await repository.getRaid(row.group_id);
       if (!raid || raid.state === "canceled")
         await deleteRaidDetailMessage(input, row.staff_message_id);
       else await synchronizeRaidDetails({ ...input, repository, raid, reason: "refresh" });
     }
+    const failed = deliveries.find((result) => result.status === "rejected");
+    if (failed) throw failed.reason;
   });
 }
 
@@ -393,6 +376,6 @@ export async function withdrawRequest(
       }),
   );
   if (result.outcome === "duplicate" || !result.value) return privateReply(stale, [], true);
-  updateWithdrawnRaid(row, dependencies);
+  refreshAfterRequestChange(dependencies, row);
   return privateReply(`Canceled ${withdrawalTitle(row)}.`, [], true);
 }

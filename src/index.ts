@@ -617,6 +617,12 @@ async function buildTwitchPublicReply(
       observedAt,
     });
     const raidName = formatModeMap(command.gameMode, command.map.name);
+    if (result.outcome === "already_active" && result.unverifiedDiscordBooking)
+      return {
+        replyText:
+          "No new request was created. Use /link-twitch in Discord to verify your account, then check /queue there.",
+        boardChanged: false,
+      };
     return {
       replyText:
         (result.outcome === "already_active"

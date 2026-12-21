@@ -122,7 +122,7 @@ interface Board {
 
 export function requestDetails(ids: string) {
   return `SELECT r.id,r.map_id,r.created_at,r.objective,coalesce(t.twitch_login,d.twitch_login,r.twitch_login) twitch_login,
-    coalesce(r.action_revision,0) revision,r.taken_by_discord_user_id leader,
+    coalesce(r.action_revision,0) revision,r.taken_by_discord_user_id leader,r.protected,
     iif(r.source_platform=0,r.discord_user_id,t.discord_user_id) contact,
     nullif(max(coalesce(discord.last_active_at,0),coalesce(twitch.last_active_at,0)),0) active
     FROM (${ids}) p JOIN help_requests r ON r.id=p.id
@@ -391,9 +391,9 @@ export async function navigateActivity(
 ) {
   const board = await db
     .prepare(
-      "SELECT * FROM activity_board_messages WHERE game_mode=? AND message_id=? AND rendered=? AND version=?",
+      "SELECT * FROM activity_board_messages WHERE game_mode=? AND message_id=? AND rendered=? AND rendered>0",
     )
-    .bind(mode, messageId, version, version)
+    .bind(mode, messageId, version)
     .first<Board>();
   if (!board) return false;
   const direction = action === "prev" ? -1 : 1;
@@ -403,11 +403,13 @@ export async function navigateActivity(
     if (!(direction === 1 ? current.next : current.previous)) return false;
     anchor = current.rows.at(direction === 1 ? -1 : 0);
   }
+  // Activity can queue a redraw without invalidating the displayed controls.
+  // Consume the displayed version once so two clicks cannot advance two pages.
   const [, changed] = await db.batch([
     discordReceipt(db, interactionId, "activity:page"),
     db
-      .prepare(`UPDATE activity_board_messages SET direction=?,anchor_map=?,anchor_time=?,anchor_id=?,version=version+1
-    WHERE game_mode=? AND message_id=? AND version=? AND changes()=1`)
+      .prepare(`UPDATE activity_board_messages SET direction=?,anchor_map=?,anchor_time=?,anchor_id=?,version=version+1,rendered=0
+    WHERE game_mode=? AND message_id=? AND rendered=? AND changes()=1`)
       .bind(
         direction,
         anchor?.map_id ?? null,

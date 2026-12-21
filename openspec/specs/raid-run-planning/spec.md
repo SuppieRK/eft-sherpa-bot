@@ -555,6 +555,8 @@ Starting SHALL activate the reviewed raid and call its current members once. Hel
 - **THEN** only current completed memberships close their requests and the postponed request stays active in its follow-up raid
 
 ### Requirement: Staff activity workflow
+
+When a viewer is busy, booking and regrouping SHALL skip leader-reserved follow-ups. Release SHALL regroup into an unreserved plan. A mixed review SHALL detach busy members even after a previous review froze the plan. A pending chat update SHALL leave the rendered navigation usable. Only one navigation may consume the displayed controls.
 The activity workflow SHALL share bookings with conventional grouping. The rules for taking, releasing, resolving, grouping and paging requests in `docs/activity-board.md` apply. The Worker SHALL refresh the activity lists after a new booking. Staff messages and links SHALL appear in PvE, PvP Seasonal, PvP order.
 
 #### Scenario: An older plan exists

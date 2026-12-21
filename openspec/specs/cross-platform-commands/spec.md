@@ -191,8 +191,12 @@ Discord Twitch-link edits, missing-Discord edits, missing-EFT-name edits, and st
 
 ### Requirement: Private staff request review
 
-In the staff channel, /requests SHALL default to PvE and show open, unprotected requests for the selected mode in creation and ID order. Each private page SHALL show up to ten rows with identity, map, goal, request age and last recorded activity or N/A. Show the open and protected totals. Recheck staff access on each action.
+In the staff channel, /requests SHALL default to PvE and show all open requests for the selected mode in creation and ID order. Each private page SHALL show up to ten rows with identity, map, goal, status, request age and last recorded activity or N/A. Show the open and protected totals. Recheck staff access on each action.
 
 #### Scenario: Private staff request review
 
-Volunteers can page and refresh. Only the streamer can confirm silent removal. A changed revision or new reservation prevents removal. Activity alone does not invalidate confirmation.
+Volunteers can page and refresh. Only the streamer can confirm silent removal of any open request, including reservations, reviews, assignments and active raids. A changed revision or status prevents removal. Activity alone does not invalidate confirmation. Preserve the other members. Close an empty raid without credit. Refresh or delete its details even if another board edit fails.
+
+#### Scenario: An unverified Discord booking conflicts with a Twitch request
+
+The Twitch reply SHALL direct the viewer to verify the accounts in Discord. Only a verified pair can expose Discord bookings in !queue.

@@ -20,15 +20,9 @@ export interface StaffUserDirectoryRepository {
     cursor?: string;
   }): Promise<StaffUserDirectoryPage>;
   findUserMappingByTwitchLogin(twitchLogin: string): Promise<StaffUserDirectoryEntry | undefined>;
-  completeMissingDiscord(input: {
-    twitchLogin: string;
-    discordUserId: string;
-    discordDisplayName?: string;
-    changedAt: Date;
-  }): Promise<"updated" | "stale">;
-  completeMissingInGameName(input: {
+  completeMissingInGameNameAndGet(input: {
     twitchLogin: string;
     inGameName: string;
     changedAt: Date;
-  }): Promise<"updated" | "stale">;
+  }): Promise<{ outcome: "updated" | "stale"; entry?: StaffUserDirectoryEntry }>;
 }

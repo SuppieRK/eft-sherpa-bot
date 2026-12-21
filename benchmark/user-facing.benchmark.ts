@@ -470,7 +470,7 @@ function operationDefinitions(input: {
         return {
           request: await component({
             id: OPERATION_PREFIX + "remove-" + sample,
-            customId: "requests:2:remove:0:0:" + raid.requestIds[0] + ":0",
+            customId: "requests:2:remove:0:0:" + raid.requestIds[0] + ":0:0",
           }),
           async verify(response) {
             expect(await responseText(response)).toContain("Request removed.");

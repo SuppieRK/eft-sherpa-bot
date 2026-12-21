@@ -505,10 +505,10 @@ it("combines only verified observations, removes a revoked contact from a conven
   expect((await repo.getRaid(1))?.members[0]?.discordUserId).toBeUndefined();
 });
 
-it("rotates the 36-channel activity sample each minute and expires activity at 60 minutes", async () => {
+it("rotates the 18-channel activity sample each minute and expires activity at 60 minutes", async () => {
   const start = Date.UTC(2026, 0, 1, 12, 0);
   await book("viewer", start - 59 * 60_000);
-  const channels = Array.from({ length: 72 }, (_, i) => ({ id: String(10000 + i), type: 0 }));
+  const channels = Array.from({ length: 36 }, (_, i) => ({ id: String(10000 + i), type: 0 }));
   const worker = createWorker(testCommunityConfig);
   const reads: string[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation((url) => {
@@ -522,11 +522,11 @@ it("rotates the 36-channel activity sample each minute and expires activity at 6
     db.prepare("SELECT board_visible FROM help_requests").first("board_visible");
 
   await worker.scheduled({ scheduledTime: start }, env);
-  expect(reads).toHaveLength(36);
+  expect(reads).toHaveLength(18);
   expect(await visible()).toBe(1);
   await worker.scheduled({ scheduledTime: start + 60_000 }, env);
-  expect(reads).toHaveLength(72);
-  expect(new Set(reads).size).toBe(72);
+  expect(reads).toHaveLength(36);
+  expect(new Set(reads).size).toBe(36);
   expect(await visible()).toBeNull();
 });
 

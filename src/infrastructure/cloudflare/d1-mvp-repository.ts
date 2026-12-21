@@ -235,8 +235,7 @@ interface PostponeRequesterInput {
 }
 
 interface AssignmentChange {
-  action: "take" | "release" | "complete" | "cancel" | "withdraw" | "remove";
-  mode?: number;
+  action: "take" | "release" | "complete" | "cancel" | "withdraw";
   mapId?: string;
   requestId: number;
   revision: number;
@@ -800,6 +799,7 @@ export class D1MvpRepository
                WHERE eligible.game_mode = request.game_mode
                  AND eligible.map_id = request.map_id
                  AND eligible.state = 0 AND eligible.automatic_fill = 1
+                 AND (request.protected IS NULL OR eligible.leader_discord_user_id IS NULL)
                  AND eligible.current_member_count < eligible.requester_capacity
              )`,
         )
@@ -830,6 +830,7 @@ export class D1MvpRepository
              ON raid.game_mode = request.game_mode
             AND raid.map_id = request.map_id
             AND raid.state = 0 AND raid.automatic_fill = 1
+            AND (request.protected IS NULL OR raid.leader_discord_user_id IS NULL)
             AND raid.current_member_count < raid.requester_capacity
            WHERE request.source_platform = ? AND request.source_delivery_id = ?
              AND request.state IN (0, 1) AND request.taken_by_discord_user_id IS NULL
@@ -950,6 +951,9 @@ export class D1MvpRepository
       outcome: "already_active",
       queueChanged: false,
       request: record,
+      ...(platform === 1 && request.sourcePlatform === 0 && !request.linked
+        ? { unverifiedDiscordBooking: true }
+        : {}),
       createdAt: request.createdAt,
       protectedPlan: request.protectedPlan === 1,
     };
@@ -1347,16 +1351,42 @@ export class D1MvpRepository
       .run();
   }
 
+  async removeOpenRequest(input: {
+    streamer: boolean;
+    requestId: number;
+    mode: number;
+    revision: number;
+    status: number;
+    now: number;
+  }) {
+    if (!input.streamer) return undefined;
+    const { requestId, revision, mode, status, now } = input;
+    // Capture the detail message before individual_detach can close the last member's raid.
+    const [details, change] = await this.database.batch<{
+      group_id: number | null;
+      staff_message_id: string | null;
+    }>([
+      this.database
+        .prepare("SELECT group_id,staff_message_id FROM open_request_review WHERE id=?")
+        .bind(requestId),
+      this.database
+        .prepare(`UPDATE help_requests SET state=3,board_visible=NULL,taken_by_discord_user_id=NULL,
+        action_revision=coalesce(action_revision,0)+1,updated_at=?1
+        WHERE id=?2 AND game_mode=?3 AND coalesce(action_revision,0)=?4
+        AND EXISTS(SELECT 1 FROM open_request_review WHERE id=?2 AND status=?5)`)
+        .bind(now, requestId, mode, revision, status),
+      this.boardDirtyStatement(now, true),
+    ]);
+    return change?.meta.changes ? details?.results[0] : undefined;
+  }
+
   private async cancelRequest(input: AssignmentChange) {
     const { actor, requestId, revision, now, action } = input;
-    if (action !== "remove" && action !== "withdraw" && action !== "cancel") return false;
-    if (action === "remove" && (!input.streamer || input.mode === undefined)) return false;
+    if (action !== "withdraw" && action !== "cancel") return false;
     const permission = {
       withdraw:
         "id IN (SELECT request_id FROM open_request_sources WHERE platform=0 AND user_id=?4)",
       cancel: "taken_by_discord_user_id IS NOT NULL AND (taken_by_discord_user_id=?4 OR ?5)",
-      remove: `game_mode=?4 AND protected IS NULL AND taken_by_discord_user_id IS NULL
-          AND NOT EXISTS(SELECT 1 FROM unavailable_requesters WHERE request_id=help_requests.id)`,
     }[action];
     const change = this.database
       .prepare(`UPDATE help_requests SET state=3,board_visible=NULL,taken_by_discord_user_id=NULL,
@@ -1366,7 +1396,7 @@ export class D1MvpRepository
         now,
         requestId,
         revision,
-        action === "remove" ? input.mode : actor,
+        actor,
         ...(action === "cancel" ? [Number(input.streamer)] : []),
       );
     const statements = [change, this.boardDirtyStatement(now, true)];
@@ -1388,8 +1418,7 @@ export class D1MvpRepository
   }
   async changeAssignment(input: AssignmentChange): Promise<boolean | "at_capacity"> {
     const { actor, requestId, revision, now } = input;
-    if (input.action === "withdraw" || input.action === "cancel" || input.action === "remove")
-      return this.cancelRequest(input);
+    if (input.action === "withdraw" || input.action === "cancel") return this.cancelRequest(input);
     if (input.action === "release") return this.releaseRequest(input);
     if (input.action === "complete") {
       const result = await this.database
@@ -1447,7 +1476,7 @@ export class D1MvpRepository
 
   private regroup(requestId: number, recipientLimit: number, now: number) {
     const compatible = `g.game_mode=r.game_mode AND g.map_id=r.map_id AND g.state=0
-      AND g.automatic_fill=1 AND g.current_member_count<g.requester_capacity`;
+      AND g.automatic_fill=1 AND g.leader_discord_user_id IS NULL AND g.current_member_count<g.requester_capacity`;
     return [
       this.database
         .prepare(`INSERT INTO raid_groups
@@ -1483,7 +1512,7 @@ export class D1MvpRepository
       this.database
         .prepare(`UPDATE raid_group_members SET state=2,updated_at=?
         WHERE group_id=? AND state=0 AND request_id=? AND EXISTS(SELECT 1 FROM individually_busy WHERE request_id=?)
-        AND EXISTS(SELECT 1 FROM raid_groups WHERE id=? AND automatic_fill=1 AND state=0 AND current_member_count>1)`)
+        AND EXISTS(SELECT 1 FROM raid_groups WHERE id=? AND staff_message_id IS NULL AND state=0 AND current_member_count>1)`)
         .bind(timestamp, input.groupId, id, id, input.groupId),
       this.database.prepare(
         "SELECT json(CASE WHEN changes()=1 THEN 'true' ELSE 'stale review' END)",
@@ -2537,28 +2566,6 @@ export class D1MvpRepository
     };
   }
 
-  async findUserMappingByDiscordId(discordUserId: string): Promise<UserMapping | undefined> {
-    const row = await this.database
-      .prepare(
-        `SELECT twitch_login AS twitchLogin, twitch_user_id AS twitchUserId,
-              discord_user_id AS discordUserId, discord_display_name AS discordDisplayName,
-              in_game_name AS inGameName FROM user_mappings WHERE discord_user_id = ?`,
-      )
-      .bind(discordUserId)
-      .first<UserMappingRow>();
-    return row === null
-      ? undefined
-      : {
-          twitchLogin: row.twitchLogin,
-          ...(row.twitchUserId === null ? {} : { twitchUserId: row.twitchUserId }),
-          ...(row.discordUserId === null ? {} : { discordUserId: row.discordUserId }),
-          ...(row.discordDisplayName === null
-            ? {}
-            : { discordDisplayName: row.discordDisplayName }),
-          ...(row.inGameName === null ? {} : { inGameName: row.inGameName }),
-        };
-  }
-
   async getStaffStatistics(): Promise<StaffStatistics> {
     const results = await this.database.batch([
       this.database.prepare(
@@ -2682,84 +2689,6 @@ export class D1MvpRepository
       .bind(normalized)
       .first<UserMappingRow>();
     return row === null ? undefined : directoryEntry(row);
-  }
-
-  async completeMissingDiscord(input: {
-    twitchLogin: string;
-    discordUserId: string;
-    discordDisplayName?: string;
-    changedAt: Date;
-  }): Promise<"updated" | "stale"> {
-    const normalized = normalizeTwitchLogin(input.twitchLogin);
-    if (normalized === undefined) return "stale";
-    const result = await this.database
-      .prepare(
-        `UPDATE user_mappings
-         SET discord_user_id = ?, discord_display_name = ?, updated_at = ?
-         WHERE twitch_login = ? AND discord_user_id IS NULL`,
-      )
-      .bind(
-        input.discordUserId,
-        input.discordDisplayName ?? null,
-        epoch(input.changedAt),
-        normalized,
-      )
-      .run();
-    return result.meta.changes === 1 ? "updated" : "stale";
-  }
-
-  async completeMissingInGameName(input: {
-    twitchLogin: string;
-    inGameName: string;
-    changedAt: Date;
-  }): Promise<"updated" | "stale"> {
-    const normalized = normalizeTwitchLogin(input.twitchLogin);
-    const inGameName = input.inGameName.trim();
-    if (normalized === undefined || inGameName.length < 1 || inGameName.length > 64) return "stale";
-    const result = await this.database
-      .prepare(
-        `UPDATE user_mappings SET in_game_name = ?, updated_at = ?
-         WHERE twitch_login = ? AND in_game_name IS NULL`,
-      )
-      .bind(inGameName, epoch(input.changedAt), normalized)
-      .run();
-    return result.meta.changes === 1 ? "updated" : "stale";
-  }
-
-  async completeMissingDiscordAndGet(input: {
-    twitchLogin: string;
-    discordUserId: string;
-    discordDisplayName?: string;
-    changedAt: Date;
-  }): Promise<{ outcome: "updated" | "stale"; entry?: StaffUserDirectoryEntry }> {
-    const normalized = normalizeTwitchLogin(input.twitchLogin);
-    if (normalized === undefined) return { outcome: "stale" };
-    const row = await this.database
-      .prepare(
-        `UPDATE user_mappings
-         SET discord_user_id = ?, discord_display_name = ?, updated_at = ?
-         WHERE twitch_login = ? AND discord_user_id IS NULL
-           AND NOT EXISTS (
-             SELECT 1 FROM user_mappings AS conflict
-             WHERE conflict.discord_user_id = ? AND conflict.twitch_login <> ?
-           )
-         RETURNING twitch_login AS twitchLogin, twitch_user_id AS twitchUserId,
-                   discord_user_id AS discordUserId,
-                   discord_display_name AS discordDisplayName,
-                   in_game_name AS inGameName`,
-      )
-      .bind(
-        input.discordUserId,
-        input.discordDisplayName ?? null,
-        epoch(input.changedAt),
-        normalized,
-        input.discordUserId,
-        normalized,
-      )
-      .first<UserMappingRow>();
-    if (row !== null) return { outcome: "updated", entry: directoryEntry(row) };
-    const entry = await this.findUserMappingByTwitchLogin(normalized);
-    return { outcome: "stale", ...(entry === undefined ? {} : { entry }) };
   }
 
   async completeMissingInGameNameAndGet(input: {
@@ -2939,35 +2868,6 @@ export class D1MvpRepository
       )
       .bind(token)
       .run();
-  }
-
-  linkDiscordToTwitch(input: {
-    twitchLogin: string;
-    discordUserId: string;
-    discordDisplayName?: string;
-    inGameName?: string;
-    linkedAt: Date;
-    canReplaceDiscordLink?: boolean;
-  }): Promise<void> {
-    const twitchLogin = normalizeTwitchLogin(input.twitchLogin);
-    if (twitchLogin === undefined) throw new RepositoryInvariantError("Enter a valid Twitch name.");
-    return this.database
-      .batch([
-        ...(input.canReplaceDiscordLink === true
-          ? []
-          : [this.identities.discordAttachmentGuard(twitchLogin, input.discordUserId)]),
-        ...this.identities.mappingStatements({
-          twitchLogin,
-          discordUserId: input.discordUserId,
-          ...(input.discordDisplayName === undefined
-            ? {}
-            : { discordDisplayName: input.discordDisplayName }),
-          ...(input.inGameName === undefined ? {} : { inGameName: input.inGameName }),
-          timestamp: epoch(input.linkedAt),
-        }),
-      ])
-      .then(() => undefined)
-      .catch(rethrowDiscordAttachmentConflict);
   }
 
   async claimTwitchCommand(input: {

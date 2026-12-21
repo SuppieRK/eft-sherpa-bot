@@ -2962,10 +2962,10 @@ describe("Discord output limits", () => {
 it.each(["request", "link-twitch"])(
   "requires authorization despite a manual mapping for %s",
   async (name) => {
-    await new D1MvpRepository(env.DB).linkDiscordToTwitch({
+    await new D1MvpRepository(env.DB).upsertUserMapping({
       twitchLogin: "manual",
       discordUserId: "requester",
-      linkedAt: changedAt,
+      observedAt: changedAt,
     });
     const response = await worker.fetch(
       await signedRequest(
@@ -3912,6 +3912,9 @@ it("activity list fences shared navigation, preserves the page on sweep and rese
   const first = outbound.find((call) => JSON.stringify(call.body).includes("PvE"))?.body;
   const next = activityButton(first, "Next");
   const latest = () => outbound.findLast((call) => call.url.endsWith("/" + boardId))?.body;
+  await env.DB.exec(
+    "UPDATE recent_activity SET last_active_at=last_active_at+1000 WHERE user_id='pull-twitch-1'",
+  );
   await activityInteraction("next", next, "volunteer", boardId);
   expect(JSON.stringify(latest())).toContain("Pull goal 11");
   const prev = activityButton(latest(), "Previous");
@@ -3920,10 +3923,16 @@ it("activity list fences shared navigation, preserves the page on sweep and rese
   await createRepositoryRequest(repo, 13);
   await worker.scheduled({ scheduledTime: changedAt.getTime() + 1000 }, testEnvironment);
   expect(JSON.stringify(latest())).toContain("Pull goal 13");
+  await env.DB.exec(
+    "UPDATE recent_activity SET last_active_at=last_active_at+1000 WHERE user_id='pull-twitch-11'",
+  );
   await activityInteraction("prev", activityButton(latest(), "Previous"), "volunteer", boardId);
   expect(JSON.stringify(latest())).not.toContain("Pull goal 11");
   await activityInteraction("again", activityButton(latest(), "Next"), "volunteer", boardId);
   expect(JSON.stringify(latest())).toContain("Pull goal 11");
+  await env.DB.exec(
+    "UPDATE recent_activity SET last_active_at=last_active_at+1000 WHERE user_id='pull-twitch-11'",
+  );
   await activityInteraction("refresh", activityButton(latest(), "Refresh"), "volunteer", boardId);
   expect(JSON.stringify(latest())).not.toContain("Pull goal 11");
 });
@@ -4134,7 +4143,7 @@ it("refreshes remaining bookings at cancellation confirmation and forgets the fi
   expect(await lastActive()).toBeNull();
 });
 
-it("activity list stays private while /cancel lets a requester confirm their own withdrawal", async () => {
+it("keeps /cancel private and deletes the final review even when the board edit fails", async () => {
   const repo = new D1MvpRepository(env.DB);
   await createRepositoryRequest(repo, 1);
   await env.DB.prepare(
@@ -4166,9 +4175,15 @@ it("activity list stays private while /cancel lets a requester confirm their own
   const button = activityButton(confirm, "Confirm");
   await withdraw("wrong", button, "other");
   expect(await env.DB.prepare("SELECT state FROM help_requests").first("state")).toBe(1);
-  await withdraw("confirm", button);
+  await repo.reviewRaid({ groupId: 1, changedAt });
+  await repo.setRaidStaffMessage(1, "review", changedAt);
+  await repo.setCanonicalBoardMessage({ messageId: "canonical", renderedVersion: 0, changedAt });
+  messagePatchStatuses.set("canonical", 503);
+  const updated = await withdraw("reopen");
+  await withdraw("confirm", activityButton(updated, "Confirm"));
   expect(await env.DB.prepare("SELECT state FROM help_requests").first("state")).toBe(3);
-  expect(outbound).toEqual([]);
+  expect(outbound.some((c) => c.method === "PATCH" && c.url.endsWith("/canonical"))).toBe(true);
+  expect(outbound.some((c) => c.method === "DELETE" && c.url.endsWith("/review"))).toBe(true);
 });
 
 it("activity list booking verifies Discord before Twitch, consumes each callback once and opens a fresh modal", async () => {
@@ -4589,6 +4604,19 @@ const staffRequests = async (
   mode?: string,
 ) => (await activityInteraction(id, customId, actor, "private", "requests", mode)).json();
 
+it("keeps Last active on private requests after the one-hour sweep", async () => {
+  await createRepositoryRequest(new D1MvpRepository(env.DB), 1);
+  const observed = changedAt.getTime() + 1;
+  await worker.scheduled({ scheduledTime: observed + 61 * 60_000 }, testEnvironment);
+  const page = JSON.stringify(await staffRequests("after-expiry"));
+  expect(page).toContain(`Last active <t:${Math.floor(observed / 1000)}:R>`);
+  expect(
+    await env.DB.prepare(
+      "SELECT available_count FROM activity_board_messages WHERE game_mode=2",
+    ).first("available_count"),
+  ).toBe(0);
+});
+
 it("distinguishes idle requests and displays their age only on the private staff list", async () => {
   const repo = new D1MvpRepository(env.DB);
   await createRepositoryRequest(repo, 1);
@@ -4650,16 +4678,113 @@ it("pages by creation and id, confirms silent removal, and backs up from an empt
   expect(outbound).toEqual([]);
 });
 
-it("guards confirmation against a new reservation and does not list protected rows", async () => {
+it("rejects a stale confirmation and lets the streamer review and remove a newly reserved request", async () => {
   await createRepositoryRequest(new D1MvpRepository(env.DB), 1);
   const first = await staffRequests("first");
   const confirmation = await staffRequests("confirm", activityButton(first, "Remove"));
   await env.DB.exec("UPDATE raid_groups SET automatic_fill=0");
   const stale = await staffRequests("stale", activityButton(confirmation, "Remove"));
   expect(JSON.stringify(stale)).toContain("changed");
-  const page = JSON.stringify(await staffRequests("review"));
-  expect(page).toContain("1 open · 1 reserved or in progress");
-  expect(page).not.toContain("Pull goal");
+  const page = await staffRequests("review");
+  expect(JSON.stringify(page)).toContain("1 open · 1 reserved or in progress");
+  expect(JSON.stringify(page)).toContain("Pull goal");
+  expect(JSON.stringify(page)).toContain("Reserved");
+  const again = await staffRequests("again", activityButton(page, "Remove"));
+  expect(JSON.stringify(again)).toContain("Reserved");
+  const result = await staffRequests("cancel-reserved", activityButton(again, "Remove"));
+  expect(JSON.stringify(result)).toContain("0 open · 0 reserved or in progress");
+  expect(await env.DB.prepare("SELECT state,current_member_count FROM raid_groups").raw()).toEqual([
+    [3, 0],
+  ]);
+});
+
+it("removes individual assignments without credit and releases the viewer's other request", async () => {
+  const repo = new D1MvpRepository(env.DB);
+  const requestId = await createRepositoryRequest(repo, 1);
+  await repo.createRequest({
+    sourcePlatform: "twitch",
+    sourceDeliveryId: "sibling",
+    twitchUserId: "pull-twitch-1",
+    twitchLogin: "pull_viewer_1",
+    gameMode: "pve",
+    inGameName: "PMC",
+    mapId: "woods",
+    objective: "Sibling",
+    recipientLimit: 4,
+    observedAt: new Date(changedAt.getTime() + 2),
+  });
+  expect(
+    await repo.changeAssignment({
+      action: "take",
+      actor: "guide",
+      streamer: true,
+      requestId,
+      revision: 0,
+      recipientLimit: 4,
+      now: changedAt.getTime(),
+    }),
+  ).toBe(true);
+  const volunteer = JSON.stringify(await staffRequests("restricted", undefined, "volunteer"));
+  expect(volunteer).toContain("With <@guide>");
+  expect(volunteer).toContain("Busy elsewhere");
+  expect(volunteer).not.toContain("Remove");
+  const page = await staffRequests("assigned");
+  const confirm = await staffRequests("confirm-assigned", activityButton(page, "Remove"));
+  expect(JSON.stringify(confirm)).toContain("With <@guide>");
+  const button = activityButton(confirm, "Remove");
+  await staffRequests("forged", button, "volunteer");
+  const result = await staffRequests("unassign", button);
+  expect(JSON.stringify(result)).toContain("1 open · 0 reserved or in progress");
+  expect(JSON.stringify(result)).toContain("Sibling");
+  expect(
+    await env.DB.prepare(
+      "SELECT available_count FROM activity_board_messages WHERE game_mode=2",
+    ).first("available_count"),
+  ).toBe(1);
+  expect(
+    await env.DB.prepare("SELECT helped_requests FROM staff_statistics_summary").first(
+      "helped_requests",
+    ),
+  ).toBe(0);
+});
+
+it("updates an active raid on streamer removal and deletes its details after the final member leaves", async () => {
+  const repo = new D1MvpRepository(env.DB);
+  await createRepositoryRequest(repo, 1);
+  await createRepositoryRequest(repo, 2);
+  const group = { groupId: 1, changedAt };
+  await repo.reviewRaid(group);
+  await repo.setRaidStaffMessage(1, "raid-details", changedAt);
+  const reserved = await staffRequests("reviewed");
+  expect(JSON.stringify(reserved)).toContain("In review");
+  const pending = await staffRequests("pending", activityButton(reserved, "Remove"));
+  await repo.startRaid({
+    ...group,
+    leaderDiscordUserId: "staff",
+    leaderType: "streamer",
+    requestTwitchCall: false,
+  });
+  const stale = await staffRequests("changed", activityButton(pending, "Remove"));
+  expect(JSON.stringify(stale)).toContain("Nothing was removed");
+  expect(JSON.stringify(stale)).toContain("In raid");
+  const remove = async (id: string, page: unknown) => {
+    const ask = await staffRequests("ask" + id, activityButton(page, "Remove"));
+    return staffRequests("remove" + id, activityButton(ask, "Remove"));
+  };
+  const remaining = await remove("first", stale);
+  expect(JSON.stringify(remaining)).toContain("1 open · 1 reserved or in progress");
+  expect((await repo.getRaid(1))?.members.map((m) => m.requestId)).toEqual([2]);
+  expect(outbound.some((c) => c.method === "PATCH" && c.url.endsWith("/raid-details"))).toBe(true);
+  await remove("last", remaining);
+  expect(outbound.some((c) => c.method === "DELETE" && c.url.endsWith("/raid-details"))).toBe(true);
+  expect(await env.DB.prepare("SELECT state,current_member_count FROM raid_groups").raw()).toEqual([
+    [3, 0],
+  ]);
+  expect(
+    await env.DB.prepare("SELECT helped_requests FROM staff_statistics_summary").first(
+      "helped_requests",
+    ),
+  ).toBe(0);
 });
 
 it("rejects incomplete or malformed private review controls before a removal", async () => {

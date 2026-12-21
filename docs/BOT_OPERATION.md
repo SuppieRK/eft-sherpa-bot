@@ -33,7 +33,7 @@ Use `/activity` in the private staff channel. The messages and links show **PvE*
 
 The bot looks for activity in the last 60 minutes. A booking, a chat message, `/queue` or `/cancel` counts as activity. When you confirm a cancellation, the bot updates the activity time for your remaining requests. This does not guarantee that the viewer can join.
 
-The bot automatically checks server channels and active threads where it can read messages. This includes private channels that the bot can read. Use Discord permissions to control access. Every minute, the bot checks up to 36 channels. It rotates through larger lists. It reads up to 100 recent messages per channel and can miss messages in a busy channel. The list also uses Twitch chat. A verified link combines both sources.
+The bot automatically checks server channels and active threads where it can read messages. This includes private channels that the bot can read. Use Discord permissions to control access. Every minute, the bot checks up to 18 channels. It rotates through larger lists. It reads up to 100 recent messages per channel and can miss messages in a busy channel. The list also uses Twitch chat. A verified link combines both sources.
 
 Select **Take** to lead one requester. This action is silent. Each sherpa, including the streamer, can take up to four people at a time across all three lists. Complete or release a request to make room. Only the streamer can take a Twitch-only request. Assigned requests stay visible. The viewer’s other requests disappear from all activity lists. If an update fails, an old button can remain visible until the next check. It cannot assign the viewer again. `/queue` shows the leader. On Twitch, `!queue` and Ping show the leader’s verified Twitch name when available. Otherwise, check Discord for the leader.
 
@@ -50,13 +50,13 @@ Only the streamer can override another leader. Confirm each override. A planned 
 
 The totals on each activity list include all pages for that mode. **Available** counts requests with recent activity that staff can take. **Open** also includes requests from people with no recent activity and requests that are reserved or in progress. One person can have more than one request. A request with **Manage** is already in progress.
 
-Use `/requests` in the staff channel. Select a mode or use the default, PvE. Only you see the reply. The list shows up to ten requests per page, oldest first. It includes requests from people with no recent activity. It gives the number of reserved requests and requests in progress, but skips their details. **Previous** and **Next** change only your page. **Refresh** starts at the first page.
+Use `/requests` in the staff channel. Select a mode or use the default, PvE. Only you see the reply. The list shows all open requests, including idle, reserved and assigned requests. Each page shows up to ten requests, oldest first. **Busy elsewhere** means the person has another request in review or in progress. **Previous** and **Next** change only your page. **Refresh** starts at the first page.
 
-**Requested** shows the age of the booking. **Last active** shows the last activity the bot recorded. **N/A** means the bot has no record. The streamer decides when a request is too old.
+**Requested** shows the age of the booking. **Last active** shows the last activity the bot recorded, even after one hour. **N/A** means the bot has no record. Older versions deleted records after one hour. The next activity replaces **N/A**. The streamer decides when a request is too old.
 
-**Warning** Removal cancels one request for everyone. The bot sends no notification to the requester.
+**Warning** Removal cancels one request for everyone, even during a raid. If you remove the last member, the bot closes the raid without credit. The bot sends no notification to the requester.
 
-Only the streamer can select **Remove**. Check the name, mode, map and goal. Select **Remove** again to confirm, or **Back** to keep the request. If another sherpa takes the request first, the bot keeps it.
+Only the streamer can select **Remove**. Check the name, mode, map, goal and status. Select **Remove** again to confirm, or **Back** to keep the request. If the assignment or status changes first, check the updated list and try again.
 
 ## Staff controls
 
