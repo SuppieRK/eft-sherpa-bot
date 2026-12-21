@@ -3028,7 +3028,7 @@ describe("Discord mutation receipt lifecycle", () => {
         ...staff,
         type: 5,
         data: {
-          custom_id: "users:v1:add_eft:receipt_viewer:receipt_viewer",
+          custom_id: "users:v1:add_eft:receipt_viewer:receipt_viewer:receipt-twitch:0",
           components: [
             { type: 18, component: { type: 4, custom_id: "users:eft-name", value: "Receipt PMC" } },
           ],
@@ -3043,6 +3043,41 @@ describe("Discord mutation receipt lifecycle", () => {
       data: { custom_id: "board:v7:review", values: [String(raid?.id)] },
     });
   }
+
+  it("announces a committed start once even if receipt completion fails", async () => {
+    const repo = new D1MvpRepository(env.DB);
+    await createRepositoryRequest(repo, 1);
+    await repo.reviewRaid({ groupId: 1, changedAt });
+    await repo.setRaidStaffMessage(1, "start-detail", changedAt);
+    const body = context({
+      id: "commit-then-fail",
+      type: 3,
+      channel_id: config.discord.staffChannelId,
+      member: { user: { id: config.discord.streamerUserId, username: "Streamer" }, roles: [] },
+      data: { custom_id: "raid:v4:call:1", values: [] },
+    });
+    const calls = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(Response.json({ data: [{ message_id: "sent", is_sent: true }] }));
+    const completion = vi
+      .spyOn(D1MvpRepository.prototype, "completeDiscordMutation")
+      .mockRejectedValueOnce(new Error("storage failed"));
+    const execution = createExecutionContext();
+    await expect(
+      worker.fetch(await signedRequest(body), testEnvironment, execution),
+    ).rejects.toThrow("storage failed");
+    await waitOnExecutionContext(execution);
+    completion.mockRestore();
+    const repeat = createExecutionContext();
+    const replay = await worker.fetch(await signedRequest(body), testEnvironment, repeat);
+    await waitOnExecutionContext(repeat);
+    expect(await replay.text()).toContain("already received");
+    expect(calls).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(outbound.find((c) => c.url.endsWith("/start-detail"))?.body)).toContain(
+      "Status: Active",
+    );
+    calls.mockRestore();
+  });
 
   it.each(actions)("keeps the %s claim pending when completion storage fails", async (action) => {
     const body = await mutationInteraction(action);
@@ -3387,7 +3422,7 @@ describe("Discord staff insights workflow", () => {
           id: "users-eft-button",
           type: 3,
           data: {
-            custom_id: "users:v1:add_eft:staff_viewer_00:staff_viewer_00",
+            custom_id: "users:v1:add_eft:staff_viewer_00:staff_viewer_00:staff-twitch-0:0",
             values: [],
           },
         }),
@@ -3402,7 +3437,7 @@ describe("Discord staff insights workflow", () => {
           id: "users-eft-submit",
           type: 5,
           data: {
-            custom_id: "users:v1:add_eft:staff_viewer_00:staff_viewer_00",
+            custom_id: "users:v1:add_eft:staff_viewer_00:staff_viewer_00:staff-twitch-0:0",
             components: [
               {
                 type: 18,

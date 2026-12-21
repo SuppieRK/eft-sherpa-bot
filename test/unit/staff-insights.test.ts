@@ -80,7 +80,12 @@ describe("staff insights Discord presentation", () => {
     expect(JSON.stringify(detail)).not.toContain("Add Discord member");
     expect(JSON.stringify(detail)).toContain("Add EFT name");
     expect(JSON.stringify(detail)).toContain("`/link-twitch`");
-    const modal = buildEftNameModal("viewer", "page_first");
+    const modal = buildEftNameModal("users:v1:add_eft:viewer:page_first::0");
+    expect(parseUserDirectoryAction(modal.custom_id)).toMatchObject({
+      expectedTwitchId: null,
+      correct: false,
+    });
+    expect(parseUserDirectoryAction("users:v1:add_eft:viewer:page_first")).toBeUndefined();
     expect(modal.components[0]?.component).toMatchObject({ min_length: 1, max_length: 64 });
     expect(modal.custom_id.length).toBeLessThanOrEqual(100);
   });

@@ -1675,7 +1675,7 @@ function operationDefinitions(input: {
               userId: streamerId,
               staff: true,
               data: {
-                custom_id: "users:v1:add_eft:bench_000001:bench_000001",
+                custom_id: "users:v1:add_eft:bench_000001:bench_000001:bench-twitch-1:0",
                 components: [
                   {
                     type: 18,

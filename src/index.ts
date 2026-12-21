@@ -313,7 +313,7 @@ async function handleUserDirectoryComponent(
   if (action.action === "add_eft") {
     return Response.json({
       type: DISCORD_INTERACTION_RESPONSE_MODAL,
-      data: buildEftNameModal(action.twitchLogin, action.pageFirst),
+      data: buildEftNameModal(interaction.customId),
     });
   }
 
@@ -455,6 +455,8 @@ async function handleUserDirectoryEftModal(
     },
     () =>
       repository.completeMissingInGameNameAndGet({
+        expectedTwitchId: action.expectedTwitchId,
+        correct: action.correct,
         twitchLogin: action.twitchLogin,
         inGameName,
         changedAt,

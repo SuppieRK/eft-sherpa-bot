@@ -362,7 +362,13 @@ describe("staff user directory repository", () => {
   it("preserves existing Discord associations during missing-name completion", async () => {
     await insertUser(1, { discordId: "discord-used" });
     const repo = new D1MvpRepository(env.DB);
-    const input = { twitchLogin: "viewer_001", inGameName: "New PMC", changedAt: now };
+    const input = {
+      twitchLogin: "viewer_001",
+      expectedTwitchId: null,
+      correct: false,
+      inGameName: "New PMC",
+      changedAt: now,
+    };
     expect(await repo.completeMissingInGameNameAndGet(input)).toMatchObject({
       outcome: "updated",
       entry: { discordUserId: "discord-used", inGameName: "New PMC" },
@@ -380,11 +386,15 @@ describe("staff user directory repository", () => {
     const repository = new D1MvpRepository(env.DB);
     const outcomes = await Promise.all([
       repository.completeMissingInGameNameAndGet({
+        expectedTwitchId: null,
+        correct: false,
         twitchLogin: "viewer_001",
         inGameName: "First PMC",
         changedAt: now,
       }),
       repository.completeMissingInGameNameAndGet({
+        expectedTwitchId: null,
+        correct: false,
         twitchLogin: "viewer_001",
         inGameName: "Second PMC",
         changedAt: now,

@@ -2692,6 +2692,8 @@ export class D1MvpRepository
   }
 
   async completeMissingInGameNameAndGet(input: {
+    expectedTwitchId: string | null;
+    correct: boolean;
     twitchLogin: string;
     inGameName: string;
     changedAt: Date;
@@ -2704,13 +2706,19 @@ export class D1MvpRepository
     const row = await this.database
       .prepare(
         `UPDATE user_mappings SET in_game_name = ?, updated_at = ?
-         WHERE twitch_login = ? AND (in_game_name IS NULL OR in_game_name=twitch_login)
+         WHERE twitch_login = ? AND twitch_user_id IS ? AND in_game_name IS ?
          RETURNING twitch_login AS twitchLogin, twitch_user_id AS twitchUserId,
                    discord_user_id AS discordUserId,
                    discord_display_name AS discordDisplayName,
                    in_game_name AS inGameName,twitch_link_verified_at AS verifiedAt`,
       )
-      .bind(inGameName, epoch(input.changedAt), normalized)
+      .bind(
+        inGameName,
+        epoch(input.changedAt),
+        normalized,
+        input.expectedTwitchId,
+        input.correct ? normalized : null,
+      )
       .first<UserMappingRow>();
     if (row !== null) return { outcome: "updated", entry: directoryEntry(row) };
     const entry = await this.findUserMappingByTwitchLogin(normalized);

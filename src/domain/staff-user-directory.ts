@@ -22,6 +22,8 @@ export interface StaffUserDirectoryRepository {
   }): Promise<StaffUserDirectoryPage>;
   findUserMappingByTwitchLogin(twitchLogin: string): Promise<StaffUserDirectoryEntry | undefined>;
   completeMissingInGameNameAndGet(input: {
+    expectedTwitchId: string | null;
+    correct: boolean;
     twitchLogin: string;
     inGameName: string;
     changedAt: Date;

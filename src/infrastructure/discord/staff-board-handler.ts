@@ -469,7 +469,7 @@ class StaffBoardHandler {
     });
   }
 
-  private announceRaid(started: StaffBoardRaid): Response {
+  private announceRaid(started: StaffBoardRaid): void {
     const { communityConfig, changedAt } = this.dependencies;
     scheduleBackground(
       this.dependencies.context,
@@ -496,8 +496,6 @@ class StaffBoardHandler {
       },
     );
     this.refreshBoardLater();
-    // Enable result controls immediately. The final edit fills in delivery and pull status.
-    return update(renderRaidMessage(started));
   }
 
   private assertRaidControlAccess(
@@ -738,29 +736,41 @@ class StaffBoardHandler {
     ) {
       return this.handleBoardOrdering(interaction, boardAction);
     }
+    return this.mutateRaid(interaction, raidAction);
+  }
+
+  private async mutateRaid(
+    interaction: DiscordMessageComponentInteraction,
+    raidAction: RaidMessageAction | undefined,
+  ): Promise<Response> {
+    let started: StaffBoardRaid | undefined;
     const mutation = await executeDiscordMutation(
       {
         ...this.dependencies,
         repository: this.repository,
         deliveryId: interaction.interactionId,
-        eventType: boardAction === undefined ? `raid:${raidAction?.action}` : "raid:review",
+        eventType: raidAction ? `raid:${raidAction.action}` : "raid:review",
       },
       async () => {
         try {
-          if (boardAction?.action === "review") return await this.reviewRaid(interaction);
-          if (raidAction === undefined)
-            return new Response("Unsupported component", { status: 400 });
-          return await this.handleRaidAction(interaction, raidAction);
+          if (!raidAction) return await this.reviewRaid(interaction);
+          const result = await this.handleRaidAction(interaction, raidAction);
+          if (!(result instanceof Response)) started = result;
+          return result;
         } catch (error) {
           // A domain rejection is a handled action, not a retryable infrastructure failure.
           if (error instanceof RepositoryInvariantError) return ephemeral(error.message);
           throw error;
         }
       },
-    );
+    ).finally(() => {
+      // The start is durable even if saving its receipt fails. A replay has no start to announce.
+      if (started) this.announceRaid(started);
+    });
     if (mutation.outcome === "duplicate") return ephemeral("That action was already received.");
-    // Finish the receipt before starting outbound calls and their final edit.
-    return mutation.value instanceof Response ? mutation.value : this.announceRaid(mutation.value);
+    return mutation.value instanceof Response
+      ? mutation.value
+      : update(renderRaidMessage(mutation.value));
   }
 }
 

@@ -375,7 +375,13 @@ describe("Twitch private-pilot commands", () => {
       recipientLimit: 4,
       observedAt: new Date(),
     });
-    const input = { twitchLogin: "viewer", inGameName: "Actual PMC", changedAt: new Date() };
+    const input = {
+      twitchLogin: "viewer",
+      expectedTwitchId: "owner",
+      correct: true,
+      inGameName: "Actual PMC",
+      changedAt: new Date(),
+    };
     expect((await repo.completeMissingInGameNameAndGet(input)).outcome).toBe("updated");
     expect((await repo.getRaid(1))?.members[0]?.inGameName).toBe("Actual PMC");
     expect(
@@ -613,6 +619,17 @@ describe("Twitch private-pilot commands", () => {
       twitchLogin: "viewer",
       twitchIdentityObserved: true,
     });
+    expect(
+      (
+        await repo.completeMissingInGameNameAndGet({
+          twitchLogin: "renamed",
+          expectedTwitchId: null,
+          correct: false,
+          inGameName: "Stale edit",
+          changedAt: new Date(4000),
+        })
+      ).outcome,
+    ).toBe("stale");
     expect(await repo.findUserMappingByTwitchLogin("renamed")).toEqual({
       twitchUserId: "former",
       twitchLogin: "renamed",

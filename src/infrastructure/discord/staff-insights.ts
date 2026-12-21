@@ -52,7 +52,13 @@ export interface StaffInsightsMessage {
 export type UserDirectoryAction =
   | { action: "next" | "previous" | "at"; cursor: string }
   | { action: "detail"; pageFirst: string }
-  | { action: "add_eft"; twitchLogin: string; pageFirst: string };
+  | {
+      action: "add_eft";
+      twitchLogin: string;
+      pageFirst: string;
+      expectedTwitchId: string | null;
+      correct: boolean;
+    };
 
 function validLogin(value: string): boolean {
   return directoryKey(value) === value;
@@ -76,12 +82,16 @@ export function parseUserDirectoryAction(customId: string): UserDirectoryAction 
   }
   if (
     parts[2] === "add_eft" &&
-    parts.length === 5 &&
+    parts.length === 7 &&
+    /^[a-zA-Z0-9_-]{0,25}$/.test(parts[5] ?? "") &&
+    (parts[6] === "0" || parts[6] === "1") &&
     validLogin(parts[3] ?? "") &&
     validLogin(parts[4] ?? "")
   ) {
     return {
-      action: parts[2] as "add_eft",
+      action: "add_eft",
+      expectedTwitchId: parts[5] || null,
+      correct: parts[6] === "1",
       twitchLogin: parts[3] as string,
       pageFirst: parts[4] as string,
     };
@@ -208,7 +218,13 @@ export function renderUserDetail(
     buttons.push({
       type: 2,
       style: 1,
-      custom_id: encode("add_eft", entry.twitchLogin, pageFirst),
+      custom_id: encode(
+        "add_eft",
+        entry.twitchLogin,
+        pageFirst,
+        entry.twitchUserId ?? "",
+        entry.inGameName === undefined ? "0" : "1",
+      ),
       label: entry.inGameName === undefined ? "Add EFT name" : "Correct EFT name",
     });
   }
@@ -232,9 +248,9 @@ export function renderUserDetail(
   };
 }
 
-export function buildEftNameModal(twitchLogin: string, pageFirst: string) {
+export function buildEftNameModal(customId: string) {
   return {
-    custom_id: encode("add_eft", twitchLogin, pageFirst),
+    custom_id: customId,
     title: "Set EFT name",
     components: [
       {
