@@ -630,6 +630,20 @@ describe("Twitch private-pilot commands", () => {
         "SELECT board_visible,last_active_at>0 FROM open_request_review JOIN recent_activity ON platform=1 AND user_id=twitch_user_id WHERE user_id='former'",
       ).raw(),
     ).toEqual([[null, 1]]);
+    await expect(
+      repo.createRequest({
+        sourcePlatform: "twitch",
+        sourceDeliveryId: "delayed",
+        twitchUserId: "former",
+        twitchLogin: "viewer",
+        gameMode: "pve",
+        mapId: "woods",
+        objective: "Delayed",
+        observedAt: new Date(1000),
+        recipientLimit: 4,
+      }),
+    ).rejects.toMatchObject({ name: "StableTwitchIdentityConflictError" });
+    expect(await counts()).toEqual([[2, 1]]);
     const members = (await repo.getRaid(1))?.members;
     expect(members?.[0]).toMatchObject({ skipTwitchCall: true, twitchLogin: "Retired account" });
     expect(members?.[1]?.twitchLogin).toBe("viewer");

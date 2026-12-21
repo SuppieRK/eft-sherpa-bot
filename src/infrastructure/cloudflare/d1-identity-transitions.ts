@@ -3,7 +3,7 @@ import {
   RepositoryInvariantError,
   StableTwitchIdentityConflictError,
 } from "../../domain/sherpa-repository";
-import { normalizeTwitchLogin } from "../../domain/user-identity";
+import { isRetiredLogin, normalizeTwitchLogin } from "../../domain/user-identity";
 
 export interface UserMappingRow {
   twitchLogin: string;
@@ -351,6 +351,10 @@ export class D1IdentityTransitions {
           .bind(input.twitchLogin)
           .first<UserMappingRow>()) ?? undefined);
     const resolution = await resolveObservation(observation, stable, target, this.resolveLogin);
+    if (resolution.kind === "stale" && isRetiredLogin(resolution.twitchLogin))
+      throw new StableTwitchIdentityConflictError(
+        "This booking predates the Twitch account retirement.",
+      );
     const mapping = { ...input, twitchLogin: resolution.twitchLogin };
     if (resolution.kind === "reused")
       return {
