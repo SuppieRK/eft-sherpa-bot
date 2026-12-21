@@ -4676,3 +4676,43 @@ it("rejects incomplete or malformed private review controls before a removal", a
   }
   expect(await env.DB.prepare("SELECT state FROM help_requests").first("state")).toBe(1);
 });
+
+it("keeps the previous page's last request when Next becomes empty concurrently", async () => {
+  const repo = new D1MvpRepository(env.DB);
+  for (let i = 1; i <= 11; i++) await createRepositoryRequest(repo, i);
+  const first = await staffRequests("nav");
+  await env.DB.prepare("UPDATE help_requests SET state=3 WHERE id=11").run();
+  const current = await staffRequests("next-empty", activityButton(first, "Next"));
+  expect(JSON.stringify(current)).toContain("Pull goal 10");
+  expect(JSON.stringify(current).match(/"label":"Remove"/g)).toHaveLength(10);
+});
+
+it("fits ten escaped goals, pages both ways, and lets activity change during confirmation", async () => {
+  const repo = new D1MvpRepository(env.DB);
+  for (let i = 1; i <= 12; i++) await createRepositoryRequest(repo, i);
+  await env.DB.prepare("UPDATE help_requests SET objective=?,notes='private'")
+    .bind("*".repeat(150))
+    .run();
+  const first = await staffRequests("long");
+  const body = JSON.stringify(first);
+  expect(body).not.toContain("private");
+  const text = Array.from(
+    body.matchAll(/"content":("(?:[^"\\]|\\.)*")/g),
+    (match) => JSON.parse(match[1] ?? '""') as string,
+  );
+  expect(text).toHaveLength(11);
+  expect(text.join("").length).toBeLessThanOrEqual(4000);
+  for (const entry of body.matchAll(/"custom_id":"([^"]+)"/g))
+    expect(entry[1]?.length).toBeLessThanOrEqual(100);
+  const second = await staffRequests("forward", activityButton(first, "Next"));
+  const previous = await staffRequests("previous", activityButton(second, "Previous"));
+  expect(activityButton(previous, "Remove")).toBe(activityButton(first, "Remove"));
+  const refresh = await staffRequests("refresh", activityButton(second, "Refresh"));
+  expect(activityButton(refresh, "Remove")).toBe(activityButton(first, "Remove"));
+  const confirmation = await staffRequests("pick", activityButton(second, "Remove"));
+  await env.DB.exec("UPDATE recent_activity SET last_active_at=last_active_at+1000");
+  const result = await staffRequests("remove", activityButton(confirmation, "Remove"));
+  expect(JSON.stringify(result)).toContain("Request removed.");
+  expect(JSON.stringify(result).match(/"label":"Remove"/g)).toHaveLength(1);
+  expect(await env.DB.prepare("SELECT id FROM help_requests WHERE state=3").raw()).toEqual([[11]]);
+});

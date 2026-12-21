@@ -509,9 +509,12 @@ function pullSourceIdSql(
   neighbors = false,
 ): string {
   const selectedId = selectedSource ? "?" : `(${eligiblePullSourceSql()})`;
+  const previous = selectedSource
+    ? "(" + eligiblePullSourceSql("AND source.service_key < selected.service_key", true) + ")"
+    : "NULL";
   const navigation = neighbors
     ? `,
-    ${selectedSource ? "(" + eligiblePullSourceSql("AND source.service_key < selected.service_key", true) + ")" : "NULL"} AS previousSourceId,
+    ${previous} AS previousSourceId,
     (${eligiblePullSourceSql("AND source.service_key > selected.service_key")}) AS nextSourceId`
     : "";
   return `WITH destination AS (
@@ -1344,8 +1347,9 @@ export class D1MvpRepository
       .run();
   }
 
-  private async cancelRequest(input: AssignmentChange, action: "cancel" | "withdraw" | "remove") {
-    const { actor, requestId, revision, now } = input;
+  private async cancelRequest(input: AssignmentChange) {
+    const { actor, requestId, revision, now, action } = input;
+    if (action !== "remove" && action !== "withdraw" && action !== "cancel") return false;
     if (action === "remove" && (!input.streamer || input.mode === undefined)) return false;
     const permission = {
       withdraw:
@@ -1362,11 +1366,11 @@ export class D1MvpRepository
         now,
         requestId,
         revision,
-        input.action === "remove" ? input.mode : actor,
-        ...(input.action === "cancel" ? [Number(input.streamer)] : []),
+        action === "remove" ? input.mode : actor,
+        ...(action === "cancel" ? [Number(input.streamer)] : []),
       );
     const statements = [change, this.boardDirtyStatement(now, true)];
-    if (input.action === "withdraw") {
+    if (action === "withdraw") {
       // The guarded board update changes one row only after a successful withdrawal.
       // Observe the confirmation only if the requester still has another open booking.
       statements.push(
@@ -1385,7 +1389,7 @@ export class D1MvpRepository
   async changeAssignment(input: AssignmentChange): Promise<boolean | "at_capacity"> {
     const { actor, requestId, revision, now } = input;
     if (input.action === "withdraw" || input.action === "cancel" || input.action === "remove")
-      return this.cancelRequest(input, input.action);
+      return this.cancelRequest(input);
     if (input.action === "release") return this.releaseRequest(input);
     if (input.action === "complete") {
       const result = await this.database
@@ -1610,8 +1614,7 @@ export class D1MvpRepository
     ]);
     const source = members.results[0];
     if (
-      destination === undefined ||
-      destination.id !== input.destinationGroupId ||
+      destination?.id !== input.destinationGroupId ||
       !["planned", "active"].includes(destination.state) ||
       destination.automaticFill ||
       destination.staffMessageId === undefined ||

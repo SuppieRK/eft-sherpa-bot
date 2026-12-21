@@ -99,10 +99,8 @@ function confirmAction({ row, title, control }: Panel, verb: string, panel?: str
 }
 
 async function pingRequester(
-  { row, interaction, streamer, title, control }: Panel,
+  { row, interaction, streamer, title, control, requestId, revision }: Panel,
   dependencies: DiscordInteractionDependencies,
-  requestId: number,
-  revision: number,
   panel: string,
 ) {
   const { environment, communityConfig, changedAt, context } = dependencies;
@@ -201,7 +199,7 @@ async function applyAssignment(
   confirmation: string | undefined,
   panel: string | undefined,
 ) {
-  const { row, streamer, requestId, revision, override } = details;
+  const { row, streamer, override } = details;
   const stale = staleAssignment;
   if (
     verb !== "take" &&
@@ -218,7 +216,7 @@ async function applyAssignment(
   }
   if (verb === "ping") {
     if (!panel || (!row.contact && !streamer)) return privateReply(stale);
-    return pingRequester(details, dependencies, requestId, revision, panel);
+    return pingRequester(details, dependencies, panel);
   }
   return saveAssignment(details, dependencies, verb);
 }

@@ -45,6 +45,18 @@ export function modeTitle(mode: number) {
   return gameModeLabel(gameModeFromCode(mode) ?? "pve");
 }
 
+function activityTitle(board: Board, empty: boolean) {
+  const { game_mode: mode, available_count, open_count, protected_count } = board;
+  let title = `## ${modeTitle(mode)}\n${available_count} available · ${open_count} open`;
+  if (empty) {
+    if (!open_count) title += "\nNo open requests.";
+    else if (protected_count === open_count)
+      title += "\nAll requesters are currently occupied or reserved.";
+    else title += "\nNo activity detected from available requesters in the last hour.";
+  }
+  return title;
+}
+
 function render(board: Board, rows: ActivityRow[], previousPage: boolean, nextPage: boolean) {
   const sections = [];
   for (const [i, row] of rows.entries()) {
@@ -70,14 +82,8 @@ function render(board: Board, rows: ActivityRow[], previousPage: boolean, nextPa
       ),
     });
   }
-  const { game_mode: mode, version, available_count, open_count, protected_count } = board;
-  let title = `## ${modeTitle(mode)}\n${available_count} available · ${open_count} open`;
-  if (!rows.length) {
-    if (!open_count) title += "\nNo open requests.";
-    else if (protected_count === open_count)
-      title += "\nAll requesters are currently occupied or reserved.";
-    else title += "\nNo activity detected from available requesters in the last hour.";
-  }
+  const { game_mode: mode, version } = board;
+  const title = activityTitle(board, rows.length === 0);
   return {
     flags: 32768,
     allowed_mentions: { parse: [] },
@@ -215,10 +221,9 @@ export async function openActivity(
   const { staffChannelId, guildId } = config.discord;
   const [receipt] = await db.batch([
     discordReceipt(db, interaction.interactionId, "activity"),
-    db
-      .prepare(`INSERT INTO activity_board_messages(game_mode) SELECT value FROM json_each(?) WHERE changes()=1
-    ON CONFLICT(game_mode) DO UPDATE SET version=version+1 WHERE version=rendered`)
-      .bind(JSON.stringify(modeOrder)),
+    db.prepare(
+      `UPDATE activity_board_messages SET version=version+1 WHERE changes()=1 AND version=rendered`,
+    ),
   ]);
   if (!receipt?.meta.changes) return;
   await publishActivity(environment, config);

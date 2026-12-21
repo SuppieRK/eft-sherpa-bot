@@ -96,26 +96,27 @@ function queueObservation(result, budget) {
   return observation;
 }
 
-function assertMaximumBudget(report) {
-  const budget = JSON.parse(readFileSync(MAXIMUM_BUDGET_PATH, "utf8"));
-  for (const result of report.results) {
-    const family = OPERATION_FAMILY_BY_ID[result.id];
-    const familyBudget = budget.operationFamilies[family];
-    if (familyBudget === undefined) fail(`${result.id} has no reviewed ${family} family budget`);
-    // Viewer commands also record presence. Keep the queue read-only and charge
-    // only the named observation to the existing activity write budget.
-    const observation = family === "discord:queue" ? queueObservation(result, budget) : undefined;
-    for (const counter of ["bindingCalls", "statements", "rowsRead", "rowsWritten"]) {
-      const measured =
-        result.aggregate[counter].max -
-        (counter === "rowsWritten" ? (observation?.rowsWritten ?? 0) : 0);
-      if (measured > familyBudget[counter]) {
-        fail(
-          `${result.id} ${counter} ${String(measured)} exceeds reviewed ${family} maximum ${String(familyBudget[counter])}`,
-        );
-      }
+function assertOperationBudget(result, budget) {
+  const family = OPERATION_FAMILY_BY_ID[result.id];
+  const familyBudget = budget.operationFamilies[family];
+  if (familyBudget === undefined) fail(`${result.id} has no reviewed ${family} family budget`);
+  // Viewer commands also record presence. Keep the queue read-only and charge
+  // only the named observation to the existing activity write budget.
+  const observation = family === "discord:queue" ? queueObservation(result, budget) : undefined;
+  for (const counter of ["bindingCalls", "statements", "rowsRead", "rowsWritten"]) {
+    const measured =
+      result.aggregate[counter].max -
+      (counter === "rowsWritten" ? (observation?.rowsWritten ?? 0) : 0);
+    if (measured > familyBudget[counter]) {
+      fail(
+        `${result.id} ${counter} ${String(measured)} exceeds reviewed ${family} maximum ${String(familyBudget[counter])}`,
+      );
     }
   }
+}
+function assertMaximumBudget(report) {
+  const budget = JSON.parse(readFileSync(MAXIMUM_BUDGET_PATH, "utf8"));
+  for (const result of report.results) assertOperationBudget(result, budget);
   for (const seed of report.seeds) {
     if (seed.databaseBytes > budget.databaseBytes[String(seed.scale)]) {
       fail(`${String(seed.scale)} database bytes exceed the reviewed maximum`);

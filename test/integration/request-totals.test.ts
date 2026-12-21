@@ -285,3 +285,36 @@ it("clears expiry on a renewal from the previous Worker and keeps independent so
   await db.exec("UPDATE help_requests SET state=3");
   expect(await db.prepare("SELECT platform FROM recent_activity").raw()).toEqual([]);
 });
+
+it("keeps all mode totals even before a board has been published", async () => {
+  await book("permanent");
+  const before = await counts();
+  await expect(
+    db.prepare("DELETE FROM activity_board_messages WHERE game_mode=2").run(),
+  ).rejects.toThrow("permanent mode counts");
+  expect(await counts()).toEqual(before);
+});
+
+it("restores only the siblings of completed members after a conventional raid", async () => {
+  await book("one");
+  await book("two", "woods", "pve", "other");
+  await book("three", "factory", "pvp");
+  const group = { groupId: 1, changedAt: new Date(now) };
+  await repo.reviewRaid(group);
+  await repo.setRaidStaffMessage(1, "review", group.changedAt);
+  expect((await counts())[1]).toEqual([1, 1, 0, 1]);
+  await repo.startRaid({
+    ...group,
+    leaderDiscordUserId: "staff",
+    leaderType: "streamer",
+    requestTwitchCall: false,
+  });
+  expect((await counts())[2]).toEqual([2, 2, 0, 2]);
+  await repo.completeRaid({ ...group, actionKey: "finished" });
+  expect(await counts()).toEqual([
+    [0, 0, 0, 0],
+    [1, 1, 1, 0],
+    [2, 0, 0, 0],
+  ]);
+  expect(await db.prepare("SELECT user_id FROM recent_activity").raw()).toEqual([["viewer"]]);
+});

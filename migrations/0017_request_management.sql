@@ -8,6 +8,9 @@ ALTER TABLE recent_activity ADD COLUMN expiry_processed INTEGER CHECK(expiry_pro
 DROP TRIGGER activity_dirty;
 DROP TRIGGER activity_renewal;
 DROP INDEX recent_activity_expiry;
+-- Older resets could leave an observation without any authoritative booking.
+DELETE FROM recent_activity WHERE NOT EXISTS(SELECT 1 FROM open_request_sources s
+  WHERE s.platform=recent_activity.platform AND s.user_id=recent_activity.user_id);
 UPDATE recent_activity SET expiry_processed=1 WHERE last_active_at<=unixepoch('now')*1000-3600000;
 CREATE INDEX recent_activity_expiry ON recent_activity(last_active_at) WHERE expiry_processed IS NULL;
 
@@ -68,6 +71,11 @@ SELECT json_extract('{}',CASE WHEN EXISTS(
 ) THEN 'invalid request totals' ELSE '$' END);
 
 -- A counter constraint violation must abort even inside an outer INSERT OR IGNORE.
+CREATE TRIGGER keep_mode_counts BEFORE DELETE ON activity_board_messages
+BEGIN
+  SELECT RAISE(ABORT,'permanent mode counts');
+END;
+
 CREATE TRIGGER validate_mode_counts BEFORE UPDATE OF open_count,available_count,protected_count ON activity_board_messages
 WHEN NEW.available_count<0 OR NEW.protected_count<0 OR NEW.available_count+NEW.protected_count>NEW.open_count
 BEGIN

@@ -85,7 +85,7 @@ async function renderPage(
   const refresh = button("Refresh", prefix + "first");
   let page = await readPage(db, mode, cursor);
   if (!page.rows.length && cursor.id) {
-    if (cursor.direction !== "prev") {
+    if (cursor.direction === "at") {
       page = await readPage(db, mode, { ...cursor, direction: "prev" });
       page.next = false;
     }

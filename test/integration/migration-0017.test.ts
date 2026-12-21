@@ -31,6 +31,7 @@ it("backfills all modes including old reservations, inactive and cross-mode book
     ),
     db.prepare("INSERT INTO recent_activity VALUES(0,'d1',?),(0,'d3',1)").bind(now),
   ]);
+  await db.prepare("INSERT INTO recent_activity VALUES(1,'orphan',1)").run();
   const before = await db
     .prepare("SELECT game_mode,message_id,version FROM activity_board_messages")
     .raw();
