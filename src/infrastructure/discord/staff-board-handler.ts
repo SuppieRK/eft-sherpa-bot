@@ -330,8 +330,7 @@ class StaffBoardHandler {
         raid: reviewed,
         reason: "review",
         notificationUserId: interaction.discordUserId,
-      });
-      handler.refreshBoardLater();
+      }).finally(() => handler.refreshBoardLater());
       if (messageId == null) {
         return "That review message was deleted. The raid is back on the board. Review it again to open new details.";
       }
@@ -493,9 +492,8 @@ class StaffBoardHandler {
       },
     );
     this.refreshBoardLater();
-    return update(
-      await raidDetailMessage({ raid: started, repository: this.repository, communityConfig }),
-    );
+    // The final call-status edit must be the only writer for this interaction.
+    return Response.json({ type: 6 });
   }
 
   private assertRaidControlAccess(

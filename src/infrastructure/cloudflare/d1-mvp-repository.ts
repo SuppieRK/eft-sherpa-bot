@@ -35,7 +35,12 @@ import {
   USER_DIRECTORY_PAGE_SIZE,
   type UserDirectoryDirection,
 } from "../../domain/staff-user-directory";
-import { directoryKey, normalizeTwitchLogin } from "../../domain/user-identity";
+import {
+  directoryKey,
+  isRetiredLogin,
+  normalizeTwitchLogin,
+  twitchName,
+} from "../../domain/user-identity";
 import { ACTIVITY_WINDOW_MS } from "./activity";
 import {
   D1IdentityTransitions,
@@ -383,10 +388,8 @@ function memberFromRow(row: RaidRow): StaffBoardMember | undefined {
   return {
     id: row.memberId,
     requestId: row.requestId,
-    twitchLogin: row.twitchLogin.startsWith("retired-") ? "Retired account" : row.twitchLogin,
-    ...(row.skipTwitchCall || row.twitchLogin.startsWith("retired-")
-      ? { skipTwitchCall: true }
-      : {}),
+    twitchLogin: twitchName(row.twitchLogin),
+    ...(row.skipTwitchCall || isRetiredLogin(row.twitchLogin) ? { skipTwitchCall: true } : {}),
     inGameName: row.inGameName,
     ...(row.discordUserId === null ? {} : { discordUserId: row.discordUserId }),
     objective: row.objective,
@@ -994,7 +997,7 @@ export class D1MvpRepository
         caller: {
           ...common,
           leaderDiscordUserId: selected.leaderDiscordUserId,
-          ...(selected.leaderLogin && !selected.leaderLogin.startsWith("retired-")
+          ...(selected.leaderLogin && !isRetiredLogin(selected.leaderLogin)
             ? { leaderLogin: selected.leaderLogin }
             : {}),
         },
@@ -2021,7 +2024,7 @@ export class D1MvpRepository
       this.boardDirtyStatement(timestamp, true),
     ]);
     // D1 also counts the activity changes made by review triggers.
-    return Number(result?.meta.changes)>0;
+    return Number(result?.meta.changes) > 0;
   }
 
   async dismissRaidReview(input: {
@@ -2039,7 +2042,7 @@ export class D1MvpRepository
         .bind(timestamp, input.groupId, input.expectedMessageId),
       this.boardDirtyStatement(timestamp),
     ]);
-    return Number(result?.meta.changes)>0;
+    return Number(result?.meta.changes) > 0;
   }
 
   async completeRaid(input: {

@@ -606,6 +606,7 @@ describe("Discord progressive raid workflow", () => {
       content: "<@volunteer> review this proposed raid.",
       allowed_mentions: { parse: [], users: ["volunteer"] },
     });
+    const startContext = createExecutionContext();
     const start = await worker.fetch(
       await signedRequest(
         context({
@@ -616,10 +617,11 @@ describe("Discord progressive raid workflow", () => {
         }),
       ),
       testEnvironment,
-      createExecutionContext(),
+      startContext,
     );
     expect(start.status).toBe(200);
-    expect(await start.json()).toMatchObject({ type: 7 });
+    expect(await start.json()).toMatchObject({ type: 6 });
+    await waitOnExecutionContext(startContext);
     expect(outbound.filter((request) => request.method === "POST")).toHaveLength(3);
     const requestCall = outbound.find(
       (request) =>
@@ -1150,16 +1152,7 @@ describe("Discord progressive raid workflow", () => {
         callContext,
       );
       expect(response.status).toBe(200);
-      expect(await response.clone().json()).toMatchObject({
-        type: 7,
-        data: {
-          embeds: [
-            expect.objectContaining({
-              description: expect.stringContaining("Calls: Discord pending"),
-            }),
-          ],
-        },
-      });
+      expect(await response.json()).toEqual({ type: 6 });
       await waitOnExecutionContext(callContext);
       const discordCall = outbound.find((request) =>
         request.url.includes(`/channels/${config.discord.requestChannelId}/messages`),
@@ -1240,16 +1233,7 @@ describe("Discord progressive raid workflow", () => {
       callContext,
     );
 
-    expect(await response.json()).toMatchObject({
-      type: 7,
-      data: {
-        embeds: [
-          expect.objectContaining({
-            description: expect.stringContaining("Discord pending · Twitch pending"),
-          }),
-        ],
-      },
-    });
+    expect(await response.json()).toEqual({ type: 6 });
     await waitOnExecutionContext(callContext);
     expect(await repo.getRaid(raid.id)).toMatchObject({
       state: "active",
@@ -1317,16 +1301,7 @@ describe("Discord progressive raid workflow", () => {
       executionContext,
     );
 
-    expect(await response.json()).toMatchObject({
-      type: 7,
-      data: {
-        embeds: [
-          expect.objectContaining({
-            description: expect.stringContaining("Discord pending · Twitch pending"),
-          }),
-        ],
-      },
-    });
+    expect(await response.json()).toEqual({ type: 6 });
     await vi.waitFor(() => expect(startedPlatforms.sort()).toEqual(["discord", "twitch"]));
     releaseCalls();
     await waitOnExecutionContext(executionContext);
@@ -2440,8 +2415,14 @@ describe("Discord requester pull-up workflow", () => {
         testEnvironment,
         callContext,
       );
-      expect(JSON.stringify(await startedResponse.json())).toContain("Pull requester up");
+      expect(await startedResponse.json()).toEqual({ type: 6 });
       await waitOnExecutionContext(callContext);
+      expect(
+        JSON.stringify(
+          outbound.find((c) => c.method === "PATCH" && c.url.endsWith("/active-browse-detail"))
+            ?.body,
+        ),
+      ).toContain("Pull requester up");
       const active = await repo.getRaid(destination.id);
       const candidates = await repo.getPullRequesterCandidates(destination.id);
       const nextId = candidates?.source.nextSourceId as number;
@@ -3898,13 +3879,16 @@ it("activity list opens three staff messages with ten grouped rows and no duplic
   const pve = posts.find((call) => JSON.stringify(call.body).includes("PvE"))?.body;
   expect(pve).toMatchObject({ flags: 32768, allowed_mentions: { parse: [] } });
   const payload = JSON.stringify(pve);
-  expect(payload).toContain("11 available · 11 open");
+  expect(payload).toContain(
+    "11 open sherpa requests · 11 ready to take (requester active in the last hour)",
+  );
   expect(JSON.stringify(posts[1]?.body)).toContain("No open requests.");
   expect(payload.match(/"label":"Take"/g)).toHaveLength(10);
   expect(payload.match(/Customs/g)).toHaveLength(1);
   expect(payload).not.toContain("Woods");
   expect(payload).toContain("Pull goal 2");
-  expect(payload).toContain(":R>");
+  expect(payload.match(/<t:\d+:R> · Last active <t:\d+:R>/g)).toHaveLength(10);
+  expect(payload).not.toContain("Requested ");
   expect(payload).toContain("Next");
   expect(JSON.stringify(completion).match(/discord.com\/channels/g)).toHaveLength(3);
   const sent = outbound.length;
@@ -4054,6 +4038,12 @@ it("activity list takes silently and allows only the leader to manage without an
   expect(outbound.filter((call) => call.method === "POST")).toHaveLength(3);
   const manage = activityButton(latest(), "Manage");
   expect(JSON.stringify(latest())).toContain("<@volunteer>");
+  expect(JSON.stringify(latest())).toContain(`<t:${timestamp}:R> · Last active <t:${timestamp}:R>`);
+  await env.DB.prepare("UPDATE recent_activity SET last_active_at=last_active_at+5000").run();
+  await worker.scheduled({ scheduledTime: changedAt.getTime() + 60000 }, testEnvironment);
+  expect(JSON.stringify(latest())).toContain(
+    `<t:${timestamp}:R> · Last active <t:${Number(timestamp) + 5}:R>`,
+  );
   const privatePanel = await (
     await activityInteraction("manage", manage, "volunteer", boardId)
   ).json();
@@ -4266,9 +4256,13 @@ it("keeps /cancel private and deletes the final review even when the board edit 
   expect(outbound.some((c) => c.method === "POST")).toBe(false);
 });
 
-it.each(["new", "retired", "conflict"])(
+it.each(["new", "retired", "conflict", "occupied"])(
   "activity list booking verifies Discord before Twitch and handles a %s login",
   async (scenario) => {
+    if (scenario === "occupied")
+      await env.DB.exec(
+        "INSERT INTO user_mappings(twitch_login,twitch_user_id,created_at,updated_at) VALUES('occupied','third',1,1)",
+      );
     if (scenario !== "new")
       await env.DB.exec(
         "INSERT INTO user_mappings(twitch_login,twitch_user_id,discord_user_id,in_game_name,created_at,updated_at,twitch_link_verified_at) VALUES('twitchviewer','former','other','Old PMC',1,1,1)",
@@ -4312,7 +4306,17 @@ it.each(["new", "retired", "conflict"])(
       { id: "requester" },
       { access_token: "twitch-token" },
       { data: [{ id: "stable-twitch", login: "twitchviewer" }] },
-      { data: scenario === "retired" ? [{ id: "stable-twitch", login: "twitchviewer" }] : [] },
+      {
+        data:
+          scenario === "occupied"
+            ? [
+                { id: "stable-twitch", login: "twitchviewer" },
+                { id: "former", login: "occupied" },
+              ]
+            : scenario === "retired"
+              ? [{ id: "stable-twitch", login: "twitchviewer" }]
+              : [],
+      },
     ];
     const requests: Request[] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
@@ -4327,12 +4331,14 @@ it.each(["new", "retired", "conflict"])(
     expect((await get(callback(start), cookie)).status).toBe(400);
     const result = await get(callback(twitch), cookie);
     expect((await get(callback(twitch), cookie)).status).toBe(400);
-    if (scenario === "conflict") {
+    if (scenario === "conflict" || scenario === "occupied") {
       expect(result.status).toBe(409);
       expect(await result.text()).toContain("separate");
-      expect(await env.DB.prepare("SELECT twitch_user_id FROM user_mappings").raw()).toEqual([
-        ["former"],
-      ]);
+      expect(
+        await env.DB.prepare(
+          "SELECT twitch_user_id FROM user_mappings WHERE twitch_login='twitchviewer'",
+        ).raw(),
+      ).toEqual([["former"]]);
       return;
     }
     expect(result.status).toBe(200);
@@ -4627,53 +4633,65 @@ it.each(["Cancel request", "Complete", "Release"])(
   },
 );
 
-it("hides activity on review and restores siblings when staff close the review without waiting for cron", async () => {
-  const repo = new D1MvpRepository(env.DB);
-  for (const gameMode of ["pve", "pvp-seasonal", "pvp"] as const)
-    await repo.createRequest({
-      sourcePlatform: "twitch",
-      sourceDeliveryId: gameMode,
-      twitchUserId: "owner",
-      twitchLogin: "viewer",
-      gameMode,
-      mapId: "customs",
-      objective: "Help",
-      recipientLimit: 4,
-      observedAt: changedAt,
-    });
-  await activityInteraction("open");
-  const actor = config.discord.streamerUserId;
-  const execution = createExecutionContext();
-  await worker.fetch(
-    await signedRequest(
-      context({
-        id: "review",
-        type: 3,
-        channel_id: config.discord.staffChannelId,
-        member: { user: { id: actor, username: "Streamer" }, roles: [] },
-        data: { custom_id: "board:v7:review", values: ["1"] },
-      }),
-    ),
-    testEnvironment,
-    execution,
-  );
-  await waitOnExecutionContext(execution);
-  const edits = () =>
-    outbound.filter((c) => c.method === "PATCH" && c.url.includes("/messages/message-"));
-  expect(edits()).toHaveLength(3);
-  expect(JSON.stringify(edits())).not.toContain("Take");
-  const message = (await repo.getRaid(1))?.staffMessageId;
-  expect(message).toBeTruthy();
-  expect(outbound.some((c) => c.method === "DELETE" && c.url.endsWith("/" + message))).toBe(false);
-  const closed = await activityInteraction("close", "raid:v4:cancel:1", actor, message);
-  expect(await closed.json()).toMatchObject({ type: 5 });
-  expect((await repo.getRaid(1))?.staffMessageId).toBeUndefined();
-  expect(edits()).toHaveLength(5);
-  for (const id of [2, 3])
-    expect(
-      JSON.stringify(edits().findLast((c) => c.url.endsWith("/message-" + id))?.body),
-    ).toContain("Take");
-});
+it.each([200, 500])(
+  "hides activity on review and refreshes siblings without waiting for cron (post %i)",
+  async (status) => {
+    const repo = new D1MvpRepository(env.DB);
+    for (const gameMode of ["pve", "pvp-seasonal", "pvp"] as const)
+      await repo.createRequest({
+        sourcePlatform: "twitch",
+        sourceDeliveryId: gameMode,
+        twitchUserId: "owner",
+        twitchLogin: "viewer",
+        gameMode,
+        mapId: "customs",
+        objective: "Help",
+        recipientLimit: 4,
+        observedAt: changedAt,
+      });
+    await activityInteraction("open");
+    createResponseStatus = status;
+    const actor = config.discord.streamerUserId;
+    const execution = createExecutionContext();
+    await worker.fetch(
+      await signedRequest(
+        context({
+          id: "review",
+          type: 3,
+          channel_id: config.discord.staffChannelId,
+          member: { user: { id: actor, username: "Streamer" }, roles: [] },
+          data: { custom_id: "board:v7:review", values: ["1"] },
+        }),
+      ),
+      testEnvironment,
+      execution,
+    );
+    await waitOnExecutionContext(execution);
+    const edits = () =>
+      outbound.filter((c) => c.method === "PATCH" && c.url.includes("/messages/message-"));
+    if (status === 500) {
+      expect((await repo.getRaid(1))?.staffMessageId).toBeUndefined();
+      expect(edits()).toHaveLength(1);
+      expect(JSON.stringify(edits())).not.toContain("Take");
+      return;
+    }
+    expect(edits()).toHaveLength(3);
+    expect(JSON.stringify(edits())).not.toContain("Take");
+    const message = (await repo.getRaid(1))?.staffMessageId;
+    expect(message).toBeTruthy();
+    expect(outbound.some((c) => c.method === "DELETE" && c.url.endsWith("/" + message))).toBe(
+      false,
+    );
+    const closed = await activityInteraction("close", "raid:v4:cancel:1", actor, message);
+    expect(await closed.json()).toMatchObject({ type: 5 });
+    expect((await repo.getRaid(1))?.staffMessageId).toBeUndefined();
+    expect(edits()).toHaveLength(5);
+    for (const id of [2, 3])
+      expect(
+        JSON.stringify(edits().findLast((c) => c.url.endsWith("/message-" + id))?.body),
+      ).toContain("Take");
+  },
+);
 
 it("drains a Seasonal refresh that was already publishing when PvE was taken", async () => {
   const repo = new D1MvpRepository(env.DB);
@@ -4845,7 +4863,7 @@ it("distinguishes idle requests and displays their age only on the private staff
   await createRepositoryRequest(repo, 2);
   await env.DB.exec("DELETE FROM recent_activity");
   await activityInteraction("idle");
-  expect(JSON.stringify(outbound)).toContain("0 available · 2 open");
+  expect(JSON.stringify(outbound)).toContain("2 open sherpa requests · 0 ready to take");
   expect(JSON.stringify(outbound)).toContain(
     "No activity detected from available requesters in the last hour.",
   );
@@ -4854,7 +4872,8 @@ it("distinguishes idle requests and displays their age only on the private staff
     type: 4,
     data: { flags: 32832, allowed_mentions: { parse: [] } },
   });
-  expect(JSON.stringify(volunteer)).toContain("Requested <t:");
+  expect(JSON.stringify(volunteer)).toContain(":R> · Last active N/A");
+  expect(JSON.stringify(volunteer)).not.toContain("Requested <t:");
   expect(JSON.stringify(volunteer)).toContain("Last active N/A");
   expect(JSON.stringify(volunteer)).not.toContain("Remove");
   expect(JSON.stringify(await staffRequests("viewer", undefined, "viewer"))).not.toContain(
@@ -5043,6 +5062,17 @@ it("fits ten escaped goals, pages both ways, and lets activity change during con
   await env.DB.prepare("UPDATE help_requests SET objective=?,notes='private'")
     .bind("*".repeat(150))
     .run();
+  await activityInteraction("open");
+  const board = JSON.stringify(
+    outbound.find((c) => c.method === "POST" && JSON.stringify(c.body).includes("PvE"))?.body,
+  );
+  expect(board.match(/Last active/g)).toHaveLength(10);
+  expect(
+    Array.from(
+      board.matchAll(/"content":("(?:[^"\\]|\\.)*")/g),
+      (match) => JSON.parse(match[1] ?? '""') as string,
+    ).join("").length,
+  ).toBeLessThanOrEqual(4000);
   const first = await staffRequests("long");
   const body = JSON.stringify(first);
   expect(body).not.toContain("private");

@@ -31,6 +31,10 @@ If you request the same mode and map again, the bot keeps your original goal and
 
 Use `/activity` in the private staff channel. The messages and links show **PvE**, **PvP Seasonal**, then **PvP**. Use this command again to get current links after an upgrade or a message replacement. Each map has a separate heading. A full page shows eight to ten requests. More maps leave less space for requests. **Previous** and **Next** change the page for all staff. **Refresh** returns to the first page. Automatic edits keep your place.
 
+**Open sherpa requests** counts all open bookings for this mode, including idle and assigned requests. **Ready to take** counts bookings that a sherpa can take because the requester is free and was active in the last hour. Both counts include all pages. One person can have more than one booking.
+
+The first time on each row shows the age of the booking. **Last active** shows the last activity the bot recorded for the requester.
+
 The bot looks for activity in the last 60 minutes. A booking, a chat message, `/queue` or `/cancel` counts as activity. When you confirm a cancellation, the bot updates the activity time for your remaining requests. This does not guarantee that the viewer can join.
 
 The bot automatically checks server channels and active threads where it can read messages. This includes private channels that the bot can read. Use Discord permissions to control access. Every minute, the bot checks up to 18 channels. It rotates through larger lists. It reads up to 100 recent messages per channel and can miss messages in a busy channel. The list also uses Twitch chat. A verified link combines both sources.
@@ -52,7 +56,7 @@ The totals on each activity list include all pages for that mode. **Available** 
 
 Use `/requests` in the staff channel. Select a mode or use the default, PvE. Only you see the reply. The list shows all open requests, including idle, reserved and assigned requests. Each page shows up to ten requests, oldest first. **Busy elsewhere** means the person has another request in review or in progress. **Previous** and **Next** change only your page. **Refresh** starts at the first page.
 
-**Requested** shows the age of the booking. **Last active** shows the last activity the bot recorded, even after one hour. **N/A** means the bot has no record. Older versions deleted records after one hour. The next activity replaces **N/A**. The streamer decides when a request is too old.
+The first time on each row shows the age of the booking. **Last active** shows the last activity the bot recorded, even after one hour. **N/A** means the bot has no record. Older versions deleted records after one hour. The next activity replaces **N/A**. The streamer decides when a request is too old.
 
 **Warning** Removal cancels one request for everyone, even during a raid. If you remove the last member, the bot closes the raid without credit. The bot sends no notification to the requester.
 

@@ -3,7 +3,7 @@ import type {
   StaffUserDirectoryEntry,
   StaffUserDirectoryPage,
 } from "../../domain/staff-user-directory";
-import { directoryKey } from "../../domain/user-identity";
+import { directoryKey, twitchName } from "../../domain/user-identity";
 
 export const DISCORD_STAFF_STATS_COMMAND = "stats";
 export const DISCORD_STAFF_USERS_COMMAND = "users";
@@ -130,9 +130,7 @@ function directoryEntry(entry: StaffUserDirectoryEntry): string {
       ? "Missing"
       : entry.inGameName.replaceAll(/([\\`*_~|>])/g, markdownEscapeReplacement);
   return [
-    entry.twitchLogin.startsWith("retired-")
-      ? "Twitch: Retired account"
-      : `Twitch: @${entry.twitchLogin} (${entry.twitchIdentityObserved ? "ID observed" : "ID not observed"})`,
+    `Twitch: ${twitchName(entry.twitchLogin, "@")} (${entry.twitchIdentityObserved ? "ID observed" : "ID not observed"})`,
     `Discord: ${discordIdentity}`,
     `EFT: ${inGameName}`,
   ].join("\n");
@@ -143,7 +141,7 @@ export function renderUserDirectory(page: StaffUserDirectoryPage): StaffInsights
   const last = page.entries.at(-1)?.twitchLogin;
 
   const fields = page.entries.map((entry) => ({
-    name: `@${entry.twitchLogin}`,
+    name: twitchName(entry.twitchLogin, "@"),
     value: directoryEntry(entry),
   }));
   if (fields.length === 0) fields.push({ name: "No users", value: "No user records exist yet." });
@@ -175,7 +173,7 @@ export function renderUserDirectory(page: StaffUserDirectoryPage): StaffInsights
           min_values: 1,
           max_values: 1,
           options: page.entries.map((entry) => ({
-            label: "@" + entry.twitchLogin,
+            label: twitchName(entry.twitchLogin, "@"),
             value: entry.twitchLogin,
           })),
         },
@@ -227,7 +225,7 @@ export function renderUserDetail(
   return {
     embeds: [
       {
-        title: `User @${entry.twitchLogin}`,
+        title: `User ${twitchName(entry.twitchLogin, "@")}`,
         description: "Viewers can connect their accounts with `/link-twitch`.",
         fields: [{ name: "Identity", value: directoryEntry(entry) }],
       },

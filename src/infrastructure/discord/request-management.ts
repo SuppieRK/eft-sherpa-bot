@@ -1,8 +1,16 @@
 import { gameModeCode, parseGameMode } from "../../domain/game-mode";
 import { resolveTarkovMap } from "../../domain/maps/catalog";
+import { twitchName } from "../../domain/user-identity";
 import type { DiscordInteractionDependencies } from "../../index";
 import { refreshAfterRequestChange } from "./activity-actions";
-import { type ActivityRow, button, modeTitle, requestDetails, safeText } from "./activity-board";
+import {
+  type ActivityRow,
+  button,
+  modeTitle,
+  requestDetails,
+  requestTimes,
+  safeText,
+} from "./activity-board";
 import type {
   DiscordApplicationCommandInteraction,
   DiscordMessageComponentInteraction,
@@ -36,8 +44,7 @@ function describe(row: ReviewRow) {
     ? "With <@" + row.leader + ">"
     : ["", "", "In raid", "In review", "Reserved", "Busy elsewhere"][row.status];
   const status = label ? " · " + label : "";
-  const relative = (ms: number) => "<t:" + Math.floor(ms / 1000) + ":R>";
-  return `**${safeText(row.twitch_login, 48)}** · ${contact} · **${resolveTarkovMap(row.map_id)?.name ?? "Unknown map"}**${status}\n${safeText(row.objective, 150)}\nRequested ${relative(row.created_at)} · Last active ${row.active === null ? "N/A" : relative(row.active)}`;
+  return `**${safeText(twitchName(row.twitch_login), 48)}** · ${contact} · **${resolveTarkovMap(row.map_id)?.name ?? "Unknown map"}**${status}\n${safeText(row.objective, 150)}\n${requestTimes(row)}`;
 }
 
 type Cursor = { direction: "at" | "prev" | "next" | "first"; time: number; id: number };

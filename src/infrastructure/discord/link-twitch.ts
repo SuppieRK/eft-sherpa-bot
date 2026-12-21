@@ -1,5 +1,5 @@
 import type { CommunityConfig } from "../../config/community";
-import { StableTwitchIdentityConflictError } from "../../domain/sherpa-repository";
+import { isTwitchIdentityConflict } from "../../domain/sherpa-repository";
 import { normalizeTwitchLogin } from "../../domain/user-identity";
 import { D1IdentityTransitions } from "../cloudflare/d1-identity-transitions";
 import type { CloudflareEnvironment } from "../cloudflare/environment";
@@ -173,10 +173,7 @@ function redirectToProvider(
 }
 
 function verificationFailure(error: unknown) {
-  if (
-    error instanceof StableTwitchIdentityConflictError ||
-    (error instanceof Error && error.message.includes("identity_changed"))
-  )
+  if (isTwitchIdentityConflict(error))
     return outcome(
       "Twitch could not confirm the name change. The accounts are still separate. Check your Twitch login before connecting again.",
       409,

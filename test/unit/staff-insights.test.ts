@@ -51,6 +51,16 @@ describe("staff insights Discord presentation", () => {
     expect(parseUserDirectoryAction("users:v1:next:BAD-NAME")).toBeUndefined();
   });
 
+  it("keeps retired keys out of visible labels and headings", () => {
+    const entry = { twitchLogin: "retired-0123456789abcdef", twitchIdentityObserved: true };
+    const directory = renderUserDirectory({ entries: [entry], hasPrevious: false, hasNext: false });
+    expect(JSON.stringify(directory.embeds)).not.toContain(entry.twitchLogin);
+    expect(JSON.stringify(directory.components)).toContain('"label":"Retired account"');
+    expect(JSON.stringify(renderUserDetail(entry, entry.twitchLogin).embeds)).not.toContain(
+      entry.twitchLogin,
+    );
+  });
+
   it("shows only missing-detail controls and a bounded EFT modal", () => {
     const detail = renderUserDetail(
       { twitchLogin: "viewer", twitchIdentityObserved: false },

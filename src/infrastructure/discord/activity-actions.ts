@@ -1,4 +1,5 @@
 import { resolveTarkovMap } from "../../domain/maps/catalog";
+import { isRetiredLogin, twitchName } from "../../domain/user-identity";
 import type { DiscordInteractionDependencies } from "../../index";
 import { recordActivity } from "../cloudflare/activity";
 import { sendTwitchChatMessage } from "../twitch/twitch-api";
@@ -183,8 +184,8 @@ export async function activityAction(
     return privateReply(stale);
   const actor = interaction.discordUserId;
   const streamer = actor === communityConfig.discord.streamerUserId;
-  if (row.twitch_login.startsWith("retired-")) {
-    row.twitch_login = "Retired account";
+  if (isRetiredLogin(row.twitch_login)) {
+    row.twitch_login = twitchName(row.twitch_login);
     if (!row.contact && (verb === "take" || verb === "ping"))
       return privateReply("This Twitch account is retired. Use /requests to review the booking.");
   }

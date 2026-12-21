@@ -55,6 +55,15 @@ export class StableTwitchIdentityConflictError extends RepositoryInvariantError 
   override readonly name = "StableTwitchIdentityConflictError";
 }
 
+export function isTwitchIdentityConflict(error: unknown) {
+  return (
+    error instanceof StableTwitchIdentityConflictError ||
+    (error instanceof Error &&
+      (error.message.includes("identity_changed") ||
+        error.message.includes("stable Twitch identity conflict")))
+  );
+}
+
 export class DiscordIdentityConflictError extends RepositoryInvariantError {
   override readonly name = "DiscordIdentityConflictError";
 }

@@ -516,7 +516,12 @@ describe("Twitch private-pilot commands", () => {
         recipientLimit: 4,
       });
       await env.DB.exec("UPDATE user_mappings SET twitch_link_verified_at=1000");
+      await env.DB.exec(
+        "UPDATE activity_board_messages SET version=1,rendered=1,message_id='old' WHERE game_mode=2",
+      );
       const calls = vi.spyOn(globalThis, "fetch").mockImplementation((url) => {
+        if (typeof url === "string" && url.endsWith("/messages/old"))
+          return Promise.resolve(Response.json({ id: "old" }));
         if (typeof url === "string" && url.includes("/users?"))
           return Promise.resolve(
             Response.json({
@@ -545,9 +550,44 @@ describe("Twitch private-pilot commands", () => {
       expect((await repo.getRaid(1))?.members.map((m) => m.twitchLogin)).toEqual(
         command === "!queue" ? ["renamed"] : ["renamed", "viewer"],
       );
-      expect(calls).toHaveBeenCalledTimes(2);
+      expect(
+        calls.mock.calls.find(
+          ([url]) => typeof url === "string" && url.endsWith("/messages/old"),
+        )?.[1]?.body,
+      ).toContain("renamed");
     },
   );
+
+  it("replies without displacing a third owner when the former login is occupied", async () => {
+    await env.DB.exec(
+      "INSERT INTO user_mappings(twitch_login,twitch_user_id,created_at,updated_at) VALUES('viewer','former',1,1),('occupied','third',1,1)",
+    );
+    const calls = vi.spyOn(globalThis, "fetch").mockImplementation((url) =>
+      Promise.resolve(
+        Response.json({
+          data:
+            typeof url === "string" && url.includes("/users?")
+              ? [
+                  { id: "former", login: "occupied" },
+                  { id: "twitch-viewer", login: "viewer" },
+                ]
+              : [{ is_sent: true, message_id: "sent" }],
+        }),
+      ),
+    );
+    const context = createExecutionContext();
+    await worker.fetch(await eventSubRequest("!queue", "occupied"), testEnvironment, context);
+    await waitOnExecutionContext(context);
+    expect(calls.mock.calls.at(-1)?.[1]?.body).toContain("kept separate");
+    expect(
+      await env.DB.prepare(
+        "SELECT twitch_login,twitch_user_id FROM user_mappings ORDER BY twitch_login",
+      ).raw(),
+    ).toEqual([
+      ["occupied", "third"],
+      ["viewer", "former"],
+    ]);
+  });
 
   it("keeps a retired account's booking separate and unreachable by the recycled Twitch name", async () => {
     const repo = new D1MvpRepository(env.DB);

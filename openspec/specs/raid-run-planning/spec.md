@@ -576,7 +576,7 @@ The activity workflow SHALL share bookings with conventional grouping. The rules
 
 #### Scenario: One activity message fails to update after Take
 - **WHEN** Discord temporarily rejects one mode's message edit
-- **THEN** the Worker retries only that edit once if the delay and request timeout fit the lease and the delay is at most five seconds
+- **THEN** the Worker retries only the failed edit if the delay and request timeout fit the lease. It retries once for transient errors or up to twice for rate limits. It uses the Retry-After header or retry_after response field for rate limits.
 - **AND** the Worker respects Discord's rate limit and leaves unsuccessful updates pending for the scheduled check
 - **AND** an old button cannot create a competing assignment
 
@@ -588,7 +588,7 @@ The activity workflow SHALL share bookings with conventional grouping. The rules
 
 ### Requirement: Activity counts by mode
 
-Each mode SHALL show available and open request counts across all pages. Open includes protected and idle bookings. Available excludes assignments, their siblings and conventional reservations. Manage rows remain visible.
+Each mode SHALL show available and open request counts across all pages. Open includes protected and idle bookings. Available excludes assignments, their siblings and conventional reservations. Manage rows remain visible. Label the counts as open sherpa requests and ready to take, with the one-hour activity window. Each row on both lists shows relative booking time followed by Last active and the last known relative activity time or N/A. Activity refreshes assigned rows too.
 
 #### Scenario: Activity counts by mode
 

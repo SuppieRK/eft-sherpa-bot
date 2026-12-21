@@ -5,11 +5,9 @@ import {
 } from "./config/community";
 import { formatModeMap, parseGameMode } from "./domain/game-mode";
 import { resolveTarkovMap } from "./domain/maps/catalog";
-import {
-  DiscordIdentityConflictError,
-  StableTwitchIdentityConflictError,
-} from "./domain/sherpa-repository";
+import { DiscordIdentityConflictError, isTwitchIdentityConflict } from "./domain/sherpa-repository";
 import { isStaffBoardMember } from "./domain/staff-board";
+import { twitchName } from "./domain/user-identity";
 import { recordActivity, sweepActivity } from "./infrastructure/cloudflare/activity";
 import {
   D1MvpRepository,
@@ -342,7 +340,7 @@ async function resetLink(
       .first<number>("stamp");
     if (profile === null) return discordEphemeralMessage("Open /users again.");
     return discordEphemeralMessage(
-      `Reset Twitch @${login} for <@${actor}>? Existing requests will stay open.`,
+      `Reset Twitch ${twitchName(login, "@")} for <@${actor}>? Existing requests will stay open.`,
       [
         {
           type: 1,
@@ -824,7 +822,7 @@ async function buildClaimedTwitchCommandResult(input: {
       input.communityConfig,
     );
   } catch (error) {
-    if (error instanceof StableTwitchIdentityConflictError) {
+    if (isTwitchIdentityConflict(error)) {
       return {
         replyText:
           "I could not verify that Twitch login. Your accounts were kept separate. Try again after Twitch confirms the name change.",
@@ -893,10 +891,13 @@ async function handleTwitchEventSub(
   }
   const command = prepared.command;
   const observedAt = new Date(verification.headers.messageTimestamp);
-  const repository = new D1MvpRepository(
-    environment.DB,
-    resolveReusedLogin(environment, communityConfig.twitch.clientId),
-  );
+  const resolveLogin = resolveReusedLogin(environment, communityConfig.twitch.clientId);
+  let recycledLogin = false;
+  const repository = new D1MvpRepository(environment.DB, async (...args) => {
+    const login = await resolveLogin(...args);
+    recycledLogin = login !== undefined;
+    return login;
+  });
   const commandClaim = await repository.claimTwitchCommand({
     deliveryId: verification.headers.messageId,
     eventType: `command:${command.name}`,
@@ -945,7 +946,7 @@ async function handleTwitchEventSub(
       delivery,
     });
   });
-  if (commandResult.boardChanged) {
+  if (commandResult.boardChanged || recycledLogin) {
     context.waitUntilTask("twitch.activity_board", (background) =>
       publishActivity(background, communityConfig),
     );

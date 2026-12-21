@@ -1,6 +1,7 @@
 import type { CommunityConfig } from "../../config/community";
 import { gameModeFromCode, gameModeLabel } from "../../domain/game-mode";
 import { resolveTarkovMap } from "../../domain/maps/catalog";
+import { isRetiredLogin, twitchName } from "../../domain/user-identity";
 import { logDiagnostic } from "../cloudflare/diagnostics";
 import type { CloudflareEnvironment } from "../cloudflare/environment";
 import type { DiscordApplicationCommandInteraction } from "./interactions";
@@ -45,9 +46,14 @@ export function modeTitle(mode: number) {
   return gameModeLabel(gameModeFromCode(mode) ?? "pve");
 }
 
+export function requestTimes(row: ActivityRow) {
+  const relative = (ms: number) => "<t:" + Math.floor(ms / 1000) + ":R>";
+  return `${relative(row.created_at)} · Last active ${row.active === null ? "N/A" : relative(row.active)}`;
+}
+
 function activityTitle(board: Board, empty: boolean) {
   const { game_mode: mode, available_count, open_count, protected_count } = board;
-  let title = `## ${modeTitle(mode)}\n${available_count} available · ${open_count} open`;
+  let title = `## ${modeTitle(mode)}\n${open_count} open sherpa ${open_count === 1 ? "request" : "requests"} · ${available_count} ready to take (requester active in the last hour)`;
   if (empty) {
     if (!open_count) title += "\nNo open requests.";
     else if (protected_count === open_count)
@@ -66,12 +72,10 @@ function render(board: Board, rows: ActivityRow[], previousPage: boolean, nextPa
         content: `### ${resolveTarkovMap(row.map_id)?.name ?? "Unknown map"}`,
       });
     }
-    const retired = row.twitch_login.startsWith("retired-");
+    const retired = isRetiredLogin(row.twitch_login);
     const contact = row.contact ? ` · <@${row.contact}>` : " · Twitch only";
-    const status = row.leader
-      ? `With <@${row.leader}>`
-      : `<t:${Math.floor((row.active ?? row.created_at) / 1000)}:R>`;
-    const content = `**${retired ? "Retired account" : safeText(row.twitch_login, 55)}**${contact} · ${status}\n${safeText(row.objective, 155)}`;
+    const status = row.leader ? ` · With <@${row.leader}>` : "";
+    const content = `**${safeText(twitchName(row.twitch_login), 55)}**${contact}${status}\n${safeText(row.objective, 155)}\n${requestTimes(row)}`;
     sections.push({
       type: 9,
       components: [{ type: 10, content }],
