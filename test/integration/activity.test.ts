@@ -5,9 +5,10 @@ import { D1MvpRepository } from "../../src/infrastructure/cloudflare/d1-mvp-repo
 import { testCommunityConfig } from "../fixtures/community";
 
 beforeEach(() => {
-  vi.spyOn(globalThis, "fetch").mockImplementation((url) =>
-    Promise.resolve(Response.json(String(url).endsWith("/threads/active") ? { threads: [] } : [])),
-  );
+  vi.spyOn(globalThis, "fetch").mockImplementation((url) => {
+    const path = new URL(url instanceof Request ? url.url : url).pathname;
+    return Promise.resolve(Response.json(path.endsWith("/threads/active") ? { threads: [] } : []));
+  });
 });
 afterEach(() => vi.restoreAllMocks());
 
