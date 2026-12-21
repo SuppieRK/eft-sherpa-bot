@@ -43,7 +43,7 @@ assert.throws(() => workerOrigin({ ...environment, WORKER_BASE_URL: "https://exa
   for (const name of ["DISCORD_CLIENT_SECRET", "TWITCH_CLIENT_SECRET"]) {
     assert.throws(
       () => workerSecrets({ ...secretEnvironment, [name]: "" }),
-      new RegExp("Missing Worker secret: " + name),
+      new RegExp(`Missing Worker secret: ${name}`),
     );
   }
   assert.throws(

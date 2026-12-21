@@ -207,7 +207,7 @@ function mockSweep() {
       timestamp,
       author: {
         id: String(100 + i),
-        username: "viewer-" + i,
+        username: `viewer-${i}`,
         bot: false,
         global_name: "Player",
         avatar: null,
@@ -274,8 +274,8 @@ async function replaySweeps() {
   try {
     for (let i = 0; i < count; i++) {
       // Run one cron invocation at a time for the CPU profile.
-      const response = await fetch(DEFAULT_BASE_URL + "/cdn-cgi/local/scheduled?format=json");
-      if (!response.ok) throw new Error("Scheduled replay failed with " + response.status);
+      const response = await fetch(`${DEFAULT_BASE_URL}/cdn-cgi/local/scheduled?format=json`);
+      if (!response.ok) throw new Error(`Scheduled replay failed with ${response.status}`);
       await response.text();
     }
     if (sweep.reads() !== channelCount * count)

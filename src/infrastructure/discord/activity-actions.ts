@@ -76,7 +76,7 @@ function showPanel({ interaction, row, title, streamer, control }: Panel, back: 
     details,
     manageButtons(
       control,
-      control("ping") + ":send:" + interaction.interactionId,
+      `${control("ping")}:send:${interaction.interactionId}`,
       !row.contact && !streamer,
     ),
     back,
@@ -84,15 +84,11 @@ function showPanel({ interaction, row, title, streamer, control }: Panel, back: 
 }
 
 function confirmAction({ row, title, control }: Panel, verb: string, panel?: string) {
+  const panelSuffix = panel ? `:${panel}` : "";
   return privateReply(
     `${title}\nConfirm ${verb} for <@${row.leader}>?`,
     [
-      button(
-        "Confirm",
-        control(verb) + ":confirm" + (panel ? ":" + panel : ""),
-        false,
-        verb === "cancel" ? 4 : 1,
-      ),
+      button("Confirm", `${control(verb)}:confirm${panelSuffix}`, false, verb === "cancel" ? 4 : 1),
       button("Back", control("back")),
     ],
     true,
@@ -110,7 +106,7 @@ async function pingRequester(
       (platform,delivery_id,event_type,received_at,discord_mutation_status)
       SELECT 0,?,'activity:ping',?,1 FROM help_requests r WHERE r.id=? AND r.state=1 AND r.action_revision=?
         AND r.taken_by_discord_user_id=? AND (SELECT user_id FROM open_request_sources WHERE request_id=r.id AND platform=0 LIMIT 1) IS ?`)
-    .bind("ping:" + panel, changedAt.getTime(), requestId, revision, row.leader, row.contact)
+    .bind(`ping:${panel}`, changedAt.getTime(), requestId, revision, row.leader, row.contact)
     .run();
   if (!consumed.meta.changes)
     return privateReply("This Ping was already sent or the request changed.");
@@ -118,7 +114,7 @@ async function pingRequester(
     const leader = `<@${row.leader}>`;
     const map = resolveTarkovMap(row.map_id)?.name ?? "raid";
     const call = `Your sherpa ${leader} is ready for ${map}.`;
-    const contact = row.contact ? "<@" + row.contact + ">" : safeText(row.twitch_login, 55);
+    const contact = row.contact ? `<@${row.contact}>` : safeText(row.twitch_login, 55);
     const discord = createDiscordMessage(background, communityConfig.discord.requestChannelId, {
       content: `${contact} · ${call}`,
       allowed_mentions: { parse: [], users: row.contact ? [row.contact] : [] },
@@ -239,7 +235,7 @@ async function saveAssignment(
   const stale = staleAssignment;
   const { requestId, revision } = details;
   const result = await executeDiscordMutation(
-    { ...dependencies, deliveryId: interaction.interactionId, eventType: "activity:" + verb },
+    { ...dependencies, deliveryId: interaction.interactionId, eventType: `activity:${verb}` },
     () =>
       repository.changeAssignment({
         action: verb,
@@ -260,7 +256,7 @@ async function saveAssignment(
   refreshAfterRequestChange(dependencies);
   if (verb === "take") return Response.json({ type: 6 });
   const label = { complete: "Completed", release: "Released", cancel: "Canceled" }[verb];
-  return privateReply(title + " · " + label, [], true);
+  return privateReply(`${title} · ${label}`, [], true);
 }
 
 export function observeViewerCommand(
@@ -296,8 +292,8 @@ function withdrawalPage(results: Withdrawal[], start: number, update: boolean) {
     components.push({
       type: 1,
       components: [
-        button("Previous", "withdraw:page:" + Math.max(0, start - 10), !start),
-        button("Next", "withdraw:page:" + (start + 10), start + 10 >= results.length),
+        button("Previous", `withdraw:page:${Math.max(0, start - 10)}`, !start),
+        button("Next", `withdraw:page:${start + 10}`, start + 10 >= results.length),
       ],
     });
   return Response.json({

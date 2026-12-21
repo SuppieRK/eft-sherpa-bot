@@ -155,6 +155,7 @@ async function sendRaidCalls(
   };
   const sendTwitch = async (): Promise<void> => {
     if (raid.twitchCallStatus !== "pending") return;
+    const recipients = twitchMentions ? `: ${twitchMentions}` : "";
     const outcome = await sendTwitchChatMessage(
       environment,
       {
@@ -164,7 +165,7 @@ async function sendRaidCalls(
       {
         broadcasterId: communityConfig.twitch.broadcasterUserId,
         message: appendRaidBringSuffix(
-          `Starting ${raidName}${twitchMentions ? ": " + twitchMentions : ""}. Check Discord for details.`,
+          `Starting ${raidName}${recipients}. Check Discord for details.`,
           resolvedMap,
         ),
       },

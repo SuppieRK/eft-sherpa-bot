@@ -32,8 +32,7 @@ interface RequestFormIssue {
 }
 
 export type RequestFormValidation =
-  | { valid: true; value: ValidatedRequestForm }
-  | { valid: false; issues: RequestFormIssue[] };
+  { valid: true; value: ValidatedRequestForm } | { valid: false; issues: RequestFormIssue[] };
 
 const requestTransitions: Readonly<Record<RequestState, readonly RequestState[]>> = {
   waiting: ["planned", "canceled"],

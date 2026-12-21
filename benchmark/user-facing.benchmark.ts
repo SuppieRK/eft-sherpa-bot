@@ -424,7 +424,7 @@ function operationDefinitions(input: {
         await env.DB.prepare("UPDATE help_requests SET board_visible=1 WHERE id<=10").run();
         return {
           request: await command({
-            id: OPERATION_PREFIX + "activity-" + sample,
+            id: `${OPERATION_PREFIX}activity-${sample}`,
             name: "activity",
             staff: true,
             userId: streamerId,
@@ -453,8 +453,8 @@ function operationDefinitions(input: {
         ).first<number>("created_at");
         return {
           request: await component({
-            id: OPERATION_PREFIX + "requests-" + sample,
-            customId: "requests:2:next:" + time + ":" + anchor,
+            id: `${OPERATION_PREFIX}requests-${sample}`,
+            customId: `requests:2:next:${time}:${anchor}`,
           }),
           async verify(response) {
             const text = await responseText(response);
@@ -483,8 +483,8 @@ function operationDefinitions(input: {
         });
         return {
           request: await component({
-            id: OPERATION_PREFIX + "remove-" + sample,
-            customId: "requests:2:remove:0:0:" + raid.requestIds[0] + ":0:0",
+            id: `${OPERATION_PREFIX}remove-${sample}`,
+            customId: `requests:2:remove:0:0:${raid.requestIds[0]}:0:0`,
           }),
           async verify(response) {
             expect(await responseText(response)).toContain("Request removed.");
@@ -510,8 +510,8 @@ function operationDefinitions(input: {
         ).run();
         return {
           request: await component({
-            id: OPERATION_PREFIX + "take-" + sample,
-            customId: "activity:take:" + id + ":0",
+            id: `${OPERATION_PREFIX}take-${sample}`,
+            customId: `activity:take:${id}:0`,
             messageId: "activity",
           }),
           async verify(response) {
@@ -532,10 +532,10 @@ function operationDefinitions(input: {
       label: "Discord /cancel confirmation for a verified owner",
       async prepare(seed, sample) {
         // The last group can be frozen at some scales. Use a full automatic group at every scale.
-        const userId = "bench-discord-" + (seed.scale - 3);
+        const userId = `bench-discord-${seed.scale - 3}`;
         return {
           request: await command({
-            id: OPERATION_PREFIX + "cancel-" + sample,
+            id: `${OPERATION_PREFIX}cancel-${sample}`,
             name: "cancel",
             userId,
           }),
@@ -559,7 +559,7 @@ function operationDefinitions(input: {
         return {
           request: await twitch({
             text: "hello",
-            deliveryId: OPERATION_PREFIX + "chat-" + sample,
+            deliveryId: `${OPERATION_PREFIX}chat-${sample}`,
             twitchUserId: "bench-twitch-1",
             twitchLogin: "bench_000001",
           }),

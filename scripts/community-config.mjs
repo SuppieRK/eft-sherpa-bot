@@ -95,7 +95,7 @@ export function requireCommunityConfig(environment = process.env) {
 
 export function workerOrigin(environment = process.env) {
   const origin = new URL(text(environment, "WORKER_BASE_URL"));
-  if (origin.protocol !== "https:" || origin.href !== origin.origin + "/")
+  if (origin.protocol !== "https:" || origin.href !== `${origin.origin}/`)
     throw new Error("WORKER_BASE_URL must be an HTTPS origin");
   return origin.origin;
 }

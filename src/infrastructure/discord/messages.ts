@@ -187,10 +187,10 @@ export async function discoverActivityChannels(
   type Channel = { id: string; type: number; last_message_id?: string | null };
   const base = `/guilds/${guildId}`;
   const [channels, active] = await Promise.allSettled([
-    discordFetch(environment, base + "/channels", { method: "GET" }).then((response) =>
+    discordFetch(environment, `${base}/channels`, { method: "GET" }).then((response) =>
       response.json<Channel[]>(),
     ),
-    discordFetch(environment, base + "/threads/active", { method: "GET" }).then((response) =>
+    discordFetch(environment, `${base}/threads/active`, { method: "GET" }).then((response) =>
       response.json<{ threads: Channel[] }>(),
     ),
   ]);

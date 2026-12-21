@@ -14,9 +14,9 @@ export function resolveReusedLogin(environment: CloudflareEnvironment, clientId:
       ["id", owner],
       ["id", former],
     ]);
-    const response = await fetch(environment.TWITCH_API_BASE_URL + "/users?" + ids, {
+    const response = await fetch(`${environment.TWITCH_API_BASE_URL}/users?${ids.toString()}`, {
       headers: {
-        Authorization: "Bearer " + requireEnvironmentValue(environment, "TWITCH_APP_ACCESS_TOKEN"),
+        Authorization: `Bearer ${requireEnvironmentValue(environment, "TWITCH_APP_ACCESS_TOKEN")}`,
         "Client-Id": clientId,
       },
       redirect: "manual",

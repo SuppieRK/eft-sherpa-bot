@@ -531,7 +531,7 @@ function pullSourceIdSql(
 ): string {
   const selectedId = selectedSource ? "?" : `(${eligiblePullSourceSql()})`;
   const previous = selectedSource
-    ? "(" + eligiblePullSourceSql("AND source.service_key < selected.service_key", true) + ")"
+    ? `(${eligiblePullSourceSql("AND source.service_key < selected.service_key", true)})`
     : "NULL";
   const navigation = neighbors
     ? `,

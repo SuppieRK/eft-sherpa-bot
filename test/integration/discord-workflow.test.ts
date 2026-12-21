@@ -1241,7 +1241,7 @@ describe("Discord progressive raid workflow", () => {
 
       expect(await response.json()).toMatchObject({ type: 7 });
       const edits = () =>
-        outbound.filter((c) => c.method === "PATCH" && c.url.endsWith("/" + detail));
+        outbound.filter((c) => c.method === "PATCH" && c.url.endsWith(`/${detail}`));
       await vi.waitFor(() => expect(edits()).toHaveLength(1));
       if (replaced)
         await env.DB.prepare("UPDATE raid_groups SET staff_message_id='replacement' WHERE id=?")
@@ -3837,13 +3837,10 @@ describe("Discord unified raid board", () => {
     const repo = await seedBoard();
     const customId = pageId(await repo.getBoardSnapshot());
     const intakeContext = createExecutionContext();
+    const intake = await signedRequest(requestModal("request-versus-page"));
     await Promise.all([
       action("page-versus-intake", customId),
-      worker.fetch(
-        await signedRequest(requestModal("request-versus-page")),
-        testEnvironment,
-        intakeContext,
-      ),
+      worker.fetch(intake, testEnvironment, intakeContext),
     ]);
     await waitOnExecutionContext(intakeContext);
     expect((await repo.getBoardSnapshot()).pageNumber).toBe(1);
@@ -3972,7 +3969,7 @@ it("activity list fences shared navigation, preserves the page on sweep and rese
     ).first<string>("message_id")) ?? "";
   const first = outbound.find((call) => JSON.stringify(call.body).includes("PvE"))?.body;
   const next = activityButton(first, "Next");
-  const latest = () => outbound.findLast((call) => call.url.endsWith("/" + boardId))?.body;
+  const latest = () => outbound.findLast((call) => call.url.endsWith(`/${boardId}`))?.body;
   await env.DB.exec(
     "UPDATE recent_activity SET last_active_at=last_active_at+1000 WHERE user_id='pull-twitch-1'",
   );
@@ -4089,7 +4086,7 @@ it("activity list takes silently and allows only the leader to manage without an
     ).first<string>("message_id")) ?? "";
   const first = outbound.find((call) => JSON.stringify(call.body).includes("PvE"))?.body;
   const take = activityButton(first, "Take");
-  const latest = () => outbound.findLast((call) => call.url.endsWith("/" + boardId))?.body;
+  const latest = () => outbound.findLast((call) => call.url.endsWith(`/${boardId}`))?.body;
   await activityInteraction("take", take, "volunteer", boardId);
   expect(outbound.filter((call) => call.method === "POST")).toHaveLength(3);
   const manage = activityButton(latest(), "Manage");
@@ -4142,7 +4139,7 @@ it("activity list sends one volunteer Ping per Manage panel and never renews act
   const first = outbound.find((call) => JSON.stringify(call.body).includes("PvE"))?.body;
   await activityInteraction("take", activityButton(first, "Take"), "volunteer", boardId);
   const manage = activityButton(
-    outbound.findLast((call) => call.url.endsWith("/" + boardId))?.body,
+    outbound.findLast((call) => call.url.endsWith(`/${boardId}`))?.body,
     "Manage",
   );
   const panel = await (await activityInteraction("manage", manage, "volunteer", boardId)).json();
@@ -4362,7 +4359,7 @@ it.each(["new", "retired", "conflict", "occupied"])(
     const cookie = start.headers.get("set-cookie")?.split(";")[0] ?? "";
     const callback = (redirect: Response) => {
       const params = new URL(redirect.headers.get("location") ?? "").searchParams;
-      return params.get("redirect_uri") + "?code=example&state=" + params.get("state");
+      return `${params.get("redirect_uri")}?code=example&state=${params.get("state")}`;
     };
     expect(start.headers.get("location")).toContain("discord.com/oauth2/authorize");
     expect(cookie).toBeTruthy();
@@ -4589,7 +4586,7 @@ it.each([200, 429, 503])(
     ).toBe(1);
     const edited = (id: string) =>
       JSON.stringify(
-        outbound.findLast((c) => c.method === "PATCH" && c.url.endsWith("/" + id))?.body ?? {},
+        outbound.findLast((c) => c.method === "PATCH" && c.url.endsWith(`/${id}`))?.body ?? {},
       );
     expect(edited("message-1")).toContain("Manage");
     expect(edited("message-2")).toContain("All requesters are currently occupied or reserved.");
@@ -4663,7 +4660,7 @@ it.each(["Cancel request", "Complete", "Release"])(
     const pvp = outbound.filter((c) => c.method === "POST")[2]?.body;
     await activityInteraction("take", activityButton(pvp, "Take"), actor, "message-3");
     const latest = (id: number) =>
-      outbound.findLast((c) => c.method === "PATCH" && c.url.endsWith("/message-" + id))?.body;
+      outbound.findLast((c) => c.method === "PATCH" && c.url.endsWith(`/message-${id}`))?.body;
     const panel = await (
       await activityInteraction("manage", activityButton(latest(3), "Manage"), actor, "message-3")
     ).json();
@@ -4744,7 +4741,7 @@ it.each([200, 500])(
     expect(JSON.stringify(edits())).not.toContain("Take");
     const message = (await repo.getRaid(1))?.staffMessageId;
     expect(message).toBeTruthy();
-    expect(outbound.some((c) => c.method === "DELETE" && c.url.endsWith("/" + message))).toBe(
+    expect(outbound.some((c) => c.method === "DELETE" && c.url.endsWith(`/${message}`))).toBe(
       false,
     );
     const closed = await activityInteraction("close", "raid:v4:cancel:1", actor, message);
@@ -4753,7 +4750,7 @@ it.each([200, 500])(
     expect(edits()).toHaveLength(5);
     for (const id of [2, 3])
       expect(
-        JSON.stringify(edits().findLast((c) => c.url.endsWith("/message-" + id))?.body),
+        JSON.stringify(edits().findLast((c) => c.url.endsWith(`/message-${id}`))?.body),
       ).toContain("Take");
   },
 );
@@ -4877,7 +4874,7 @@ it("activity list streamer Ping skips a revoked Twitch contact on a Discord book
   const actor = config.discord.streamerUserId;
   await activityInteraction("take", activityButton(first, "Take"), actor, board);
   const manage = activityButton(
-    outbound.findLast((c) => c.url.endsWith("/" + board))?.body,
+    outbound.findLast((c) => c.url.endsWith(`/${board}`))?.body,
     "Manage",
   );
   const panel = await (await activityInteraction("manage", manage, actor, board)).json();
@@ -4898,7 +4895,7 @@ it("activity list immediately publishes a new Discord booking without waiting fo
   );
   expect(await result.json()).toMatchObject({ type: 4 });
   await waitOnExecutionContext(execution);
-  const edit = outbound.find((call) => call.method === "PATCH" && call.url.endsWith("/" + board));
+  const edit = outbound.find((call) => call.method === "PATCH" && call.url.endsWith(`/${board}`));
   expect(JSON.stringify(edit?.body ?? {})).toContain("activity:take:");
 });
 
@@ -5074,8 +5071,8 @@ it("updates an active raid on streamer removal and deletes its details after the
   expect(JSON.stringify(stale)).toContain("Nothing was removed");
   expect(JSON.stringify(stale)).toContain("In raid");
   const remove = async (id: string, page: unknown) => {
-    const ask = await staffRequests("ask" + id, activityButton(page, "Remove"));
-    return staffRequests("remove" + id, activityButton(ask, "Remove"));
+    const ask = await staffRequests(`ask${id}`, activityButton(page, "Remove"));
+    return staffRequests(`remove${id}`, activityButton(ask, "Remove"));
   };
   const remaining = await remove("first", stale);
   expect(JSON.stringify(remaining)).toContain("1 open sherpa request · 1 reserved or in progress");
@@ -5105,7 +5102,7 @@ it("rejects incomplete or malformed private review controls before a removal", a
     "requests:2:prev:1:1:1",
     "requests:2:first:1:1",
   ]) {
-    const response = await staffRequests("malformed-" + control, control);
+    const response = await staffRequests(`malformed-${control}`, control);
     expect(response).toMatchObject({ type: 4, data: { content: "Open /requests again." } });
   }
   expect(await env.DB.prepare("SELECT state FROM help_requests").first("state")).toBe(1);

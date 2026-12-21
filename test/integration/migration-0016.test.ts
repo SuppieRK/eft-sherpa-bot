@@ -22,7 +22,7 @@ it("extends activity without resetting timestamps, assignments or page positions
         .prepare(`INSERT INTO help_requests(source_platform,source_delivery_id,discord_user_id,twitch_login,in_game_name,map_id,objective,state,created_at,updated_at,taken_by_discord_user_id,board_visible)
     VALUES(0,?1,?1,?1,'Player','woods','Help',1,?2,?2,?3,?4)`)
         .bind(
-          "user" + id,
+          `user${id}`,
           id === 2 ? now - 61 * 60_000 : old,
           id >= 4 ? "leader" : null,
           id >= 4 ? 1 : null,

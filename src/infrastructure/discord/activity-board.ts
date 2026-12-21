@@ -30,10 +30,10 @@ export interface ActivityRow {
 export function safeText(value: string, limit: number) {
   const escaped = value.replaceAll(/\s+/gu, " ").replaceAll(/([\\`*_~|><[\]#])/g, String.raw`\$1`);
   return escaped.length > limit
-    ? escaped
+    ? `${escaped
         .slice(0, limit - 1)
         .toWellFormed()
-        .replace(/\\$/, "") + "…"
+        .replace(/\\$/, "")}…`
     : escaped;
 }
 
@@ -48,7 +48,7 @@ export function modeTitle(mode: number) {
 export function requestHeader(row: ActivityRow) {
   const name = safeText(twitchName(row.twitch_login), 55);
   const contact = row.contact ? `**<@${row.contact}>**` : "Twitch only";
-  const relative = (ms: number) => "<t:" + Math.floor(ms / 1000) + ":R>";
+  const relative = (ms: number) => `<t:${Math.floor(ms / 1000)}:R>`;
   return `**${name}** · ${contact} · ${relative(row.created_at)} · Last active ${row.active === null ? "N/A" : relative(row.active)}`;
 }
 

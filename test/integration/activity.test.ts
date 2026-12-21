@@ -198,9 +198,9 @@ it("limits each sherpa to four active requesters across modes even when two Take
   for (let id = 1; id <= 6; id++) {
     await repo.createRequest({
       sourcePlatform: "discord",
-      sourceDeliveryId: "booking-" + id,
-      discordUserId: "d-" + id,
-      twitchLogin: "viewer_" + id,
+      sourceDeliveryId: `booking-${id}`,
+      discordUserId: `d-${id}`,
+      twitchLogin: `viewer_${id}`,
       inGameName: "Player",
       gameMode: id <= 2 ? "pvp" : id === 3 ? "pvp-seasonal" : "pve",
       mapId: "woods",
@@ -609,9 +609,9 @@ it("resolves verified duplicate bookings by protection and age, deferring two li
   for (const name of ["oldest", "protected", "both"]) {
     await repo.createRequest({
       sourcePlatform: "discord",
-      sourceDeliveryId: "discord-" + name,
-      discordUserId: "d-" + name,
-      twitchLogin: "manual_" + name,
+      sourceDeliveryId: `discord-${name}`,
+      discordUserId: `d-${name}`,
+      twitchLogin: `manual_${name}`,
       gameMode: "pve",
       mapId: "woods",
       objective: "Help",
@@ -638,12 +638,12 @@ it("resolves verified duplicate bookings by protection and age, deferring two li
     db.batch([
       db
         .prepare("UPDATE user_mappings SET discord_user_id=NULL WHERE discord_user_id=?")
-        .bind("d-" + name),
+        .bind(`d-${name}`),
       db
         .prepare(
           "UPDATE user_mappings SET discord_user_id=?,twitch_link_verified_at=? WHERE twitch_user_id=?",
         )
-        .bind("d-" + name, now, name),
+        .bind(`d-${name}`, now, name),
     ]);
   await link("oldest");
   await link("protected");

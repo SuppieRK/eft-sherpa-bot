@@ -65,7 +65,7 @@ async function exchange(
   const base = env.DISCORD_API_BASE_URL ?? "https://discord.com/api/v10";
   if (!secret) throw new Error("Missing OAuth client");
   const token = await fetch(
-    discord ? base + "/oauth2/token" : env.TWITCH_AUTH_BASE_URL + "/token",
+    discord ? `${base}/oauth2/token` : `${env.TWITCH_AUTH_BASE_URL}/token`,
     {
       method: "POST",
       // This Workers compatibility date supports manual redirects. Reject 3xx via ok below.
@@ -83,9 +83,9 @@ async function exchange(
   if (!token.ok) throw new Error("Authorization failed");
   const { access_token } = await token.json<{ access_token: string }>();
   if (!access_token) throw new Error("Missing grant");
-  const headers = new Headers({ Authorization: "Bearer " + access_token });
+  const headers = new Headers({ Authorization: `Bearer ${access_token}` });
   if (!discord) headers.set("Client-Id", client);
-  const response = await fetch(discord ? base + "/users/@me" : env.TWITCH_API_BASE_URL + "/users", {
+  const response = await fetch(discord ? `${base}/users/@me` : `${env.TWITCH_API_BASE_URL}/users`, {
     headers,
     redirect: "manual",
     signal: AbortSignal.timeout(8000),
@@ -152,7 +152,7 @@ function redirectToProvider(
 ) {
   const provider = start ? "discord" : "twitch";
   const target = new URL(
-    start ? "https://discord.com/oauth2/authorize" : env.TWITCH_AUTH_BASE_URL + "/authorize",
+    start ? "https://discord.com/oauth2/authorize" : `${env.TWITCH_AUTH_BASE_URL}/authorize`,
   );
   target.search = new URLSearchParams({
     client_id: start ? config.discord.applicationId : config.twitch.clientId,
@@ -215,7 +215,7 @@ export async function authorize(
     : request.headers
         .get("cookie")
         ?.split(/;\s*/)
-        .find((part) => part.startsWith(cookieName + "="))
+        .find((part) => part.startsWith(`${cookieName}=`))
         ?.slice(cookieName.length + 1);
   if (!browser || (!start && !code)) return invalid();
   const binding = await digest(browser);

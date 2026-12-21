@@ -351,7 +351,7 @@ describe("unified staff board", () => {
   });
 
   it("renders literal goals and notes and keeps emoji intact in both requester menus", () => {
-    const goal = "x".repeat(99) + "🎯[task](https://example.org)";
+    const goal = `${"x".repeat(99)}🎯[task](https://example.org)`;
     const member = { ...requester, objective: goal, notes: "[note](https://example.org)" };
     const review = { ...raid, automaticFill: false, members: [member] };
     const message = renderRaidMessage(review, undefined, { ...review, id: 8 });

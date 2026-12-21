@@ -68,12 +68,7 @@ export type StaffBoardAction =
   | { action: "move" | "unmove"; version: number }
   | { action: "page"; version: number; target: BoardPageTarget };
 type SingleRaidMessageAction =
-  | "call"
-  | "result"
-  | "postpone"
-  | "remove"
-  | "pull_candidates"
-  | "cancel";
+  "call" | "result" | "postpone" | "remove" | "pull_candidates" | "cancel";
 export type RaidMessageAction =
   | { action: "move"; raidId: number; destinationRaidId: number }
   | {

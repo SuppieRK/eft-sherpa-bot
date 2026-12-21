@@ -203,7 +203,7 @@ async function bookingPrompt(
     if (!url) return discordEphemeralMessage("Account linking is unavailable. Try again later.");
     const controls: unknown[] = [{ type: 2, style: 5, label: "Connect Twitch", url }];
     if (gameMode)
-      controls.push({ type: 2, style: 1, label: "Continue", custom_id: "booking:" + gameMode });
+      controls.push({ type: 2, style: 1, label: "Continue", custom_id: `booking:${gameMode}` });
     return discordEphemeralMessage(
       "Verify Discord and Twitch once. This link expires in 10 minutes.",
       [{ type: 1, components: controls }],
@@ -349,7 +349,7 @@ async function resetLink(
               type: 2,
               style: 4,
               label: "Confirm",
-              custom_id: interaction.customId + ":" + profile,
+              custom_id: `${interaction.customId}:${profile}`,
             },
           ],
         },

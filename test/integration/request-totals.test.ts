@@ -224,7 +224,7 @@ it("compares mixed operations to a fresh count from bookings, live assignments a
   };
   for (let i = 0; i < 60; i++) {
     // Each transition depends on the state under test.
-    const owner = "v" + random(4);
+    const owner = `v${random(4)}`;
     const id = random(3);
     const map = ["woods", "customs", "factory"][id] ?? "woods";
     const mode = id === 0 ? "pvp" : "pve";
@@ -234,7 +234,7 @@ it("compares mixed operations to a fresh count from bookings, live assignments a
       )
       .bind(owner, map)
       .first<{ id: number; rev: number; leader: string | null }>();
-    if (!row) await book("step" + i, map, mode, owner);
+    if (!row) await book(`step${i}`, map, mode, owner);
     else {
       const action = row.leader
         ? random(2)
@@ -274,7 +274,7 @@ it("compares mixed operations to a fresh count from bookings, live assignments a
      FROM activity_board_messages b LEFT JOIN facts f USING(game_mode) GROUP BY b.game_mode ORDER BY b.game_mode`)
       .bind(now - 3600000)
       .raw();
-    expect(await counts(), "step " + i).toEqual(expected);
+    expect(await counts(), `step ${i}`).toEqual(expected);
   }
 }, 20000);
 
@@ -297,7 +297,7 @@ it("uses the partial indexes for tied timestamps, later dates and the expiration
       "recent_activity_expiry",
     ],
   ] as const) {
-    const { results } = await db.prepare("EXPLAIN QUERY PLAN " + range).all<{ detail: string }>();
+    const { results } = await db.prepare(`EXPLAIN QUERY PLAN ${range}`).all<{ detail: string }>();
     expect(results[0]?.detail).toContain(index);
     expect(results[0]?.detail).toContain("SEARCH");
     expect(JSON.stringify(results)).not.toContain("TEMP B-TREE");

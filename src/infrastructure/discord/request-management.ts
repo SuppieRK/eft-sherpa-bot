@@ -40,9 +40,9 @@ function reply(
 type ReviewRow = ActivityRow & { status: number };
 function describe(row: ReviewRow) {
   const label = row.leader
-    ? "With <@" + row.leader + ">"
+    ? `With <@${row.leader}>`
     : ["", "", "In raid", "In review", "Reserved", "Busy elsewhere"][row.status];
-  const status = label ? " · " + label : "";
+  const status = label ? ` · ${label}` : "";
   return `${requestHeader(row)}\n**${resolveTarkovMap(row.map_id)?.name ?? "Unknown map"}**${status} · ${safeText(row.objective, 150)}`;
 }
 
@@ -92,8 +92,8 @@ async function renderPage(
   streamer: boolean,
   notice: string,
 ) {
-  const prefix = "requests:" + mode + ":";
-  const refresh = button("Refresh", prefix + "first");
+  const prefix = `requests:${mode}:`;
+  const refresh = button("Refresh", `${prefix}first`);
   let page = await readPage(db, mode, cursor);
   if (!page.rows.length && cursor.id) {
     if (cursor.direction === "at") {
@@ -103,7 +103,7 @@ async function renderPage(
     if (!page.rows.length) page = await readPage(db, mode, { direction: "first", time: 0, id: 0 });
   }
   const { totals, rows } = page;
-  const key = (row?: ActivityRow) => (row ? row.created_at + ":" + row.id : "0:0");
+  const key = (row?: ActivityRow) => (row ? `${row.created_at}:${row.id}` : "0:0");
   const start = page.previous ? key(rows[0]) : "0:0";
   const items = rows.map((row) => {
     const text = { type: 10, content: describe(row) };
@@ -111,12 +111,7 @@ async function renderPage(
       ? {
           type: 9,
           components: [text],
-          accessory: button(
-            "Remove",
-            prefix + "ask:" + start + ":" + row.id + ":" + row.revision,
-            false,
-            4,
-          ),
+          accessory: button("Remove", `${prefix}ask:${start}:${row.id}:${row.revision}`, false, 4),
         }
       : text;
   });
@@ -124,9 +119,9 @@ async function renderPage(
     update,
     `## ${modeTitle(mode)} · Requests\n${openRequests(totals.open_count)} · ${totals.protected_count} reserved or in progress${notice}`,
     [
-      button("Previous", prefix + "prev:" + key(rows[0]), !page.previous),
+      button("Previous", `${prefix}prev:${key(rows[0])}`, !page.previous),
       refresh,
-      button("Next", prefix + "next:" + key(rows.at(-1)), !page.next),
+      button("Next", `${prefix}next:${key(rows.at(-1))}`, !page.next),
     ],
     items,
   );
@@ -165,7 +160,7 @@ export async function reviewRequests(
     Response.json({ type: 4, data: { flags: 64, content: "Open /requests again." } });
   const control = update
     ? interaction.customId
-    : "requests:" + gameModeCode(parseGameMode(interaction.options.mode) ?? "pve") + ":first";
+    : `requests:${gameModeCode(parseGameMode(interaction.options.mode) ?? "pve")}:first`;
   const selected = parseControl(control);
   if (!selected) return invalid();
   const { mode, cursor, action, requestId, revision } = selected;
@@ -174,7 +169,7 @@ export async function reviewRequests(
   if (!streamer || !requestId) return invalid();
   let notice = "\nThe request changed. Nothing was removed.";
   if (action === "ask") {
-    const back = button("Back", "requests:" + mode + ":at:" + cursor.time + ":" + cursor.id);
+    const back = button("Back", `requests:${mode}:at:${cursor.time}:${cursor.id}`);
     const row = await db
       .prepare(
         requestDetails(
@@ -188,7 +183,7 @@ export async function reviewRequests(
       return reply(
         true,
         `## Remove this ${modeTitle(mode)} request?\n${describe(row)}\nThis permanently cancels the request without notifying the requester.`,
-        [button("Remove", control.replace(":ask:", ":remove:") + ":" + row.status, false, 4), back],
+        [button("Remove", `${control.replace(":ask:", ":remove:")}:${row.status}`, false, 4), back],
       );
   } else {
     const result = await executeDiscordMutation(
