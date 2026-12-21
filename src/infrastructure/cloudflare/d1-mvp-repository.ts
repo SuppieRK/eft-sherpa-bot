@@ -234,6 +234,18 @@ interface PostponeRequesterInput {
   expectedDestinationId?: number;
 }
 
+interface AssignmentChange {
+  action: "take" | "release" | "complete" | "cancel" | "withdraw" | "remove";
+  mode?: number;
+  mapId?: string;
+  requestId: number;
+  revision: number;
+  actor: string;
+  streamer: boolean;
+  now: number;
+  recipientLimit: number;
+}
+
 interface ValidatedCreateRequest {
   actionKey: string;
   notes?: string;
@@ -682,9 +694,8 @@ export class D1MvpRepository
     };
   }
 
-  async createRequest(input: CreateHelpRequest): Promise<CreateHelpRequestOutcome> {
-    const validated = this.validateCreateRequest(input);
-    const { actionKey, notes, objective, platform, requesterCapacity, timestamp } = validated;
+  private async prepareBooking(input: CreateHelpRequest, validated: ValidatedCreateRequest) {
+    const { timestamp } = validated;
     const { twitchLogin, statements } = await this.identities.prepareRequestMapping({
       twitchLogin: validated.twitchLogin,
       ...(input.twitchUserId === undefined ? {} : { twitchUserId: input.twitchUserId }),
@@ -709,6 +720,13 @@ export class D1MvpRepository
     } else if (input.discordUserId !== undefined && input.canReplaceDiscordLink !== true) {
       statements.unshift(this.identities.discordAttachmentGuard(twitchLogin, input.discordUserId));
     }
+    return { twitchLogin, statements };
+  }
+
+  async createRequest(input: CreateHelpRequest): Promise<CreateHelpRequestOutcome> {
+    const validated = this.validateCreateRequest(input);
+    const { actionKey, notes, objective, platform, requesterCapacity, timestamp } = validated;
+    const { twitchLogin, statements } = await this.prepareBooking(input, validated);
     const requestInsertIndex = statements.length;
     statements.push(
       this.database
@@ -955,7 +973,7 @@ export class D1MvpRepository
       gameMode: selected.gameMode,
       mapName: resolveTarkovMap(selected.mapId)?.name ?? selected.mapId,
       otherActiveModeMapNames: bookings
-        .sort((a, b) => a.requestId - b.requestId)
+        .toSorted((a, b) => a.requestId - b.requestId)
         .map(
           (row) =>
             `${gameModeLabel(row.gameMode)} · ${resolveTarkovMap(row.mapId)?.name ?? row.mapId}`,
@@ -1326,55 +1344,49 @@ export class D1MvpRepository
       .run();
   }
 
-  async changeAssignment(input: {
-    action: "take" | "release" | "complete" | "cancel" | "withdraw" | "remove";
-    mode?: number;
-    mapId?: string;
-    requestId: number;
-    revision: number;
-    actor: string;
-    streamer: boolean;
-    now: number;
-    recipientLimit: number;
-  }): Promise<boolean | "at_capacity"> {
+  private async cancelRequest(input: AssignmentChange, action: "cancel" | "withdraw" | "remove") {
     const { actor, requestId, revision, now } = input;
-    if (input.action === "withdraw" || input.action === "cancel" || input.action === "remove") {
-      if (input.action === "remove" && (!input.streamer || input.mode === undefined)) return false;
-      const permission = {
-        withdraw:
-          "id IN (SELECT request_id FROM open_request_sources WHERE platform=0 AND user_id=?4)",
-        cancel: "taken_by_discord_user_id IS NOT NULL AND (taken_by_discord_user_id=?4 OR ?5)",
-        remove: `game_mode=?4 AND protected IS NULL AND taken_by_discord_user_id IS NULL
+    if (action === "remove" && (!input.streamer || input.mode === undefined)) return false;
+    const permission = {
+      withdraw:
+        "id IN (SELECT request_id FROM open_request_sources WHERE platform=0 AND user_id=?4)",
+      cancel: "taken_by_discord_user_id IS NOT NULL AND (taken_by_discord_user_id=?4 OR ?5)",
+      remove: `game_mode=?4 AND protected IS NULL AND taken_by_discord_user_id IS NULL
           AND NOT EXISTS(SELECT 1 FROM unavailable_requesters WHERE request_id=help_requests.id)`,
-      }[input.action];
-      const change = this.database
-        .prepare(`UPDATE help_requests SET state=3,board_visible=NULL,taken_by_discord_user_id=NULL,
+    }[action];
+    const change = this.database
+      .prepare(`UPDATE help_requests SET state=3,board_visible=NULL,taken_by_discord_user_id=NULL,
         action_revision=coalesce(action_revision,0)+1,updated_at=?1
         WHERE id=?2 AND state IN (0,1) AND coalesce(action_revision,0)=?3 AND ${permission}`)
-        .bind(
-          now,
-          requestId,
-          revision,
-          input.action === "remove" ? input.mode : actor,
-          ...(input.action === "cancel" ? [Number(input.streamer)] : []),
-        );
-      const statements = [change, this.boardDirtyStatement(now, true)];
-      if (input.action === "withdraw") {
-        // The guarded board update changes one row only after a successful withdrawal.
-        // Observe the confirmation only if the requester still has another open booking.
-        statements.push(
-          this.database
-            .prepare(`INSERT INTO recent_activity(platform,user_id,last_active_at)
+      .bind(
+        now,
+        requestId,
+        revision,
+        input.action === "remove" ? input.mode : actor,
+        ...(input.action === "cancel" ? [Number(input.streamer)] : []),
+      );
+    const statements = [change, this.boardDirtyStatement(now, true)];
+    if (input.action === "withdraw") {
+      // The guarded board update changes one row only after a successful withdrawal.
+      // Observe the confirmation only if the requester still has another open booking.
+      statements.push(
+        this.database
+          .prepare(`INSERT INTO recent_activity(platform,user_id,last_active_at)
           SELECT 0,?1,?2 WHERE changes()=1 AND EXISTS(
             SELECT 1 FROM open_request_sources WHERE platform=0 AND user_id=?1)
           ON CONFLICT(platform,user_id) DO UPDATE SET last_active_at=excluded.last_active_at,expiry_processed=NULL
           WHERE last_active_at<excluded.last_active_at`)
-            .bind(actor, now),
-        );
-      }
-      const [result] = await this.database.batch(statements);
-      return Number(result?.meta.changes) > 0;
+          .bind(actor, now),
+      );
     }
+    const [result] = await this.database.batch(statements);
+    return Number(result?.meta.changes) > 0;
+  }
+  async changeAssignment(input: AssignmentChange): Promise<boolean | "at_capacity"> {
+    const { actor, requestId, revision, now } = input;
+    if (input.action === "withdraw" || input.action === "cancel" || input.action === "remove")
+      return this.cancelRequest(input, input.action);
+    if (input.action === "release") return this.releaseRequest(input);
     if (input.action === "complete") {
       const result = await this.database
         .prepare(`UPDATE help_requests SET state=2,board_visible=NULL,
@@ -1384,35 +1396,6 @@ export class D1MvpRepository
         .bind(now, requestId, revision, actor, Number(input.streamer))
         .run();
       return result.meta.changes > 0;
-    }
-    if (input.action === "release") {
-      if (!input.mapId) return false;
-      const release = this.database
-        .prepare(`UPDATE help_requests SET taken_by_discord_user_id=NULL,protected=NULL,
-        action_revision=coalesce(action_revision,0)+1,updated_at=?,
-        board_visible=(SELECT 1 FROM open_request_sources s JOIN recent_activity a USING(platform,user_id)
-          WHERE s.request_id=help_requests.id AND a.expiry_processed IS NULL AND a.last_active_at>? LIMIT 1)
-        WHERE id=? AND state=1 AND coalesce(action_revision,0)=?
-          AND taken_by_discord_user_id IS NOT NULL AND (taken_by_discord_user_id=? OR ?)`)
-        .bind(now, now - ACTIVITY_WINDOW_MS, requestId, revision, actor, Number(input.streamer));
-      try {
-        await this.database.batch([
-          release,
-          this.database.prepare(
-            "SELECT json(CASE WHEN changes()=1 THEN 'true' ELSE 'stale assignment' END)",
-          ),
-          ...this.regroup(
-            requestId,
-            this.requesterCapacity(input.mapId, input.recipientLimit),
-            now,
-          ),
-          this.boardDirtyStatement(now),
-        ]);
-        return true;
-      } catch (error) {
-        if (error instanceof Error && error.message.includes("malformed JSON")) return false;
-        throw error;
-      }
     }
     const change = this.database
       .prepare(`UPDATE help_requests SET taken_by_discord_user_id=?,protected=1,
@@ -1427,6 +1410,33 @@ export class D1MvpRepository
     } catch (error) {
       if (error instanceof Error && error.message.includes("sherpa at capacity"))
         return "at_capacity";
+      throw error;
+    }
+  }
+
+  private async releaseRequest(input: AssignmentChange) {
+    const { actor, requestId, revision, now } = input;
+    if (!input.mapId) return false;
+    const release = this.database
+      .prepare(`UPDATE help_requests SET taken_by_discord_user_id=NULL,protected=NULL,
+        action_revision=coalesce(action_revision,0)+1,updated_at=?,
+        board_visible=(SELECT 1 FROM open_request_sources s JOIN recent_activity a USING(platform,user_id)
+          WHERE s.request_id=help_requests.id AND a.expiry_processed IS NULL AND a.last_active_at>? LIMIT 1)
+        WHERE id=? AND state=1 AND coalesce(action_revision,0)=?
+          AND taken_by_discord_user_id IS NOT NULL AND (taken_by_discord_user_id=? OR ?)`)
+      .bind(now, now - ACTIVITY_WINDOW_MS, requestId, revision, actor, Number(input.streamer));
+    try {
+      await this.database.batch([
+        release,
+        this.database.prepare(
+          "SELECT json(CASE WHEN changes()=1 THEN 'true' ELSE 'stale assignment' END)",
+        ),
+        ...this.regroup(requestId, this.requesterCapacity(input.mapId, input.recipientLimit), now),
+        this.boardDirtyStatement(now),
+      ]);
+      return true;
+    } catch (error) {
+      if (error instanceof Error && error.message.includes("malformed JSON")) return false;
       throw error;
     }
   }

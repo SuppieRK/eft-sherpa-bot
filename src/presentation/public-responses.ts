@@ -20,32 +20,37 @@ function ordinal(value: number): string {
   }
 }
 
+function queueSummary(caller: NonNullable<QueueFacts["caller"]>, platform: "discord" | "twitch") {
+  const raidName = formatModeMap(caller.gameMode, caller.mapName);
+  let primary: string;
+  if ("leaderDiscordUserId" in caller) {
+    primary =
+      platform === "discord"
+        ? `${raidName} · Your sherpa is <@${caller.leaderDiscordUserId}>.`
+        : `${raidName} · ${caller.leaderLogin ?? "A sherpa"} has taken your request. Check Discord for details.`;
+  } else {
+    let ahead: string;
+    if (caller.raidsAhead.kind === "more_than") {
+      ahead = `more than ${caller.raidsAhead.count} raids ahead`;
+    } else if (caller.raidsAhead.count === 0) {
+      ahead = "no raids ahead";
+    } else {
+      ahead = `${plural(caller.raidsAhead.count, "raid")} ahead`;
+    }
+    const position =
+      caller.queuePosition.kind === "more_than"
+        ? `${raidName}: More than ${caller.queuePosition.requestsAhead} requests ahead in this mode`
+        : `${raidName}: ${ordinal(caller.queuePosition.ordinal)} in the ${gameModeLabel(caller.gameMode)} queue`;
+    primary = `${position}, ${ahead}.`;
+  }
+  return primary;
+}
+
 export function renderQueueFacts(facts: QueueFacts, platform: "discord" | "twitch"): string {
   if (facts.caller === undefined) {
     return platform === "discord" ? "Use `/request` to join." : "Use !request [mode] [map] [goal].";
   }
-  const raidName = formatModeMap(facts.caller.gameMode, facts.caller.mapName);
-  let primary: string;
-  if ("leaderDiscordUserId" in facts.caller) {
-    primary =
-      platform === "discord"
-        ? `${raidName} · Your sherpa is <@${facts.caller.leaderDiscordUserId}>.`
-        : `${raidName} · ${facts.caller.leaderLogin ?? "A sherpa"} has taken your request. Check Discord for details.`;
-  } else {
-    let ahead: string;
-    if (facts.caller.raidsAhead.kind === "more_than") {
-      ahead = `more than ${facts.caller.raidsAhead.count} raids ahead`;
-    } else if (facts.caller.raidsAhead.count === 0) {
-      ahead = "no raids ahead";
-    } else {
-      ahead = `${plural(facts.caller.raidsAhead.count, "raid")} ahead`;
-    }
-    const position =
-      facts.caller.queuePosition.kind === "more_than"
-        ? `${raidName}: More than ${facts.caller.queuePosition.requestsAhead} requests ahead in this mode`
-        : `${raidName}: ${ordinal(facts.caller.queuePosition.ordinal)} in the ${gameModeLabel(facts.caller.gameMode)} queue`;
-    primary = `${position}, ${ahead}.`;
-  }
+  const primary = queueSummary(facts.caller, platform);
   const other =
     facts.caller.otherActiveModeMapNames.length === 0
       ? ""

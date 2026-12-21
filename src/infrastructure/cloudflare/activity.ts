@@ -30,7 +30,7 @@ export async function sweepActivity(
   const channels = new Set(await discoverActivityChannels(environment, guildId));
   const observations = new Map<string, number>();
   // Reserve subrequests for discovery and publication on the Free plan. Rotate large servers without storing a cursor.
-  const sorted = [...channels].sort();
+  const sorted = [...channels].sort((a, b) => a.localeCompare(b));
   const start = (Math.floor(now / 60_000) * 36) % Math.max(sorted.length, 1);
   const selected = sorted.slice(start).concat(sorted.slice(0, start)).slice(0, 36);
   for (let i = 0; i < selected.length; i += 5)

@@ -73,85 +73,19 @@ async function readPage(db: D1Database, mode: number, cursor: Cursor) {
   return { totals, rows, previous: reverse ? more : Boolean(id), next: reverse || more };
 }
 
-export async function reviewRequests(
-  interaction: DiscordApplicationCommandInteraction | DiscordMessageComponentInteraction,
-  dependencies: DiscordInteractionDependencies,
+async function renderPage(
+  db: D1Database,
+  mode: number,
+  cursor: Cursor,
+  update: boolean,
+  streamer: boolean,
+  notice: string,
 ) {
-  const {
-    environment: { DB: db },
-    communityConfig,
-    changedAt,
-    repository,
-  } = dependencies;
-  const actor = interaction.discordUserId;
-  const streamer = actor === communityConfig.discord.streamerUserId;
-  const update = "customId" in interaction;
-  const invalid = () =>
-    Response.json({ type: 4, data: { flags: 64, content: "Open /requests again." } });
-  const control = update
-    ? interaction.customId
-    : "requests:" + gameModeCode(parseGameMode(interaction.options.mode) ?? "pve") + ":first";
-  const match =
-    /^requests:([012]):(first|(?:prev|next|at):\d+:\d+|(?:ask|remove):\d+:\d+:\d+:\d+)$/.exec(
-      control,
-    );
-  if (!match) return invalid();
-  const [, modeCode, action, stamp = "0", anchor = "0", target = "0", version = "0"] =
-    control.split(":");
-  const mode = Number(modeCode);
-  const direction = action === "prev" || action === "next" || action === "first" ? action : "at";
-  const cursor: Cursor = { direction, time: Number(stamp), id: Number(anchor) };
-  const requestId = Number(target),
-    revision = Number(version);
-  if (![cursor.time, cursor.id, requestId, revision].every(Number.isSafeInteger)) return invalid();
   const prefix = "requests:" + mode + ":";
   const refresh = button("Refresh", prefix + "first");
-  let notice = "";
-  if (action === "ask" || action === "remove") {
-    if (!streamer || !requestId) return invalid();
-    const back = button("Back", prefix + "at:" + stamp + ":" + anchor);
-    if (action === "ask") {
-      const row = await db
-        .prepare(
-          requestDetails(
-            "SELECT id FROM help_requests WHERE id=? AND game_mode=? AND coalesce(action_revision,0)=? AND state IN (0,1) AND protected IS NULL",
-          ),
-        )
-        .bind(requestId, mode, revision)
-        .first<ActivityRow>();
-      if (row)
-        return reply(
-          true,
-          `## Remove this ${modeTitle(mode)} request?\n${describe(row)}\nThis permanently cancels the request without notifying the requester.`,
-          [button("Remove", control.replace(":ask:", ":remove:"), false, 4), back],
-        );
-    } else {
-      const result = await executeDiscordMutation(
-        { ...dependencies, deliveryId: interaction.interactionId, eventType: "requests:remove" },
-        () =>
-          repository.changeAssignment({
-            action: "remove",
-            mode,
-            requestId,
-            revision,
-            actor,
-            streamer,
-            now: changedAt.getTime(),
-            recipientLimit: communityConfig.policies.recipientLimit,
-          }),
-      );
-      if (result.outcome === "duplicate") return invalid();
-      if (result.value) {
-        refreshAfterRequestChange(dependencies);
-        notice = "\nRequest removed.";
-      }
-    }
-    if (!notice) notice = "\nThe request changed. Nothing was removed.";
-  }
-
   let page = await readPage(db, mode, cursor);
   if (!page.rows.length && cursor.id) {
-    if (direction !== "prev") {
+    if (cursor.direction !== "prev") {
       page = await readPage(db, mode, { ...cursor, direction: "prev" });
       page.next = false;
     }
@@ -185,4 +119,87 @@ export async function reviewRequests(
     ],
     items,
   );
+}
+
+function parseControl(control: string) {
+  const valid =
+    /^requests:[012]:(?:first|(?:prev|next|at):\d+:\d+|(?:ask|remove):\d+:\d+:\d+:\d+)$/.test(
+      control,
+    );
+  if (!valid) return undefined;
+  const [, modeCode, action, stamp = "0", anchor = "0", target = "0", version = "0"] =
+    control.split(":");
+  const mode = Number(modeCode);
+  const direction = action === "prev" || action === "next" || action === "first" ? action : "at";
+  const cursor: Cursor = { direction, time: Number(stamp), id: Number(anchor) };
+  const requestId = Number(target),
+    revision = Number(version);
+  if (![cursor.time, cursor.id, requestId, revision].every(Number.isSafeInteger)) return undefined;
+  return { mode, cursor, requestId, revision, action };
+}
+
+export async function reviewRequests(
+  interaction: DiscordApplicationCommandInteraction | DiscordMessageComponentInteraction,
+  dependencies: DiscordInteractionDependencies,
+) {
+  const {
+    environment: { DB: db },
+    communityConfig,
+    changedAt,
+    repository,
+  } = dependencies;
+  const actor = interaction.discordUserId;
+  const streamer = actor === communityConfig.discord.streamerUserId;
+  const update = "customId" in interaction;
+  const invalid = () =>
+    Response.json({ type: 4, data: { flags: 64, content: "Open /requests again." } });
+  const control = update
+    ? interaction.customId
+    : "requests:" + gameModeCode(parseGameMode(interaction.options.mode) ?? "pve") + ":first";
+  const selected = parseControl(control);
+  if (!selected) return invalid();
+  const { mode, cursor, action, requestId, revision } = selected;
+  if (action !== "ask" && action !== "remove")
+    return renderPage(db, mode, cursor, update, streamer, "");
+  if (!streamer || !requestId) return invalid();
+  let notice = "\nThe request changed. Nothing was removed.";
+  if (action === "ask") {
+    const back = button("Back", "requests:" + mode + ":at:" + cursor.time + ":" + cursor.id);
+    const row = await db
+      .prepare(
+        requestDetails(
+          "SELECT id FROM help_requests WHERE id=? AND game_mode=? AND coalesce(action_revision,0)=? AND state IN (0,1) AND protected IS NULL",
+        ),
+      )
+      .bind(requestId, mode, revision)
+      .first<ActivityRow>();
+    if (row)
+      return reply(
+        true,
+        `## Remove this ${modeTitle(mode)} request?\n${describe(row)}\nThis permanently cancels the request without notifying the requester.`,
+        [button("Remove", control.replace(":ask:", ":remove:"), false, 4), back],
+      );
+  } else {
+    const result = await executeDiscordMutation(
+      { ...dependencies, deliveryId: interaction.interactionId, eventType: "requests:remove" },
+      () =>
+        repository.changeAssignment({
+          action: "remove",
+          mode,
+          requestId,
+          revision,
+          actor,
+          streamer,
+          now: changedAt.getTime(),
+          recipientLimit: communityConfig.policies.recipientLimit,
+        }),
+    );
+    if (result.outcome === "duplicate") return invalid();
+    if (result.value) {
+      refreshAfterRequestChange(dependencies);
+      notice = "\nRequest removed.";
+    }
+  }
+
+  return renderPage(db, mode, cursor, update, streamer, notice);
 }

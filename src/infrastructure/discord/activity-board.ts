@@ -28,7 +28,7 @@ export interface ActivityRow {
 }
 
 export function safeText(value: string, limit: number) {
-  const escaped = value.replaceAll(/\s+/gu, " ").replaceAll(/([\\`*_~|><[\]#])/g, "\\$1");
+  const escaped = value.replaceAll(/\s+/gu, " ").replaceAll(/([\\`*_~|><[\]#])/g, String.raw`\$1`);
   return escaped.length > limit
     ? escaped
         .slice(0, limit - 1)
@@ -228,7 +228,7 @@ export async function openActivity(
     )
     .all<{ game_mode: number; message_id: string }>();
   const links = boards.results
-    .sort(compareModes)
+    .toSorted(compareModes)
     .map(
       (row) =>
         `[${modeTitle(row.game_mode)}](${discordMessageUrl(guildId, staffChannelId, row.message_id)})`,
@@ -274,6 +274,45 @@ async function editActivityPost(
   }
 }
 
+async function currentPage(db: D1Database, board: Board) {
+  let current = await page(db, board);
+  if (!current.rows.length && board.anchor_id !== null) {
+    board.direction *= -1;
+    board.anchor_id -= board.direction;
+    current = await page(db, board);
+    if (!current.rows.length) {
+      board.anchor_id = null;
+      board.direction = 1;
+      current = await page(db, board);
+    } else if (board.direction === -1) current.next = false;
+    else current.previous = false;
+  }
+  return current;
+}
+
+async function writePost(
+  environment: CloudflareEnvironment,
+  channel: string,
+  board: Board,
+  leaseUntil: number,
+) {
+  const db = environment.DB;
+  const current = await currentPage(db, board);
+  const payload = render(board, current.rows, current.previous, current.next);
+  if (board.message_id) {
+    try {
+      await editActivityPost(environment, channel, board.message_id, payload, leaseUntil);
+    } catch (error) {
+      if (!(error instanceof DiscordApiError && error.status === 404)) throw error;
+      board.message_id = null;
+    }
+  }
+  if (board.message_id) return undefined;
+  const created = (await createDiscordMessage(environment, channel, payload)).id;
+  board.message_id = created;
+  return created;
+}
+
 export async function publishActivity(
   environment: CloudflareEnvironment,
   config: CommunityConfig,
@@ -295,31 +334,7 @@ export async function publishActivity(
   const publish = async (board: Board) => {
     let created: string | undefined;
     try {
-      let current = await page(db, board);
-      if (!current.rows.length && board.anchor_id !== null) {
-        board.direction *= -1;
-        board.anchor_id -= board.direction;
-        current = await page(db, board);
-        if (!current.rows.length) {
-          board.anchor_id = null;
-          board.direction = 1;
-          current = await page(db, board);
-        } else if (board.direction === -1) current.next = false;
-        else current.previous = false;
-      }
-      const payload = render(board, current.rows, current.previous, current.next);
-      if (board.message_id) {
-        try {
-          await editActivityPost(environment, channel, board.message_id, payload, leaseUntil);
-        } catch (error) {
-          if (!(error instanceof DiscordApiError && error.status === 404)) throw error;
-          board.message_id = null;
-        }
-      }
-      if (!board.message_id) {
-        created = (await createDiscordMessage(environment, channel, payload)).id;
-        board.message_id = created;
-      }
+      created = await writePost(environment, channel, board, leaseUntil);
       const saved = await db
         .prepare(`UPDATE activity_board_messages SET message_id=?,rendered=?,lease_until=NULL,lease_token=NULL,
         direction=CASE WHEN version=?2 THEN ? ELSE direction END,anchor_id=CASE WHEN version=?2 THEN ? ELSE anchor_id END WHERE game_mode=? AND lease_token=? RETURNING version`)
@@ -351,7 +366,7 @@ export async function publishActivity(
     }
   };
   if (results.some((board) => !board.message_id)) {
-    for (const board of results.sort(compareModes)) {
+    for (const board of results.toSorted(compareModes)) {
       // oxlint-disable-next-line no-await-in-loop -- At most three new Discord posts must arrive in mode order.
       await publish(board);
     }

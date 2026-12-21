@@ -321,71 +321,70 @@ async function handleUserDirectoryComponent(
   return discordEphemeralMessage("Open `/users` again and use a current control.");
 }
 
-async function handleDiscordMessageComponent(
+async function resetLink(
+  interaction: DiscordMessageComponentInteraction,
+  dependencies: DiscordInteractionDependencies,
+) {
+  const { communityConfig, environment } = dependencies;
+  if (
+    !hasStaffAccess(interaction, communityConfig) ||
+    interaction.discordUserId !== communityConfig.discord.streamerUserId
+  )
+    return staffDenied();
+  const [, , , login, actor, stamp] = interaction.customId.split(":");
+  if (!login || !actor) return discordEphemeralMessage("Open /users again.");
+  if (!stamp) {
+    const profile = await environment.DB.prepare(
+      "SELECT coalesce(twitch_link_verified_at,0) stamp FROM user_mappings WHERE twitch_login=? AND discord_user_id=?",
+    )
+      .bind(login, actor)
+      .first<number>("stamp");
+    if (profile === null) return discordEphemeralMessage("Open /users again.");
+    return discordEphemeralMessage(
+      `Reset Twitch @${login} for <@${actor}>? Existing requests will stay open.`,
+      [
+        {
+          type: 1,
+          components: [
+            {
+              type: 2,
+              style: 4,
+              label: "Confirm",
+              custom_id: interaction.customId + ":" + profile,
+            },
+          ],
+        },
+      ],
+    );
+  }
+  const [, result] = await environment.DB.batch([
+    discordReceipt(environment.DB, interaction.interactionId, "reset"),
+    environment.DB.prepare(`UPDATE user_mappings SET discord_user_id=NULL,discord_display_name=NULL,twitch_link_verified_at=NULL,updated_at=?
+      WHERE twitch_login=? AND discord_user_id=? AND coalesce(twitch_link_verified_at,0)=? AND changes()=1`).bind(
+      dependencies.changedAt.getTime(),
+      login,
+      actor,
+      Number(stamp),
+    ),
+  ]);
+  if (result?.meta.changes)
+    dependencies.context.waitUntilTask("discord.reset", (background) =>
+      publishActivity(background, communityConfig),
+    );
+  return discordEphemeralMessage(
+    result?.meta.changes
+      ? "Twitch link reset. Use /link-twitch to reconnect."
+      : "Open /users again.",
+  );
+}
+
+async function staffListAction(
   interaction: DiscordMessageComponentInteraction,
   dependencies: DiscordInteractionDependencies,
 ): Promise<Response> {
-  if (interaction.customId.startsWith("booking:"))
-    return bookingPrompt(interaction, dependencies, interaction.customId.slice(8));
-  if (interaction.customId.startsWith("users:v1:reset:")) {
-    const { communityConfig, environment } = dependencies;
-    if (
-      !hasStaffAccess(interaction, communityConfig) ||
-      interaction.discordUserId !== communityConfig.discord.streamerUserId
-    )
-      return staffDenied();
-    const [, , , login, actor, stamp] = interaction.customId.split(":");
-    if (!login || !actor) return discordEphemeralMessage("Open /users again.");
-    if (!stamp) {
-      const profile = await environment.DB.prepare(
-        "SELECT coalesce(twitch_link_verified_at,0) stamp FROM user_mappings WHERE twitch_login=? AND discord_user_id=?",
-      )
-        .bind(login, actor)
-        .first<number>("stamp");
-      if (profile === null) return discordEphemeralMessage("Open /users again.");
-      return discordEphemeralMessage(
-        `Reset Twitch @${login} for <@${actor}>? Existing requests will stay open.`,
-        [
-          {
-            type: 1,
-            components: [
-              {
-                type: 2,
-                style: 4,
-                label: "Confirm",
-                custom_id: interaction.customId + ":" + profile,
-              },
-            ],
-          },
-        ],
-      );
-    }
-    const [, result] = await environment.DB.batch([
-      discordReceipt(environment.DB, interaction.interactionId, "reset"),
-      environment.DB.prepare(`UPDATE user_mappings SET discord_user_id=NULL,discord_display_name=NULL,twitch_link_verified_at=NULL,updated_at=?
-      WHERE twitch_login=? AND discord_user_id=? AND coalesce(twitch_link_verified_at,0)=? AND changes()=1`).bind(
-        dependencies.changedAt.getTime(),
-        login,
-        actor,
-        Number(stamp),
-      ),
-    ]);
-    if (result?.meta.changes)
-      dependencies.context.waitUntilTask("discord.reset", (background) =>
-        publishActivity(background, communityConfig),
-      );
-    return discordEphemeralMessage(
-      result?.meta.changes
-        ? "Twitch link reset. Use /link-twitch to reconnect."
-        : "Open /users again.",
-    );
-  }
-  const directoryAction = parseUserDirectoryAction(interaction.customId);
-  if (interaction.customId.startsWith("withdraw:"))
-    return withdrawRequest(interaction, dependencies);
+  if (!hasStaffAccess(interaction, dependencies.communityConfig)) return staffDenied();
   const nav = /^activity:(prev|next|refresh):([012]):(\d+)$/.exec(interaction.customId);
   if (nav) {
-    if (!hasStaffAccess(interaction, dependencies.communityConfig)) return staffDenied();
     const changed = await navigateActivity(
       dependencies.environment.DB,
       nav[1] ?? "",
@@ -401,13 +400,27 @@ async function handleDiscordMessageComponent(
       ? Response.json({ type: 6 })
       : discordEphemeralMessage("The board changed. Use its current controls.");
   }
-  if (interaction.customId.startsWith("requests:")) {
-    if (!hasStaffAccess(interaction, dependencies.communityConfig)) return staffDenied();
-    return reviewRequests(interaction, dependencies);
-  }
-  if (interaction.customId.startsWith("activity:")) {
-    if (!hasStaffAccess(interaction, dependencies.communityConfig)) return staffDenied();
-    return activityAction(interaction, dependencies);
+  return interaction.customId.startsWith("requests:")
+    ? reviewRequests(interaction, dependencies)
+    : activityAction(interaction, dependencies);
+}
+
+async function handleDiscordMessageComponent(
+  interaction: DiscordMessageComponentInteraction,
+  dependencies: DiscordInteractionDependencies,
+): Promise<Response> {
+  if (interaction.customId.startsWith("booking:"))
+    return bookingPrompt(interaction, dependencies, interaction.customId.slice(8));
+  if (interaction.customId.startsWith("users:v1:reset:"))
+    return resetLink(interaction, dependencies);
+  const directoryAction = parseUserDirectoryAction(interaction.customId);
+  if (interaction.customId.startsWith("withdraw:"))
+    return withdrawRequest(interaction, dependencies);
+  if (
+    interaction.customId.startsWith("requests:") ||
+    interaction.customId.startsWith("activity:")
+  ) {
+    return staffListAction(interaction, dependencies);
   }
   if (directoryAction !== undefined) {
     return handleUserDirectoryComponent(interaction, directoryAction, dependencies);

@@ -93,6 +93,99 @@ async function exchange(
   return discord ? response.json<Profile>() : (await response.json<{ data: Profile[] }>()).data[0];
 }
 
+function invalid() {
+  return outcome("This link has expired or is invalid. Return to Discord and try again.", 400);
+}
+
+async function linkProfile(
+  db: D1Database,
+  profile: { id: string; login?: string },
+  actor: string,
+  key: string,
+  observed: number,
+) {
+  const login = normalizeTwitchLogin(profile.login ?? "");
+  if (!login) return invalid();
+  const mapping = await new D1IdentityTransitions(db).prepareRequestMapping({
+    discordUserId: actor,
+    twitchUserId: profile.id,
+    twitchLogin: login,
+    timestamp: observed,
+    twitchObservationTimestamp: observed,
+  });
+  await db.batch([
+    db
+      .prepare(
+        "DELETE FROM twitch_link_attempts WHERE discord_user_id=? AND state_digest=? AND phase='exchange' AND expires_at>?",
+      )
+      .bind(actor, key, Date.now()),
+    db
+      .prepare(`SELECT json(CASE WHEN changes()=1 AND NOT EXISTS(SELECT 1 FROM user_mappings
+            WHERE (discord_user_id=?1 OR twitch_user_id=?2) AND twitch_link_verified_at IS NOT NULL
+              AND (discord_user_id IS NOT ?1 OR twitch_user_id IS NOT ?2)) THEN 'true' ELSE 'identity conflict' END)`)
+      .bind(actor, profile.id),
+    ...mapping.statements,
+    db
+      .prepare(
+        "UPDATE user_mappings SET twitch_link_verified_at=? WHERE discord_user_id=? AND twitch_user_id=?",
+      )
+      .bind(observed, actor, profile.id),
+    db.prepare("SELECT json(CASE WHEN changes()=1 THEN 'true' ELSE 'stale identity' END)"),
+  ]);
+  return outcome("Accounts connected. Return to Discord and select Continue or use /request.", 200);
+}
+
+function redirectToProvider(
+  env: CloudflareEnvironment,
+  config: CommunityConfig,
+  url: URL,
+  start: boolean,
+  browser: string,
+  oauthState: string,
+) {
+  const provider = start ? "discord" : "twitch";
+  const target = new URL(
+    start ? "https://discord.com/oauth2/authorize" : env.TWITCH_AUTH_BASE_URL + "/authorize",
+  );
+  target.search = new URLSearchParams({
+    client_id: start ? config.discord.applicationId : config.twitch.clientId,
+    redirect_uri: `${url.origin}/oauth/${provider}`,
+    response_type: "code",
+    scope: start ? "identify" : "",
+    state: oauthState,
+  }).toString();
+  return new Response(null, {
+    status: 302,
+    headers: {
+      location: target.href,
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "set-cookie": `${cookieName}=${browser}; Max-Age=${ttl}; Path=/; Secure; HttpOnly; SameSite=Lax`,
+    },
+  });
+}
+
+function verificationFailure(error: unknown) {
+  if (error instanceof Error && error.message.includes("assignment conflict"))
+    return outcome(
+      "Both accounts have reserved or assigned requests. Ask the streamer to resolve them before linking.",
+      409,
+    );
+  if (error instanceof Error && error.message.includes("malformed JSON"))
+    return outcome("Link unavailable. Check your accounts with the streamer and try again.", 409);
+  return outcome("Could not verify the accounts. Return to Discord and try again.", 503);
+}
+
+async function advanceLink(db: D1Database, key: string) {
+  const oauthState = crypto.randomUUID();
+  const advanced = await db
+    .prepare(`UPDATE twitch_link_attempts SET state_digest=?,phase='twitch'
+          WHERE state_digest=? AND phase='exchange' AND expires_at>?`)
+    .bind(await digest(oauthState), key, Date.now())
+    .run();
+  return advanced.meta.changes ? oauthState : undefined;
+}
+
 export async function authorize(
   request: Request,
   env: CloudflareEnvironment,
@@ -102,8 +195,6 @@ export async function authorize(
   const phase = url.pathname.slice("/oauth/".length);
   const state = url.searchParams.get("state");
   const code = url.searchParams.get("code");
-  const invalid = () =>
-    outcome("This link has expired or is invalid. Return to Discord and try again.", 400);
   if (url.origin !== env.OAUTH_ORIGIN || !state || !["start", "discord", "twitch"].includes(phase))
     return invalid();
   const start = phase === "start";
@@ -136,87 +227,20 @@ export async function authorize(
     .first<{ discord_user_id: string }>();
   if (!attempt) return invalid();
   const actor = attempt.discord_user_id;
-  let oauthState: string = next;
+  if (start) return redirectToProvider(env, config, url, true, browser, next);
   try {
-    if (!start) {
-      const profile = await exchange(env, config, phase, code ?? "");
-      if (!profile?.id) return invalid();
-      if (phase === "discord") {
-        if (profile.id !== actor)
-          return outcome(
-            "Use the Discord account that started this request. Return to Discord and try again.",
-            403,
-          );
-        oauthState = crypto.randomUUID();
-        const advanced = await db
-          .prepare(`UPDATE twitch_link_attempts SET state_digest=?,phase='twitch'
-          WHERE state_digest=? AND phase='exchange' AND expires_at>?`)
-          .bind(await digest(oauthState), key, Date.now())
-          .run();
-        if (!advanced.meta.changes) return invalid();
-      } else {
-        const login = normalizeTwitchLogin(profile.login ?? "");
-        if (!login) return invalid();
-        const mapping = await new D1IdentityTransitions(db).prepareRequestMapping({
-          discordUserId: actor,
-          twitchUserId: profile.id,
-          twitchLogin: login,
-          timestamp: observed,
-          twitchObservationTimestamp: observed,
-        });
-        await db.batch([
-          db
-            .prepare(
-              "DELETE FROM twitch_link_attempts WHERE discord_user_id=? AND state_digest=? AND phase='exchange' AND expires_at>?",
-            )
-            .bind(actor, key, Date.now()),
-          db
-            .prepare(`SELECT json(CASE WHEN changes()=1 AND NOT EXISTS(SELECT 1 FROM user_mappings
-            WHERE (discord_user_id=?1 OR twitch_user_id=?2) AND twitch_link_verified_at IS NOT NULL
-              AND (discord_user_id IS NOT ?1 OR twitch_user_id IS NOT ?2)) THEN 'true' ELSE 'identity conflict' END)`)
-            .bind(actor, profile.id),
-          ...mapping.statements,
-          db
-            .prepare(
-              "UPDATE user_mappings SET twitch_link_verified_at=? WHERE discord_user_id=? AND twitch_user_id=?",
-            )
-            .bind(observed, actor, profile.id),
-          db.prepare("SELECT json(CASE WHEN changes()=1 THEN 'true' ELSE 'stale identity' END)"),
-        ]);
-        return outcome(
-          "Accounts connected. Return to Discord and select Continue or use /request.",
-          200,
-        );
-      }
-    }
-  } catch (error) {
-    if (error instanceof Error && error.message.includes("assignment conflict"))
+    const profile = await exchange(env, config, phase, code ?? "");
+    if (!profile?.id) return invalid();
+    if (phase === "twitch") return await linkProfile(db, profile, actor, key, observed);
+    if (profile.id !== actor)
       return outcome(
-        "Both accounts have reserved or assigned requests. Ask the streamer to resolve them before linking.",
-        409,
+        "Use the Discord account that started this request. Return to Discord and try again.",
+        403,
       );
-    if (error instanceof Error && error.message.includes("malformed JSON"))
-      return outcome("Link unavailable. Check your accounts with the streamer and try again.", 409);
-    return outcome("Could not verify the accounts. Return to Discord and try again.", 503);
+    const oauthState = await advanceLink(db, key);
+    if (!oauthState) return invalid();
+    return redirectToProvider(env, config, url, false, browser, oauthState);
+  } catch (error) {
+    return verificationFailure(error);
   }
-  const provider = start ? "discord" : "twitch";
-  const target = new URL(
-    start ? "https://discord.com/oauth2/authorize" : env.TWITCH_AUTH_BASE_URL + "/authorize",
-  );
-  target.search = new URLSearchParams({
-    client_id: start ? config.discord.applicationId : config.twitch.clientId,
-    redirect_uri: `${url.origin}/oauth/${provider}`,
-    response_type: "code",
-    scope: start ? "identify" : "",
-    state: oauthState,
-  }).toString();
-  return new Response(null, {
-    status: 302,
-    headers: {
-      location: target.href,
-      "cache-control": "no-store",
-      "referrer-policy": "no-referrer",
-      "set-cookie": `${cookieName}=${browser}; Max-Age=${ttl}; Path=/; Secure; HttpOnly; SameSite=Lax`,
-    },
-  });
 }
