@@ -49,12 +49,15 @@ async function discordFetch(
     signal: init.signal == null ? timeoutSignal : AbortSignal.any([init.signal, timeoutSignal]),
   });
   if (!response.ok) {
-    await response.body?.cancel();
-    const retryAfter = response.headers.get("Retry-After");
+    let retryAfter = Number(response.headers.get("Retry-After"));
+    if (response.status === 429 && !(retryAfter > 0)) {
+      const body = await response.json<{ retry_after?: number }>().catch(() => null);
+      retryAfter = Number(body?.retry_after);
+    } else await response.body?.cancel();
     throw new DiscordApiError(
       response.status,
       response.status === 404 ? "not_found" : "http_error",
-      retryAfter ? Math.ceil(Number(retryAfter) * 1000) : undefined,
+      retryAfter > 0 ? Math.ceil(retryAfter * 1000) : undefined,
     );
   }
   return response;

@@ -4,7 +4,7 @@
 TBD - created by archiving change add-staff-stats-command. Update Purpose after archive.
 ## Requirements
 ### Requirement: Staff can inspect Twitch-first user identity state
-Discord SHALL expose `/users` only to the configured streamer and current volunteer sherpas in the configured staff channel. It SHALL list retained `user_mappings` records in normalized Twitch-login order. Each row SHALL show the Twitch login, whether a stable Twitch user ID has been observed, the linked Discord member or `Not linked (optional)`, and the stored Escape from Tarkov name or `Missing`. Leader and member mentions SHALL render without sending notifications.
+Discord SHALL expose `/users` only to the configured streamer and current volunteer sherpas in the configured staff channel. It SHALL list retained `user_mappings` records in normalized Twitch-login order. Each row SHALL show the Twitch login or a retired account label, whether a stable Twitch user ID has been observed, the linked Discord member with a verified or unverified label or `Not linked`, and the stored Escape from Tarkov name or `Missing`. Leader and member mentions SHALL render without sending notifications.
 
 The command SHALL NOT call the list a mandatory registration, require a Discord link, or expose a user record to an unauthorized caller. It SHALL NOT expose stable Twitch or Discord numeric IDs as plain text.
 

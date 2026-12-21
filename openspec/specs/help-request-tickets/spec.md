@@ -5,7 +5,7 @@
 Define Twitch-first help-request intake, identity, validation, ordering, and lifecycle.
 ## Requirements
 ### Requirement: Twitch-native request intake
-The system SHALL accept `!request [mode] [map] [goal]`, use authenticated Twitch identity, resolve the longest exact mode-alias prefix before the longest exact map-alias prefix, default a missing goal to `General raid help`, and use the Twitch login as the initial in-game name. It SHALL accept `pvp-seasonal`, `pvp seasonal`, and `seasonal` for PvP Seasonal, `pvp` for PvP, and `pve` for PvE.
+The system SHALL accept `!request [mode] [map] [goal]`, use authenticated Twitch identity, resolve the longest exact mode-alias prefix before the longest exact map-alias prefix, default a missing goal to `General raid help`, and use the saved EFT name or fall back to the Twitch login for that request only. It SHALL accept `pvp-seasonal`, `pvp seasonal`, and `seasonal` for PvP Seasonal, `pvp` for PvP, and `pve` for PvE.
 
 #### Scenario: Minimum Twitch request is submitted
 - **WHEN** a viewer sends `!request pve customs`
@@ -82,6 +82,8 @@ The database SHALL enforce at most one waiting or planned request per stable Twi
 #### Scenario: Twitch reassigns a login held by another stable identity
 - **WHEN** an authenticated Twitch user ID appears under a login mapped to a different non-null Twitch user ID
 - **THEN** the system rejects automatic identity merging and does not transfer either user's Discord or EFT details
+- **AND** if Twitch confirms the new owner by ID, the Worker SHALL keep the former account and its bookings under its current login. If the former ID is absent, use a unique retired key and omit Twitch calls. Commit the change with the command or link. Reject conflicting or stale observations without changing either account
+- **AND** Twitch requests SHALL use a saved EFT name in raid details and Manage, even if staff add it later. The login fallback SHALL leave a missing profile name empty
 
 ### Requirement: Twitch-first identity and reusable in-game name
 Every request SHALL contain a normalized Twitch login plus an authenticated Discord or Twitch caller ID. The Twitch-first mapping SHALL retain optional stable platform IDs and one reusable Escape from Tarkov name.
@@ -152,7 +154,7 @@ The system SHALL store the latest accepted authenticated Twitch observation time
 
 ### Requirement: Identity merge is consistent across Twitch entry paths
 
-Valid Twitch request intake and queue identity observation SHALL apply the same stable-identity merge rule. If a stable Twitch identity changes to a login with an unverified mapping, the target mapping SHALL retain its present Discord and Escape from Tarkov details and receive missing details from the old mapping. The old identity's request links SHALL follow the merged identity where active-request uniqueness permits. A target with a different verified Twitch ID SHALL remain a conflict. Older observations SHALL NOT replace newer identity data. Request intake SHALL commit the identity transition and request assignment atomically, without a separately committed observation workflow.
+Valid Twitch request intake and queue identity observation SHALL apply the same stable-identity merge rule. If a stable Twitch identity changes to a login with an unverified mapping, the target mapping SHALL retain its present Discord and Escape from Tarkov details and receive missing details from the old mapping. The old identity's request links SHALL follow the merged identity where active-request uniqueness permits. A target with a different verified Twitch ID SHALL remain a conflict unless a fresh Twitch lookup confirms the new owner. Older observations SHALL NOT replace newer identity data. Request intake SHALL commit the identity transition and request assignment atomically, without a separately committed observation workflow.
 
 #### Scenario: New login already has an unverified mapping
 

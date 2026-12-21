@@ -87,6 +87,9 @@ it("backfills all modes including old reservations, inactive and cross-mode book
     db.prepare("SELECT * FROM activity_board_messages ORDER BY game_mode").raw();
   const saved = await snapshot();
   await applyD1Migrations(db, migrations.slice(17, 18));
+  const history = await db.prepare("SELECT * FROM help_requests ORDER BY id").raw();
+  await applyD1Migrations(db, migrations.slice(18, 19));
+  expect(await db.prepare("SELECT * FROM help_requests ORDER BY id").raw()).toEqual(history);
   expect(await snapshot()).toEqual(saved);
   expect(await db.prepare("SELECT id,status FROM open_request_review ORDER BY id").raw()).toEqual([
     [1, 4],

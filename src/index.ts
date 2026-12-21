@@ -96,6 +96,7 @@ import {
   prepareTwitchPublicCommand,
 } from "./infrastructure/twitch/public-commands";
 import {
+  resolveReusedLogin,
   sendTwitchChatMessage,
   TwitchApiError,
   type TwitchAuthorizationHealth,
@@ -610,7 +611,6 @@ async function buildTwitchPublicReply(
       twitchUserId,
       twitchLogin,
       gameMode: command.gameMode,
-      inGameName: twitchLogin,
       mapId: command.map.id,
       objective: command.goal,
       recipientLimit: communityConfig.policies.recipientLimit,
@@ -826,7 +826,8 @@ async function buildClaimedTwitchCommandResult(input: {
   } catch (error) {
     if (error instanceof StableTwitchIdentityConflictError) {
       return {
-        replyText: "I could not verify that Twitch login. Ask staff to check your link.",
+        replyText:
+          "I could not verify that Twitch login. Your accounts were kept separate. Try again after Twitch confirms the name change.",
         boardChanged: false,
       };
     }
@@ -892,7 +893,10 @@ async function handleTwitchEventSub(
   }
   const command = prepared.command;
   const observedAt = new Date(verification.headers.messageTimestamp);
-  const repository = new D1MvpRepository(environment.DB);
+  const repository = new D1MvpRepository(
+    environment.DB,
+    resolveReusedLogin(environment, communityConfig.twitch.clientId),
+  );
   const commandClaim = await repository.claimTwitchCommand({
     deliveryId: verification.headers.messageId,
     eventType: `command:${command.name}`,
@@ -1113,7 +1117,15 @@ export function createWorker(communityConfigOverride?: CommunityConfig) {
     ) {
       const config = communityConfigOverride ?? communityConfigFromEnvironment(environment);
       await sweepActivity(environment, scheduledTime, config.discord.guildId);
-      await publishActivity(environment, config);
+      await Promise.all([
+        publishActivity(environment, config),
+        synchronizeCanonicalBoard({
+          environment,
+          communityConfig: config,
+          changedAt: new Date(scheduledTime),
+          createIfMissing: false,
+        }).catch(() => logDiagnostic("warn", "discord_board_retry_failed", {})),
+      ]);
     },
     async fetch(
       request: Request,

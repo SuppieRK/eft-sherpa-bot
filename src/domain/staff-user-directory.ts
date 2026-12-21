@@ -4,6 +4,7 @@ export const USER_DIRECTORY_PAGE_SIZE = 10;
 
 export interface StaffUserDirectoryEntry extends UserMapping {
   twitchIdentityObserved: boolean;
+  linkVerified?: boolean;
 }
 
 export interface StaffUserDirectoryPage {

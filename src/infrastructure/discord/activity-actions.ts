@@ -167,10 +167,11 @@ export async function activityAction(
   if (!Number.isSafeInteger(requestId) || !Number.isSafeInteger(revision))
     return privateReply(stale);
   const row =
-    await environment.DB.prepare(`SELECT r.game_mode,r.map_id,coalesce(u.twitch_login,r.twitch_login) twitch_login,r.objective,r.notes,r.in_game_name,
-    (r.source_platform=1 OR u.twitch_link_verified_at IS NOT NULL) twitch_contact,
+    await environment.DB.prepare(`SELECT r.game_mode,r.map_id,coalesce(u.twitch_login,r.twitch_login) twitch_login,r.objective,r.notes,
+    coalesce(iif(r.source_platform=1,u.in_game_name,NULL),r.in_game_name) in_game_name,
+    (r.source_platform=1 OR u.twitch_link_verified_at IS NOT NULL) AND coalesce(u.twitch_login,r.twitch_login) NOT GLOB 'retired-*' twitch_contact,
     r.taken_by_discord_user_id leader,b.message_id,
-    (SELECT twitch_login FROM user_mappings WHERE discord_user_id=r.taken_by_discord_user_id AND twitch_link_verified_at IS NOT NULL) leader_login,
+    (SELECT twitch_login FROM user_mappings WHERE discord_user_id=r.taken_by_discord_user_id AND twitch_link_verified_at IS NOT NULL AND twitch_login NOT GLOB 'retired-*') leader_login,
     (SELECT user_id FROM open_request_sources WHERE request_id=r.id AND platform=0 LIMIT 1) contact
     FROM help_requests r JOIN activity_board_messages b USING(game_mode)
     LEFT JOIN user_mappings u ON (r.source_platform=1 AND u.twitch_user_id=r.twitch_user_id)
@@ -182,6 +183,11 @@ export async function activityAction(
     return privateReply(stale);
   const actor = interaction.discordUserId;
   const streamer = actor === communityConfig.discord.streamerUserId;
+  if (row.twitch_login.startsWith("retired-")) {
+    row.twitch_login = "Retired account";
+    if (!row.contact && (verb === "take" || verb === "ping"))
+      return privateReply("This Twitch account is retired. Use /requests to review the booking.");
+  }
   const override = row.leader !== null && row.leader !== actor;
   const title = `**${safeText(row.twitch_login, 55)}** · ${modeTitle(row.game_mode)} · ${resolveTarkovMap(row.map_id)?.name ?? "Unknown map"}`;
   if (override && !streamer) return privateReply(`${title} is with <@${row.leader}>.`);

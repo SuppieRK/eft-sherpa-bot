@@ -17,7 +17,7 @@ export interface CreateHelpRequest {
   twitchUserId?: string;
   twitchLogin: string;
   gameMode: GameMode;
-  inGameName: string;
+  inGameName?: string;
   mapId: string;
   objective: string;
   notes?: string;

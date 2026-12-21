@@ -3,6 +3,7 @@ import type {
   StaffUserDirectoryEntry,
   StaffUserDirectoryPage,
 } from "../../domain/staff-user-directory";
+import { directoryKey } from "../../domain/user-identity";
 
 export const DISCORD_STAFF_STATS_COMMAND = "stats";
 export const DISCORD_STAFF_USERS_COMMAND = "users";
@@ -53,7 +54,7 @@ export type UserDirectoryAction =
   | { action: "add_eft"; twitchLogin: string; pageFirst: string };
 
 function validLogin(value: string): boolean {
-  return /^[a-z0-9_]{1,25}$/.test(value);
+  return directoryKey(value) === value;
 }
 
 function encode(action: string, ...values: string[]): string {
@@ -121,13 +122,17 @@ const markdownEscapeReplacement = String.raw`\$1`;
 
 function directoryEntry(entry: StaffUserDirectoryEntry): string {
   const discordIdentity =
-    entry.discordUserId === undefined ? "Not linked (optional)" : `<@${entry.discordUserId}>`;
+    entry.discordUserId === undefined
+      ? "Not linked"
+      : `<@${entry.discordUserId}> (${entry.linkVerified ? "verified" : "unverified"})`;
   const inGameName =
     entry.inGameName === undefined
       ? "Missing"
       : entry.inGameName.replaceAll(/([\\`*_~|>])/g, markdownEscapeReplacement);
   return [
-    `Twitch: @${entry.twitchLogin} (${entry.twitchIdentityObserved ? "ID observed" : "ID not observed"})`,
+    entry.twitchLogin.startsWith("retired-")
+      ? "Twitch: Retired account"
+      : `Twitch: @${entry.twitchLogin} (${entry.twitchIdentityObserved ? "ID observed" : "ID not observed"})`,
     `Discord: ${discordIdentity}`,
     `EFT: ${inGameName}`,
   ].join("\n");

@@ -331,6 +331,28 @@ it("keeps a busy viewer out of a leader's automatic follow-up at booking and rel
   ]);
 });
 
+it("offers only free requesters in single and batched pull selectors without changing the source", async () => {
+  await book("destination", "woods", "pve", "destination");
+  await repo.reviewRaid({ groupId: 1, changedAt: new Date(now) });
+  await repo.setRaidStaffMessage(1, "review", new Date(now));
+  const busy = (await book("source")).request.id;
+  const requestId = (await book("taken", "customs")).request.id;
+  const input = { requestId, actor: "staff", streamer: true, revision: 0, now, recipientLimit: 4 };
+  expect(await repo.changeAssignment({ ...input, action: "take" })).toBe(true);
+  const free = (await book("free", "woods", "pve", "free")).request.id;
+  const single = await repo.getPullRequesterCandidates(1);
+  const batch = await repo.getPullRequesterCandidatesForRaids([1]);
+  expect(single?.source.members.map((m) => m.requestId)).toEqual([free]);
+  expect(batch.get(1)?.members.map((m) => m.requestId)).toEqual([free]);
+  expect((await repo.getRaid(2))?.members.map((m) => m.requestId)).toEqual([busy, free]);
+  expect(
+    await repo.changeAssignment({ ...input, action: "release", mapId: "customs", revision: 1 }),
+  ).toBe(true);
+  expect(
+    (await repo.getPullRequesterCandidates(1))?.source.members.map((m) => m.requestId),
+  ).toEqual([busy, free]);
+});
+
 it("reopens a frozen mixed raid and regroups the busy member past another leader's follow-up", async () => {
   const requestId = (await book("take")).request.id;
   await book("other-mode", "customs", "pvp");
@@ -354,6 +376,23 @@ it("reopens a frozen mixed raid and regroups the busy member past another leader
   const reviewed = await repo.reviewRaid({ groupId: 2, changedAt: new Date(now) });
   expect(reviewed.members.map((m) => m.requestId)).toEqual([3]);
   expect((await repo.getRaid(4))?.members.map((m) => m.requestId)).toEqual([2]);
+});
+
+it("postpones a raid and restores its members' other eligible bookings", async () => {
+  await book("one");
+  await book("sibling", "customs", "pvp");
+  const group = { groupId: 1, changedAt: new Date(now) };
+  await repo.reviewRaid(group);
+  await repo.setRaidStaffMessage(1, "review", group.changedAt);
+  await repo.startRaid({
+    ...group,
+    leaderDiscordUserId: "staff",
+    leaderType: "streamer",
+    requestTwitchCall: true,
+    canOverrideReservedLeader: true,
+  });
+  await repo.postponeRaid({ ...group, actionKey: "later" });
+  expect((await counts())[1]).toEqual([1, 1, 1, 0]);
 });
 
 it("restores only the siblings of completed members after a conventional raid", async () => {

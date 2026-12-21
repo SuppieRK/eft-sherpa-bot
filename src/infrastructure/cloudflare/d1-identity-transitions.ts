@@ -39,15 +39,32 @@ function isOlderObservation(stable: UserMappingRow | undefined, timestamp: numbe
   return stable !== undefined && Number(stable.twitchObservedAt ?? 0) > timestamp;
 }
 
-function resolveObservation(
+export type LoginResolver = (
+  login: string,
+  owner: string,
+  former: string,
+) => Promise<string | undefined>;
+
+async function resolveObservation(
   input: IdentityObservation,
   stable: UserMappingRow | undefined,
   target: UserMappingRow | undefined,
+  resolveLogin?: LoginResolver,
 ) {
   if (isOlderObservation(stable, input.timestamp)) {
     return { twitchLogin: (stable as UserMappingRow).twitchLogin, kind: "stale" as const };
   }
   if (target?.twitchUserId != null && target.twitchUserId !== input.twitchUserId) {
+    if (resolveLogin && input.timestamp > Number(target.twitchObservedAt ?? 0)) {
+      const login = await resolveLogin(input.twitchLogin, input.twitchUserId, target.twitchUserId);
+      if (login && login !== input.twitchLogin)
+        return {
+          kind: "reused" as const,
+          twitchLogin: input.twitchLogin,
+          former: target.twitchUserId,
+          login,
+        };
+    }
     throw new StableTwitchIdentityConflictError(
       "That Twitch login belongs to another verified Twitch identity. Staff must resolve it.",
     );
@@ -62,7 +79,26 @@ function resolveObservation(
 }
 
 export class D1IdentityTransitions {
-  constructor(private readonly database: D1Database) {}
+  constructor(
+    private readonly database: D1Database,
+    private readonly resolveLogin?: LoginResolver,
+  ) {}
+
+  private reassign(input: IdentityObservation, former: string, login: string) {
+    // The FK cascade keeps the previous owner's requests with that account.
+    // Refuse to displace a third mapping or a newer observation during the lookup.
+    return [
+      this.database
+        .prepare(`UPDATE user_mappings SET twitch_login=?1,twitch_observed_at=?2,updated_at=max(updated_at,?2)
+        WHERE twitch_login=?3 AND twitch_user_id=?4 AND twitch_observed_at<?2
+          AND NOT EXISTS(SELECT 1 FROM user_mappings WHERE twitch_login=?1)
+          AND NOT EXISTS(SELECT 1 FROM user_mappings WHERE twitch_user_id=?5 AND twitch_observed_at>?2)`)
+        .bind(login, input.timestamp, input.twitchLogin, former, input.twitchUserId),
+      this.database.prepare(
+        "SELECT json_extract('{}',CASE WHEN changes()=1 THEN '$' ELSE 'identity_changed' END)",
+      ),
+    ];
+  }
 
   discordAttachmentGuard(twitchLogin: string, discordUserId: string): D1PreparedStatement {
     // An invalid JSON path aborts the batch without writing a guard row.
@@ -264,7 +300,7 @@ export class D1IdentityTransitions {
                    AND conflict.twitch_login = ?
                    AND conflict.game_mode = request.game_mode
                    AND conflict.map_id = request.map_id
-                   AND conflict.state IN (0, 1)
+                   AND (CASE WHEN conflict.state IN (0,1) THEN 1 END)=1
                )`,
         )
         .bind(twitchLogin, timestamp, input.twitchUserId, twitchLogin, twitchLogin),
@@ -304,8 +340,16 @@ export class D1IdentityTransitions {
           .prepare(`SELECT ${mappingProjection} FROM user_mappings WHERE twitch_login = ?`)
           .bind(input.twitchLogin)
           .first<UserMappingRow>()) ?? undefined);
-    const resolution = resolveObservation(observation, stable, target);
+    const resolution = await resolveObservation(observation, stable, target, this.resolveLogin);
     const mapping = { ...input, twitchLogin: resolution.twitchLogin };
+    if (resolution.kind === "reused")
+      return {
+        twitchLogin: resolution.twitchLogin,
+        statements: [
+          ...this.reassign(observation, resolution.former, resolution.login),
+          ...this.mappingStatements(mapping),
+        ],
+      };
     if (resolution.kind === "merge") {
       // These statements join the request/assignment batch; never commit the merge first.
       return {
@@ -338,8 +382,15 @@ export class D1IdentityTransitions {
     const stable = stableResult?.results[0];
     const target = targetResult?.results[0];
     const observation = { twitchLogin, twitchUserId: input.twitchUserId, timestamp };
-    const resolution = resolveObservation(observation, stable, target);
+    const resolution = await resolveObservation(observation, stable, target, this.resolveLogin);
     if (resolution.kind === "stale") return;
+    if (resolution.kind === "reused") {
+      await this.database.batch([
+        ...this.reassign(observation, resolution.former, resolution.login),
+        ...this.mappingStatements({ ...observation, twitchObservationTimestamp: timestamp }),
+      ]);
+      return;
+    }
     if (resolution.kind === "merge") {
       await this.database.batch(
         this.mergeStatements(observation, stable as UserMappingRow, target as UserMappingRow),

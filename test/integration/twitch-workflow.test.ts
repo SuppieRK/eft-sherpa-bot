@@ -351,10 +351,35 @@ describe("Twitch private-pilot commands", () => {
         `SELECT twitch_login AS twitchLogin, in_game_name AS inGameName
          FROM user_mappings`,
       ).first(),
-    ).toEqual({ twitchLogin: "viewer", inGameName: "viewer" });
+    ).toEqual({ twitchLogin: "viewer", inGameName: null });
+    expect(
+      await env.DB.prepare("SELECT in_game_name FROM help_requests").first("in_game_name"),
+    ).toBe("viewer");
     expect(
       await env.DB.prepare(`SELECT count(*) AS count, objective FROM help_requests`).first(),
     ).toEqual({ count: 1, objective: "pocket watch" });
+  });
+
+  it("uses the saved EFT name for Twitch bookings and raid details", async () => {
+    const repo = new D1MvpRepository(env.DB);
+    await repo.upsertUserMapping({
+      twitchLogin: "viewer",
+      twitchUserId: "twitch-viewer",
+      inGameName: "Real PMC",
+      observedAt: new Date(),
+    });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ data: [{ is_sent: true }] }));
+    const context = createExecutionContext();
+    await worker.fetch(
+      await eventSubRequest("!request pve customs pocket watch", "eft"),
+      testEnvironment,
+      context,
+    );
+    await waitOnExecutionContext(context);
+    expect(
+      await env.DB.prepare("SELECT in_game_name FROM help_requests").first("in_game_name"),
+    ).toBe("Real PMC");
+    expect((await repo.getRaid(1))?.members[0]?.inGameName).toBe("Real PMC");
   });
 
   it.each([false, true])(
@@ -471,6 +496,92 @@ describe("Twitch private-pilot commands", () => {
          FROM help_requests WHERE state IN (0, 1)`,
       ).first(),
     ).resolves.toEqual({ count: 1, twitchLogin: "new_viewer_name" });
+  });
+
+  it.each(["!request pve customs new owner", "!queue"])(
+    "resolves a recycled login by ID without transferring the former profile for %s",
+    async (command) => {
+      const repo = new D1MvpRepository(env.DB);
+      await repo.createRequest({
+        sourcePlatform: "twitch",
+        sourceDeliveryId: "original",
+        twitchUserId: "former",
+        twitchLogin: "viewer",
+        discordUserId: "original-discord",
+        gameMode: "pve",
+        mapId: "customs",
+        objective: "Old goal",
+        inGameName: "Old PMC",
+        observedAt: new Date(1000),
+        recipientLimit: 4,
+      });
+      await env.DB.exec("UPDATE user_mappings SET twitch_link_verified_at=1000");
+      const calls = vi.spyOn(globalThis, "fetch").mockImplementation((url) => {
+        if (typeof url === "string" && url.includes("/users?"))
+          return Promise.resolve(
+            Response.json({
+              data: [
+                { id: "former", login: "renamed" },
+                { id: "twitch-viewer", login: "viewer" },
+              ],
+            }),
+          );
+        return Promise.resolve(Response.json({ data: [{ is_sent: true, message_id: "sent" }] }));
+      });
+      const context = createExecutionContext();
+      await worker.fetch(await eventSubRequest(command, "reuse"), testEnvironment, context);
+      await waitOnExecutionContext(context);
+      expect(await repo.findUserMappingByTwitchLogin("renamed")).toMatchObject({
+        twitchUserId: "former",
+        discordUserId: "original-discord",
+        inGameName: "Old PMC",
+        linkVerified: true,
+      });
+      expect(await repo.findUserMappingByTwitchLogin("viewer")).toEqual({
+        twitchLogin: "viewer",
+        twitchUserId: "twitch-viewer",
+        twitchIdentityObserved: true,
+      });
+      expect((await repo.getRaid(1))?.members.map((m) => m.twitchLogin)).toEqual(
+        command === "!queue" ? ["renamed"] : ["renamed", "viewer"],
+      );
+      expect(calls).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("keeps a retired account's booking separate and unreachable by the recycled Twitch name", async () => {
+    const repo = new D1MvpRepository(env.DB);
+    await repo.createRequest({
+      sourcePlatform: "twitch",
+      sourceDeliveryId: "original",
+      twitchUserId: "former",
+      twitchLogin: "viewer",
+      gameMode: "pve",
+      mapId: "customs",
+      objective: "Old goal",
+      observedAt: new Date(1000),
+      recipientLimit: 4,
+    });
+    vi.spyOn(globalThis, "fetch").mockImplementation((url) =>
+      Promise.resolve(
+        typeof url === "string" && url.includes("/users?")
+          ? Response.json({ data: [{ id: "twitch-viewer", login: "viewer" }] })
+          : Response.json({ data: [{ is_sent: true, message_id: "sent" }] }),
+      ),
+    );
+    const context = createExecutionContext();
+    await worker.fetch(
+      await eventSubRequest("!request pve customs new owner", "recycled"),
+      testEnvironment,
+      context,
+    );
+    await waitOnExecutionContext(context);
+    const members = (await repo.getRaid(1))?.members;
+    expect(members?.[0]).toMatchObject({ skipTwitchCall: true, twitchLogin: "Retired account" });
+    expect(members?.[1]?.twitchLogin).toBe("viewer");
+    const directory = await repo.getUserDirectoryPage({ direction: "first" });
+    const former = directory.entries.find((entry) => entry.twitchUserId === "former");
+    expect(await repo.findUserMappingByTwitchLogin(former?.twitchLogin ?? "")).toEqual(former);
   });
 
   it("does not replace another verified identity before a queue lookup", async () => {

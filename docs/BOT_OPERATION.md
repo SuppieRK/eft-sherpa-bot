@@ -115,4 +115,8 @@ The streamer and volunteer sherpas can use `/stats` only in the Discord staff ch
 
 The streamer and volunteer sherpas can use `/users` only in the Discord staff channel. The bot shows ten users at a time in Twitch-name order. Use **Previous** and **Next** to move through the list. The list shows if the bot observed the Twitch ID, if Discord is linked, and if the Escape from Tarkov name is present.
 
-Select **View user details** to inspect a profile. Staff can add a missing Escape from Tarkov name. Only the streamer can select **Reset Twitch link** and confirm. This keeps bookings and statistics. The viewer must verify both accounts again with `/link-twitch`.
+Select **View user details** to inspect a profile. Check the verified or unverified label next to the Discord member. Ask unverified members to use `/link-twitch`. Staff can add a missing Escape from Tarkov name. Twitch bookings show the saved name. If the name is missing, the booking shows the login until staff add the name.
+
+If Twitch reuses a login, the bot checks both account IDs with Twitch. The former owner keeps their profile and bookings under their current login. If Twitch no longer lists that account, the bot marks it as retired and stops Twitch calls to it. Only the streamer can select **Reset Twitch link** and confirm. This keeps bookings and statistics. The viewer must verify both accounts again with `/link-twitch`.
+
+Activity lists update when an assignment ends or a raid review closes. Other open reviews, raids and reservations can still block requests. Use `/requests` to check the status. If Discord delays an edit, the bot retries the affected message. The next one-minute check also retries pending board edits. It does not repeat raid calls. Check the raid details for the delivery result on each platform.

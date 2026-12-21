@@ -3,7 +3,14 @@ import { prepareTwitchPublicCommand } from "../../src/infrastructure/twitch/publ
 import { renderQueueFacts } from "../../src/presentation/public-responses";
 
 describe("public commands", () => {
-  it.each(["!queue", "  !QUEUE  "])("prepares %s without raw text", (text) => {
+  it.each([
+    "!queue",
+    "  !QUEUE  ",
+    "!queue \u{E0000}",
+    "!queue\u200b",
+    "!queue \u2063",
+    "!queue \u{E0001}",
+  ])("prepares %s without raw text", (text) => {
     expect(prepareTwitchPublicCommand(text)).toEqual({ kind: "ready", command: { name: "queue" } });
   });
 

@@ -4,6 +4,10 @@
 
 Define automatic grouping, stable service order, staff-board operation, completion, and requester transitions.
 ## Requirements
+### Requirement: Synchronize conventional and activity boards
+
+Pull selectors SHALL exclude individually assigned viewers and retain navigation between source groups. An empty source SHALL offer no selectable requester. Staff actions SHALL publish affected activity lists without waiting for cron. Review creation, dismissal and postponement SHALL check the affected raid independently of changes made by triggers. After both call attempts the Worker SHALL refresh the same active start and display its saved outcomes. The Worker SHALL escape Markdown links in requester text and keep complete Unicode characters in selector descriptions.
+
 ### Requirement: New requests are assigned atomically
 Every accepted new help request SHALL commit as a planned request with exactly one open membership. The transaction SHALL fill the earliest eligible compatible unreviewed planned raid with capacity or create one new raid at the unified normal tail. Compatibility SHALL require the same game mode and map. The transaction SHALL enforce configured requester capacity and SHALL leave no committed active request without an open membership.
 

@@ -350,6 +350,20 @@ describe("unified staff board", () => {
     expect(JSON.stringify(message)).not.toContain("Pull requester up");
   });
 
+  it("renders literal goals and notes and keeps emoji intact in both requester menus", () => {
+    const goal = "x".repeat(99) + "🎯[task](https://example.org)";
+    const member = { ...requester, objective: goal, notes: "[note](https://example.org)" };
+    const review = { ...raid, automaticFill: false, members: [member] };
+    const message = renderRaidMessage(review, undefined, { ...review, id: 8 });
+    const fields = message.embeds?.[0]?.fields?.map((f) => f.value).join(" ");
+    expect(fields).toContain("\\[task\\]");
+    expect(fields).toContain("\\[note\\]");
+    const menus = message.components
+      .flatMap((r) => r.components)
+      .flatMap((c) => ("options" in c ? c.options.map((o) => o.description) : []));
+    expect(menus.filter((d) => d === "x".repeat(99))).toHaveLength(3);
+  });
+
   it("labels pull candidates with Twitch nicknames and describes them with goals", () => {
     const destination = { ...raid, automaticFill: false, staffMessageId: "review-message" };
     const source = {

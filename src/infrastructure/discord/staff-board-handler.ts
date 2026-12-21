@@ -9,6 +9,7 @@ import { logDiagnostic } from "../cloudflare/diagnostics";
 import type { CloudflareEnvironment } from "../cloudflare/environment";
 import { scheduleBackground, type TrackedExecutionContext } from "../cloudflare/telemetry";
 import { sendTwitchChatMessage } from "../twitch/twitch-api";
+import { publishActivity } from "./activity-board";
 import {
   DISCORD_EPHEMERAL_MESSAGE_FLAG,
   DISCORD_INTERACTION_RESPONSE_CHANNEL_MESSAGE,
@@ -214,21 +215,24 @@ class StaffBoardHandler {
     return deferredEphemeral();
   }
 
-  private refreshBoardLater(): void {
+  private refreshBoardLater(activityChanged = true): void {
     scheduleBackground(
       this.dependencies.context,
       "discord.board_drain",
       this.dependencies.environment,
       async (environment) => {
-        await synchronizeCanonicalBoard({
-          environment,
-          communityConfig: this.dependencies.communityConfig,
-          changedAt: this.dependencies.changedAt,
-          createIfMissing: false,
-          ...(this.dependencies.context === undefined
-            ? {}
-            : { context: this.dependencies.context }),
-        });
+        await Promise.all([
+          activityChanged && publishActivity(environment, this.dependencies.communityConfig),
+          synchronizeCanonicalBoard({
+            environment,
+            communityConfig: this.dependencies.communityConfig,
+            changedAt: this.dependencies.changedAt,
+            createIfMissing: false,
+            ...(this.dependencies.context === undefined
+              ? {}
+              : { context: this.dependencies.context }),
+          }),
+        ]);
       },
     );
   }
@@ -469,11 +473,23 @@ class StaffBoardHandler {
       "discord.raid_calls",
       this.dependencies.environment,
       async (environment) => {
-        await sendRaidCalls(
-          started,
-          { ...this.dependencies, environment },
-          new D1MvpRepository(environment.DB),
-        );
+        const repository = new D1MvpRepository(environment.DB);
+        await sendRaidCalls(started, { ...this.dependencies, environment }, repository);
+        const current = await repository.getRaid(started.id);
+        if (
+          current?.state === "active" &&
+          current.startedAt === started.startedAt &&
+          current.staffMessageId === started.staffMessageId
+        ) {
+          await synchronizeRaidDetails({
+            environment,
+            communityConfig,
+            repository,
+            changedAt,
+            raid: current,
+            reason: "refresh",
+          });
+        }
       },
     );
     this.refreshBoardLater();
@@ -654,7 +670,7 @@ class StaffBoardHandler {
         expectedMessageId: interaction.messageId,
         changedAt,
       });
-      if (changed) this.refreshBoardLater();
+      if (changed) this.refreshBoardLater(false);
       return ephemeral(
         changed
           ? "Updating the raid board page."
@@ -680,7 +696,7 @@ class StaffBoardHandler {
           actionKey: interaction.interactionId,
           changedAt,
         });
-        if (changed) this.refreshBoardLater();
+        if (changed) this.refreshBoardLater(false);
         const confirmation =
           boardAction.action === "unmove" ? "Raid unpinned." : "Raid pinned to the top.";
         return ephemeral(

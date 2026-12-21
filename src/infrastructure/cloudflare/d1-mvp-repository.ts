@@ -35,10 +35,11 @@ import {
   USER_DIRECTORY_PAGE_SIZE,
   type UserDirectoryDirection,
 } from "../../domain/staff-user-directory";
-import { normalizeTwitchLogin } from "../../domain/user-identity";
+import { directoryKey, normalizeTwitchLogin } from "../../domain/user-identity";
 import { ACTIVITY_WINDOW_MS } from "./activity";
 import {
   D1IdentityTransitions,
+  type LoginResolver,
   rethrowDiscordAttachmentConflict,
   type UserMappingRow,
 } from "./d1-identity-transitions";
@@ -131,6 +132,7 @@ function directoryEntry(row: UserMappingRow): StaffUserDirectoryEntry {
   return {
     twitchLogin: row.twitchLogin,
     twitchIdentityObserved: row.twitchUserId !== null,
+    ...(row.verifiedAt == null ? {} : { linkVerified: true }),
     ...(row.twitchUserId === null ? {} : { twitchUserId: row.twitchUserId }),
     ...(row.discordUserId === null ? {} : { discordUserId: row.discordUserId }),
     ...(row.discordDisplayName === null ? {} : { discordDisplayName: row.discordDisplayName }),
@@ -381,8 +383,10 @@ function memberFromRow(row: RaidRow): StaffBoardMember | undefined {
   return {
     id: row.memberId,
     requestId: row.requestId,
-    twitchLogin: row.twitchLogin,
-    ...(row.skipTwitchCall ? { skipTwitchCall: true } : {}),
+    twitchLogin: row.twitchLogin.startsWith("retired-") ? "Retired account" : row.twitchLogin,
+    ...(row.skipTwitchCall || row.twitchLogin.startsWith("retired-")
+      ? { skipTwitchCall: true }
+      : {}),
     inGameName: row.inGameName,
     ...(row.discordUserId === null ? {} : { discordUserId: row.discordUserId }),
     objective: row.objective,
@@ -416,7 +420,7 @@ function nextMoveRaidSql(source: string): string {
     ORDER BY destination.service_key, destination.id LIMIT 1`;
 }
 
-function raidSelectSql(where: string, memberState?: number): string {
+function raidSelectSql(where: string, memberState?: number | "pull"): string {
   return `/* d1:raid.hydrate */ SELECT raid.id,
                  CASE raid.game_mode WHEN 0 THEN 'pvp-seasonal'
                       WHEN 1 THEN 'pvp' ELSE 'pve' END AS gameMode,
@@ -443,20 +447,27 @@ function raidSelectSql(where: string, memberState?: number): string {
                    THEN (${nextMoveRaidSql("raid")}) END AS nextMoveRaidId,
                  member.id AS memberId, member.state AS memberState,
                  member.request_id AS requestId,
-                 coalesce(stable_mapping.twitch_login, request.twitch_login) AS twitchLogin,
-                 request.source_platform=0 AND stable_mapping.twitch_link_verified_at IS NULL AS skipTwitchCall,
-                 request.in_game_name AS inGameName,
+                 coalesce(twitch.twitch_login,discord.twitch_login,request.twitch_login) AS twitchLogin,
+                 request.source_platform=0 AND discord.twitch_link_verified_at IS NULL AS skipTwitchCall,
+                 coalesce(twitch.in_game_name,request.in_game_name) AS inGameName,
                  CASE WHEN request.source_platform=0 THEN request.discord_user_id
-                      WHEN stable_mapping.twitch_link_verified_at IS NOT NULL THEN stable_mapping.discord_user_id END AS discordUserId,
+                      WHEN twitch.twitch_link_verified_at IS NOT NULL THEN twitch.discord_user_id END AS discordUserId,
                  request.objective, request.notes, member.position AS memberPosition
           FROM raid_groups AS raid
           LEFT JOIN raid_group_members AS member
             ON member.group_id = raid.id
-           ${memberState === undefined ? "" : `AND member.state = ${memberState}`}
+           ${memberState === undefined ? "" : `AND member.state = ${memberState === "pull" ? 0 : memberState}`}
           LEFT JOIN help_requests AS request ON request.id = member.request_id
-          LEFT JOIN user_mappings AS stable_mapping
-            ON (request.source_platform=1 AND stable_mapping.twitch_user_id=request.twitch_user_id)
-              OR (request.source_platform=0 AND stable_mapping.discord_user_id=request.discord_user_id AND stable_mapping.twitch_link_verified_at IS NOT NULL)
+           ${
+             memberState === "pull"
+               ? `AND (request.protected IS NULL OR NOT EXISTS (
+              SELECT 1 FROM individually_busy WHERE request_id=member.request_id
+           ))`
+               : ""
+           }
+          LEFT JOIN user_mappings AS twitch ON twitch.twitch_user_id=iif(request.source_platform=1,request.twitch_user_id,NULL)
+          LEFT JOIN user_mappings AS discord ON discord.discord_user_id=iif(request.source_platform=0,request.discord_user_id,NULL)
+            AND discord.twitch_link_verified_at IS NOT NULL
           ${where}
           ORDER BY raid.service_lane, raid.service_key, raid.id, member.position`;
 }
@@ -647,8 +658,11 @@ export class D1MvpRepository
 {
   private readonly identities: D1IdentityTransitions;
 
-  constructor(private readonly database: D1Database) {
-    this.identities = new D1IdentityTransitions(database);
+  constructor(
+    private readonly database: D1Database,
+    resolveLogin?: LoginResolver,
+  ) {
+    this.identities = new D1IdentityTransitions(database, resolveLogin);
   }
 
   private boardDirtyStatement(
@@ -712,7 +726,7 @@ export class D1MvpRepository
       ...(input.discordDisplayName === undefined
         ? {}
         : { discordDisplayName: input.discordDisplayName }),
-      inGameName: input.inGameName,
+      ...(input.inGameName === undefined ? {} : { inGameName: input.inGameName }),
       timestamp,
       ...(input.sourcePlatform === "twitch" && input.twitchUserId !== undefined
         ? { twitchObservationTimestamp: timestamp }
@@ -743,29 +757,24 @@ export class D1MvpRepository
           `INSERT OR IGNORE INTO help_requests
            (source_platform, source_delivery_id, discord_user_id, twitch_user_id, twitch_login,
             in_game_name, game_mode, map_id, objective, notes, state, created_at, updated_at,board_visible)
-         VALUES (
-           ?, ?,
-           coalesce(?, (SELECT discord_user_id FROM user_mappings WHERE twitch_login = ?)),
-           coalesce(?, (SELECT twitch_user_id FROM user_mappings WHERE twitch_login = ?)),
-           ?, ?, ?, ?, ?, ?, 1, ?, ?, iif(iif(?1=0,?3,?5) IS NOT NULL,1,NULL)
-         )
+         SELECT ?, ?, coalesce(?,discord_user_id),coalesce(?,twitch_user_id),
+           twitch_login,coalesce(?,in_game_name,twitch_login), ?, ?, ?, ?, 1, ?, ?, iif(iif(?1=0,?3,?4) IS NOT NULL,1,NULL)
+         FROM user_mappings WHERE twitch_login=?
          RETURNING ${requestProjection()}`,
         )
         .bind(
           platform,
           input.sourceDeliveryId,
           input.discordUserId ?? null,
-          twitchLogin,
           input.twitchUserId ?? null,
-          twitchLogin,
-          twitchLogin,
-          input.inGameName.trim(),
+          input.inGameName?.trim() ?? null,
           gameModeCode(input.gameMode),
           input.mapId,
           objective,
           notes ?? null,
           timestamp,
           timestamp,
+          twitchLogin,
         ),
       this.database
         .prepare(`INSERT INTO recent_activity(platform,user_id,last_active_at)
@@ -908,7 +917,7 @@ export class D1MvpRepository
         .prepare(
           `SELECT ${existingFields}
            FROM help_requests
-           WHERE twitch_login = ? AND game_mode = ? AND map_id = ? AND state IN (0, 1)
+           WHERE twitch_login = ? AND game_mode = ? AND map_id = ? AND (CASE WHEN state IN (0,1) THEN 1 END)=1
              AND NOT (source_platform = ? AND source_delivery_id = ?)
            ORDER BY id LIMIT 1`,
         )
@@ -985,7 +994,9 @@ export class D1MvpRepository
         caller: {
           ...common,
           leaderDiscordUserId: selected.leaderDiscordUserId,
-          ...(selected.leaderLogin ? { leaderLogin: selected.leaderLogin } : {}),
+          ...(selected.leaderLogin && !selected.leaderLogin.startsWith("retired-")
+            ? { leaderLogin: selected.leaderLogin }
+            : {}),
         },
       };
     if (selected.groupId === null) return {};
@@ -1536,9 +1547,9 @@ export class D1MvpRepository
     return raid;
   }
 
-  private async openRaid(id: number) {
+  private async openRaid(id: number, members: 0 | "pull" = 0) {
     const { results } = await this.database
-      .prepare(raidSelectSql("WHERE raid.id=? AND raid.state IN (0,1)", 0))
+      .prepare(raidSelectSql("WHERE raid.id=? AND raid.state IN (0,1)", members))
       .bind(id)
       .all<RaidRow>();
     return mapRaidRows(results)[0];
@@ -1562,8 +1573,8 @@ export class D1MvpRepository
       )
       .first<PullSourceRow>();
     if (selected === null) return undefined;
-    const source = await this.openRaid(selected.groupId);
-    if (source === undefined || source.members.length === 0) return undefined;
+    const source = await this.openRaid(selected.groupId, "pull");
+    if (source === undefined) return undefined;
     return { source: pullSourceWithNavigation(source, selected) };
   }
 
@@ -1583,7 +1594,7 @@ export class D1MvpRepository
     const sourceIds = [...new Set(pairs.map((pair) => pair.sourceGroupId))];
     if (sourceIds.length === 0) return new Map();
     const rows = await this.database
-      .prepare(raidSelectSql(`WHERE raid.id IN (${sourceIds.map(() => "?").join(", ")})`, 0))
+      .prepare(raidSelectSql(`WHERE raid.id IN (${sourceIds.map(() => "?").join(", ")})`, "pull"))
       .bind(...sourceIds)
       .all<RaidRow>();
     const sources = new Map(mapRaidRows(rows.results).map((raid) => [raid.id, raid]));
@@ -2009,7 +2020,8 @@ export class D1MvpRepository
         .bind(input.messageId ?? null, timestamp, input.groupId, input.expectedMessageId ?? null),
       this.boardDirtyStatement(timestamp, true),
     ]);
-    return Number(result?.meta.changes ?? 0) === 1;
+    // D1 also counts the activity changes made by review triggers.
+    return Number(result?.meta.changes)>0;
   }
 
   async dismissRaidReview(input: {
@@ -2027,7 +2039,7 @@ export class D1MvpRepository
         .bind(timestamp, input.groupId, input.expectedMessageId),
       this.boardDirtyStatement(timestamp),
     ]);
-    return Number(result?.meta.changes ?? 0) === 1;
+    return Number(result?.meta.changes)>0;
   }
 
   async completeRaid(input: {
@@ -2509,7 +2521,7 @@ export class D1MvpRepository
         .bind(SORT_STEP, input.actionKey, timestamp, input.groupId),
       this.boardDirtyStatement(timestamp, true),
     ]);
-    if (Number(results[0]?.meta.changes ?? 0) !== 1)
+    if (!results[0]?.meta.changes)
       throw new RepositoryInvariantError("That raid is no longer active.");
   }
 
@@ -2612,7 +2624,7 @@ export class D1MvpRepository
     let statement = this.database.prepare(
       `SELECT twitch_login AS twitchLogin, twitch_user_id AS twitchUserId,
               discord_user_id AS discordUserId, discord_display_name AS discordDisplayName,
-              in_game_name AS inGameName
+              in_game_name AS inGameName,twitch_link_verified_at AS verifiedAt
        FROM user_mappings ${boundary}
        ORDER BY twitch_login ${order} LIMIT ?`,
     );
@@ -2639,17 +2651,7 @@ export class D1MvpRepository
     const lookahead = result.results.length > USER_DIRECTORY_PAGE_SIZE;
     const selected = result.results.slice(0, USER_DIRECTORY_PAGE_SIZE);
     if (reverse) selected.reverse();
-    const entries = selected.map((row): StaffUserDirectoryEntry => {
-      const entry: StaffUserDirectoryEntry = {
-        twitchLogin: row.twitchLogin,
-        twitchIdentityObserved: row.twitchUserId !== null,
-      };
-      if (row.twitchUserId !== null) entry.twitchUserId = row.twitchUserId;
-      if (row.discordUserId !== null) entry.discordUserId = row.discordUserId;
-      if (row.discordDisplayName !== null) entry.discordDisplayName = row.discordDisplayName;
-      if (row.inGameName !== null) entry.inGameName = row.inGameName;
-      return entry;
-    });
+    const entries = selected.map(directoryEntry);
     let hasPrevious: boolean;
     if (input.direction === "first") {
       hasPrevious = false;
@@ -2670,13 +2672,13 @@ export class D1MvpRepository
   async findUserMappingByTwitchLogin(
     twitchLogin: string,
   ): Promise<StaffUserDirectoryEntry | undefined> {
-    const normalized = normalizeTwitchLogin(twitchLogin);
+    const normalized = directoryKey(twitchLogin);
     if (normalized === undefined) return undefined;
     const row = await this.database
       .prepare(
         `SELECT twitch_login AS twitchLogin, twitch_user_id AS twitchUserId,
                 discord_user_id AS discordUserId, discord_display_name AS discordDisplayName,
-                in_game_name AS inGameName FROM user_mappings WHERE twitch_login = ?`,
+                in_game_name AS inGameName,twitch_link_verified_at AS verifiedAt FROM user_mappings WHERE twitch_login = ?`,
       )
       .bind(normalized)
       .first<UserMappingRow>();
@@ -2688,7 +2690,7 @@ export class D1MvpRepository
     inGameName: string;
     changedAt: Date;
   }): Promise<{ outcome: "updated" | "stale"; entry?: StaffUserDirectoryEntry }> {
-    const normalized = normalizeTwitchLogin(input.twitchLogin);
+    const normalized = directoryKey(input.twitchLogin);
     const inGameName = input.inGameName.trim();
     if (normalized === undefined || inGameName.length < 1 || inGameName.length > 64) {
       return { outcome: "stale" };
@@ -2700,7 +2702,7 @@ export class D1MvpRepository
          RETURNING twitch_login AS twitchLogin, twitch_user_id AS twitchUserId,
                    discord_user_id AS discordUserId,
                    discord_display_name AS discordDisplayName,
-                   in_game_name AS inGameName`,
+                   in_game_name AS inGameName,twitch_link_verified_at AS verifiedAt`,
       )
       .bind(inGameName, epoch(input.changedAt), normalized)
       .first<UserMappingRow>();

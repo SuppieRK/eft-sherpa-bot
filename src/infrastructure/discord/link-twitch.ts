@@ -1,7 +1,9 @@
 import type { CommunityConfig } from "../../config/community";
+import { StableTwitchIdentityConflictError } from "../../domain/sherpa-repository";
 import { normalizeTwitchLogin } from "../../domain/user-identity";
 import { D1IdentityTransitions } from "../cloudflare/d1-identity-transitions";
 import type { CloudflareEnvironment } from "../cloudflare/environment";
+import { resolveReusedLogin } from "../twitch/twitch-api";
 import { discordReceipt } from "./mutation-lifecycle";
 
 export const DISCORD_LINK_TWITCH_COMMAND = "link-twitch";
@@ -17,7 +19,7 @@ async function digest(value: string) {
 export function verifiedProfile(db: D1Database, actor: string) {
   return db
     .prepare(`SELECT twitch_login,twitch_user_id,in_game_name FROM user_mappings
-    WHERE discord_user_id=? AND twitch_link_verified_at IS NOT NULL AND twitch_user_id IS NOT NULL`)
+    WHERE discord_user_id=? AND twitch_link_verified_at IS NOT NULL AND twitch_user_id IS NOT NULL AND twitch_login NOT GLOB 'retired-*'`)
     .bind(actor)
     .first<{ twitch_login: string; twitch_user_id: string; in_game_name: string | null }>();
 }
@@ -98,7 +100,8 @@ function invalid() {
 }
 
 async function linkProfile(
-  db: D1Database,
+  env: CloudflareEnvironment,
+  clientId: string,
   profile: { id: string; login?: string },
   actor: string,
   key: string,
@@ -106,7 +109,11 @@ async function linkProfile(
 ) {
   const login = normalizeTwitchLogin(profile.login ?? "");
   if (!login) return invalid();
-  const mapping = await new D1IdentityTransitions(db).prepareRequestMapping({
+  const db = env.DB;
+  const mapping = await new D1IdentityTransitions(
+    db,
+    resolveReusedLogin(env, clientId),
+  ).prepareRequestMapping({
     discordUserId: actor,
     twitchUserId: profile.id,
     twitchLogin: login,
@@ -166,6 +173,14 @@ function redirectToProvider(
 }
 
 function verificationFailure(error: unknown) {
+  if (
+    error instanceof StableTwitchIdentityConflictError ||
+    (error instanceof Error && error.message.includes("identity_changed"))
+  )
+    return outcome(
+      "Twitch could not confirm the name change. The accounts are still separate. Check your Twitch login before connecting again.",
+      409,
+    );
   if (error instanceof Error && error.message.includes("assignment conflict"))
     return outcome(
       "Both accounts have reserved or assigned requests. Ask the streamer to resolve them before linking.",
@@ -231,7 +246,8 @@ export async function authorize(
   try {
     const profile = await exchange(env, config, phase, code ?? "");
     if (!profile?.id) return invalid();
-    if (phase === "twitch") return await linkProfile(db, profile, actor, key, observed);
+    if (phase === "twitch")
+      return await linkProfile(env, config.twitch.clientId, profile, actor, key, observed);
     if (profile.id !== actor)
       return outcome(
         "Use the Discord account that started this request. Return to Discord and try again.",

@@ -84,7 +84,7 @@ GitHub SHALL store the Twitch client secret and SHALL generate, mask, and upload
 - **THEN** a new token is uploaded and validated without a code or schema change
 
 ### Requirement: Deployment schedules only activity maintenance
-The internal Worker SHALL have no Twitch schedule refresh route and SHALL use a one-minute cron trigger only for activity and expiry of link attempts. The Twitch application token SHALL remain available for chat delivery and authorization health checks.
+The internal Worker SHALL have no Twitch schedule refresh route. The one-minute trigger SHALL process activity, expire link attempts and retry pending edits of an existing canonical board through its leased writer. It SHALL NOT create a raid board or repeat a raid call. The Twitch application token SHALL remain available for chat delivery, login conflict checks and authorization health checks.
 
 #### Scenario: Private Worker is deployed
 - **WHEN** deployment configuration is rendered

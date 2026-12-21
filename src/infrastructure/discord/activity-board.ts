@@ -66,18 +66,19 @@ function render(board: Board, rows: ActivityRow[], previousPage: boolean, nextPa
         content: `### ${resolveTarkovMap(row.map_id)?.name ?? "Unknown map"}`,
       });
     }
+    const retired = row.twitch_login.startsWith("retired-");
     const contact = row.contact ? ` · <@${row.contact}>` : " · Twitch only";
     const status = row.leader
       ? `With <@${row.leader}>`
       : `<t:${Math.floor((row.active ?? row.created_at) / 1000)}:R>`;
-    const content = `**${safeText(row.twitch_login, 55)}**${contact} · ${status}\n${safeText(row.objective, 155)}`;
+    const content = `**${retired ? "Retired account" : safeText(row.twitch_login, 55)}**${contact} · ${status}\n${safeText(row.objective, 155)}`;
     sections.push({
       type: 9,
       components: [{ type: 10, content }],
       accessory: button(
         row.leader ? "Manage" : "Take",
         `activity:${row.leader ? "manage" : "take"}:${row.id}:${row.revision}`,
-        false,
+        retired && !row.contact && !row.leader,
         row.leader ? 2 : 1,
       ),
     });
@@ -257,26 +258,32 @@ async function editActivityPost(
   payload: ReturnType<typeof render>,
   leaseUntil: number,
 ) {
-  try {
-    await updateDiscordMessage(environment, channel, messageId, payload);
-  } catch (error) {
-    let delay = 500;
-    if (error instanceof DiscordApiError) {
-      if (error.status === 429) delay = error.retryAfterMs ?? 0;
-      else if (error.status < 500) throw error;
-    } else if (
-      !(error instanceof TypeError || (error instanceof Error && error.name === "TimeoutError"))
-    )
-      throw error;
-    if (
-      !(delay > 0 && delay <= 5000) ||
-      Date.now() + delay + DISCORD_REQUEST_TIMEOUT_MS >= leaseUntil
-    )
-      throw error;
-    await new Promise((resolve) => setTimeout(resolve, delay));
-    if (Date.now() + DISCORD_REQUEST_TIMEOUT_MS >= leaseUntil) throw error;
-    await updateDiscordMessage(environment, channel, messageId, payload);
+  // One retry for a transient failure. Discord may rate limit two successive edits.
+  // oxlint-disable no-await-in-loop -- Honour Discord's delay before retrying this one message.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await updateDiscordMessage(environment, channel, messageId, payload);
+      return;
+    } catch (error) {
+      const rateLimited = error instanceof DiscordApiError && error.status === 429;
+      if (attempt >= (rateLimited ? 2 : 1)) throw error;
+      const delay = editRetryDelay(error);
+      if (!delay || Date.now() + delay + DISCORD_REQUEST_TIMEOUT_MS >= leaseUntil) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      if (Date.now() + DISCORD_REQUEST_TIMEOUT_MS >= leaseUntil) throw error;
+    }
   }
+  // oxlint-enable no-await-in-loop
+}
+
+function editRetryDelay(error: unknown) {
+  if (error instanceof DiscordApiError) {
+    if (error.status === 429) return error.retryAfterMs;
+    if (error.status >= 500) return 500;
+  }
+  if (error instanceof TypeError || (error instanceof Error && error.name === "TimeoutError"))
+    return 500;
+  return undefined;
 }
 
 async function currentPage(db: D1Database, board: Board) {

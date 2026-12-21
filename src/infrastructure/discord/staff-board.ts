@@ -164,7 +164,16 @@ function raidName(raid: StaffBoardRaid): string {
 }
 
 function escapeMarkdown(value: string): string {
-  return value.replaceAll(/([\\`*_~|>])/g, String.raw`\$1`);
+  return value.replaceAll(/([\\`*_~|><[\]#])/g, String.raw`\$1`);
+}
+
+function requesterOption(member: StaffBoardRaid["members"][number]) {
+  const description = member.objective.slice(0, 100);
+  return {
+    label: `@${member.twitchLogin}`.slice(0, 100),
+    value: String(member.requestId),
+    description: description.isWellFormed() ? description : description.slice(0, -1),
+  };
 }
 
 function occupancy(raid: StaffBoardRaid): string {
@@ -274,11 +283,7 @@ function pullRequesterControls(
     ? `${RAID_PREFIX}:pull:${raid.id}:${pullSource.id}`
     : `${RAID_PREFIX}:pull_candidates:${raid.id}`;
   const options = hasCandidates
-    ? pullSource.members.map((member) => ({
-        label: `@${member.twitchLogin}`.slice(0, 100),
-        value: String(member.requestId),
-        description: member.objective.slice(0, 100),
-      }))
+    ? pullSource.members.map(requesterOption)
     : [{ label: "No compatible requester available", value: "unavailable" }];
   controls.push({
     type: 1,
@@ -344,11 +349,7 @@ function requesterControls(raid: StaffBoardRaid): ActionRow[] {
   if (raid.state === "completed" || raid.state === "canceled" || raid.members.length === 0) {
     return [];
   }
-  const options = raid.members.map((member) => ({
-    label: `@${member.twitchLogin}`.slice(0, 100),
-    value: String(member.requestId),
-    description: member.objective.slice(0, 100),
-  }));
+  const options = raid.members.map(requesterOption);
   const postponePlaceholder =
     raid.state === "planned" ? "Move requester to next raid" : "Postpone requester";
   const moveControl: ActionRow[] =
