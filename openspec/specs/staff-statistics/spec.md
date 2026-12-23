@@ -1,5 +1,12 @@
 # staff-statistics Specification
 
+## Individual requests (issue #67)
+
+Show submitted, open, helped and canceled counts. Show up to ten sherpas by helped requests. Preserve earned credit and increment it once on completion. Omit raid figures.
+
+This rule replaces all earlier requirements below for group raids, board controls and queue positions. Unrelated requirements still apply.
+
+
 ## Purpose
 TBD - created by archiving change add-staff-stats-command. Update Purpose after archive.
 ## Requirements

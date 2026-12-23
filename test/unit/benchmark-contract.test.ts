@@ -48,7 +48,6 @@ describe("local user-facing benchmark contract", () => {
     expect(surface.public.map((command) => command.name)).toEqual(["request", "queue"]);
     expect(surface.discordViewer.map((command) => command.name)).toEqual(["link-twitch", "cancel"]);
     expect(surface.discordStaff.map((command) => command.name)).toEqual([
-      "board",
       "activity",
       "requests",
       "stats",
@@ -63,16 +62,6 @@ describe("local user-facing benchmark contract", () => {
       "discord:link-twitch",
       "twitch:request",
       "twitch:queue",
-      "board:create",
-      "board:open",
-      "board:refresh",
-      "raid:review",
-      "raid:cancel-review",
-      "raid:call-start",
-      "raid:result",
-      "raid:postpone-requester",
-      "raid:remove-requester",
-      "raid:pull-requester",
       "discord:stats",
       "discord:users-page",
       "discord:users-complete",

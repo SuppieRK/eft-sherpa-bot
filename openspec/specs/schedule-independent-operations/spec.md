@@ -1,5 +1,12 @@
 # Schedule-Independent Operations Specification
 
+## Individual requests (issue #67)
+
+Only activity and individual assignments affect list visibility. The scheduled job never creates, edits or retries a group raid.
+
+This rule replaces all earlier requirements below for group raids, board controls and queue positions. Unrelated requirements still apply.
+
+
 ## Purpose
 
 Define raid operations that remain available without Twitch schedule or time-based state.

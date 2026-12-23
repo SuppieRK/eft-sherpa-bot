@@ -64,54 +64,19 @@ describe("public commands", () => {
     expect(prepareTwitchPublicCommand(text)).toEqual({ kind: "guidance", message });
   });
 
-  it("shows only the caller's global position and raid estimate", () => {
+  it("shows only the caller's open bookings", () => {
     expect(
       renderQueueFacts(
         {
           caller: {
             gameMode: "pve",
             mapName: "Customs",
-            queuePosition: { kind: "exact", ordinal: 3 },
-            raidsAhead: { kind: "exact", count: 2 },
             otherActiveModeMapNames: ["PvP · Woods"],
           },
         },
         "discord",
       ),
-    ).toBe("PvE · Customs: 3rd in the PvE queue, 2 raids ahead. Also queued: PvP · Woods.");
-  });
-
-  it("reports capped request and raid prefixes independently", () => {
-    expect(
-      renderQueueFacts(
-        {
-          caller: {
-            gameMode: "pvp-seasonal",
-            mapName: "Customs",
-            queuePosition: { kind: "more_than", requestsAhead: 100 },
-            raidsAhead: { kind: "more_than", count: 50 },
-            otherActiveModeMapNames: [],
-          },
-        },
-        "twitch",
-      ),
-    ).toBe(
-      "PvP Seasonal · Customs: More than 100 requests ahead in this mode, more than 50 raids ahead.",
-    );
-    expect(
-      renderQueueFacts(
-        {
-          caller: {
-            gameMode: "pvp",
-            mapName: "Icebreaker",
-            queuePosition: { kind: "exact", ordinal: 83 },
-            raidsAhead: { kind: "more_than", count: 50 },
-            otherActiveModeMapNames: [],
-          },
-        },
-        "discord",
-      ),
-    ).toBe("PvP · Icebreaker: 83rd in the PvP queue, more than 50 raids ahead.");
+    ).toBe("Open request: PvE · Customs. Also open: PvP · Woods.");
   });
 
   it("guides an unmatched caller with the platform's request command", () => {

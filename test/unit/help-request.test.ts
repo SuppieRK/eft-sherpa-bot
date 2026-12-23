@@ -114,13 +114,8 @@ describe("help request form", () => {
 });
 
 describe("help request lifecycle", () => {
-  const states: RequestState[] = ["waiting", "planned", "completed", "canceled"];
-  const allowed = new Set([
-    "waiting:planned",
-    "waiting:canceled",
-    "planned:completed",
-    "planned:canceled",
-  ]);
+  const states: RequestState[] = ["open", "completed", "canceled"];
+  const allowed = new Set(["open:completed", "open:canceled"]);
 
   it("defines every valid and invalid state pair", () => {
     for (const from of states) {

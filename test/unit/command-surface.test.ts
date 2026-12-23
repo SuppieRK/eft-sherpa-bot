@@ -12,7 +12,6 @@ describe("command surface", () => {
   it("keeps identity linking and staff operations Discord-only", () => {
     expect(surface.discordViewer.map((command) => command.name)).toEqual(["link-twitch", "cancel"]);
     expect(surface.discordStaff.map((command) => command.name)).toEqual([
-      "board",
       "activity",
       "requests",
       "stats",

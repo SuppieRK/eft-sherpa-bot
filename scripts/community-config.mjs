@@ -5,11 +5,6 @@ function text(environment, name) {
   return environment[name]?.trim() ?? "";
 }
 
-function integer(environment, name) {
-  const value = text(environment, name);
-  return /^\d+$/.test(value) ? Number(value) : Number.NaN;
-}
-
 export function loadCommunityConfig(environment = process.env) {
   return {
     communityId: text(environment, "COMMUNITY_ID"),
@@ -26,9 +21,6 @@ export function loadCommunityConfig(environment = process.env) {
       staffChannelId: text(environment, "DISCORD_STAFF_CHANNEL_ID"),
       volunteerRoleId: text(environment, "DISCORD_VOLUNTEER_ROLE_ID"),
       streamerUserId: text(environment, "DISCORD_STREAMER_USER_ID"),
-    },
-    policies: {
-      recipientLimit: integer(environment, "RECIPIENT_LIMIT"),
     },
   };
 }
@@ -72,12 +64,6 @@ export function validateCommunityConfig(config) {
     !/^[0-9a-f]{64}$/i.test(config.discord.publicKey)
   ) {
     errors.push("discord.publicKey must be configured");
-  }
-  for (const policy of ["recipientLimit"]) {
-    const value = config?.policies?.[policy];
-    if (!Number.isInteger(value) || value <= 0) {
-      errors.push(`policies.${policy} must be a positive integer`);
-    }
   }
   return errors;
 }

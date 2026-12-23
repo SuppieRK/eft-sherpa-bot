@@ -1,4 +1,5 @@
 import { resolveTarkovMap } from "../../domain/maps/catalog";
+import { appendRaidBringSuffix } from "../../domain/raid-call";
 import { isRetiredLogin, twitchName } from "../../domain/user-identity";
 import type { DiscordInteractionDependencies } from "../../index";
 import { recordActivity } from "../cloudflare/activity";
@@ -10,11 +11,6 @@ import type {
 } from "./interactions";
 import { createDiscordMessage, updateDiscordInteractionResponse } from "./messages";
 import { executeDiscordMutation } from "./mutation-lifecycle";
-import {
-  deleteRaidDetailMessage,
-  synchronizeCanonicalBoard,
-  synchronizeRaidDetails,
-} from "./raid-messages";
 
 function privateReply(content: string, buttons: ReturnType<typeof button>[] = [], update = false) {
   return Response.json({
@@ -112,8 +108,12 @@ async function pingRequester(
     return privateReply("This Ping was already sent or the request changed.");
   context.waitUntilTask("discord.activity_ping", async (background) => {
     const leader = `<@${row.leader}>`;
-    const map = resolveTarkovMap(row.map_id)?.name ?? "raid";
-    const call = `Your sherpa ${leader} is ready for ${map}.`;
+    const map = resolveTarkovMap(row.map_id);
+    const destination = appendRaidBringSuffix(
+      `${modeTitle(row.game_mode)} · ${map?.name ?? row.map_id}.`,
+      map,
+    );
+    const call = `Your sherpa ${leader} is ready for ${destination}`;
     const contact = row.contact ? `<@${row.contact}>` : safeText(row.twitch_login, 55);
     const discord = createDiscordMessage(background, communityConfig.discord.requestChannelId, {
       content: `${contact} · ${call}`,
@@ -123,7 +123,7 @@ async function pingRequester(
       streamer && row.twitch_contact
         ? sendTwitchChatMessage(background, communityConfig.twitch, {
             broadcasterId: communityConfig.twitch.broadcasterUserId,
-            message: `@${row.twitch_login} ${row.leader_login ?? "Your sherpa"} is ready for ${map}. Check Discord.`,
+            message: `@${row.twitch_login} ${row.leader_login ?? "Your sherpa"} is ready for ${destination} Check Discord.`,
           })
         : undefined;
     const outcomes = await Promise.allSettled(twitch ? [discord, twitch] : [discord]);
@@ -229,8 +229,8 @@ async function saveAssignment(
   dependencies: DiscordInteractionDependencies,
   verb: "take" | "complete" | "cancel" | "release",
 ) {
-  const { row, interaction, streamer, title } = details;
-  const { repository, changedAt, communityConfig } = dependencies;
+  const { interaction, streamer, title } = details;
+  const { repository, changedAt } = dependencies;
   const actor = interaction.discordUserId;
   const stale = staleAssignment;
   const { requestId, revision } = details;
@@ -239,13 +239,11 @@ async function saveAssignment(
     () =>
       repository.changeAssignment({
         action: verb,
-        mapId: row.map_id,
         requestId,
         revision,
         actor,
         streamer,
         now: changedAt.getTime(),
-        recipientLimit: communityConfig.policies.recipientLimit,
       }),
   );
   if (result.outcome === "duplicate" || !result.value) return privateReply(stale);
@@ -275,8 +273,6 @@ interface Withdrawal {
   map_id: string;
   objective: string;
   revision: number;
-  group_id: number | null;
-  staff_message_id: string | null;
 }
 function withdrawalTitle(row: Withdrawal) {
   return `${modeTitle(row.game_mode)} · ${resolveTarkovMap(row.map_id)?.name ?? "Unknown map"}`;
@@ -307,27 +303,14 @@ function withdrawalPage(results: Withdrawal[], start: number, update: boolean) {
   });
 }
 
-export function refreshAfterRequestChange(
-  { context, communityConfig, changedAt, repository }: DiscordInteractionDependencies,
-  row?: Pick<Withdrawal, "group_id" | "staff_message_id">,
-) {
-  context.waitUntilTask("discord.activity_update", async (background) => {
-    const input = { environment: background, communityConfig, changedAt, context };
-    const deliveries = await Promise.allSettled([
-      publishActivity(background, communityConfig),
-      synchronizeCanonicalBoard({ ...input, createIfMissing: false }),
-    ]);
-    if (row?.group_id && row.staff_message_id) {
-      const raid = await repository.getRaid(row.group_id);
-      if (!raid || raid.state === "canceled")
-        await deleteRaidDetailMessage(input, row.staff_message_id);
-      else await synchronizeRaidDetails({ ...input, repository, raid, reason: "refresh" });
-    }
-    const failed = deliveries.find((result) => result.status === "rejected");
-    if (failed) throw failed.reason;
-  });
+export function refreshAfterRequestChange({
+  context,
+  communityConfig,
+}: DiscordInteractionDependencies) {
+  context.waitUntilTask("discord.activity_update", (background) =>
+    publishActivity(background, communityConfig),
+  );
 }
-
 export async function withdrawRequest(
   interaction: DiscordApplicationCommandInteraction | DiscordMessageComponentInteraction,
   dependencies: DiscordInteractionDependencies,
@@ -339,9 +322,7 @@ export async function withdrawRequest(
   const update = interaction.type === "message_component";
   const [, verb, id, version] = update ? interaction.customId.split(":") : [];
   const { results } =
-    await environment.DB.prepare(`SELECT r.id,r.game_mode,r.map_id,r.objective,coalesce(r.action_revision,0) revision,
-    m.group_id,g.staff_message_id FROM help_requests r LEFT JOIN raid_group_members m ON m.request_id=r.id AND m.state=0
-    LEFT JOIN raid_groups g ON g.id=m.group_id WHERE r.id IN
+    await environment.DB.prepare(`SELECT r.id,r.game_mode,r.map_id,r.objective,coalesce(r.action_revision,0) revision FROM help_requests r WHERE r.id IN
       (SELECT request_id FROM open_request_sources WHERE platform=0 AND user_id=?) ORDER BY r.id LIMIT 39`)
       .bind(actor)
       .all<Withdrawal>();
@@ -375,10 +356,9 @@ export async function withdrawRequest(
         actor,
         streamer: false,
         now: changedAt.getTime(),
-        recipientLimit: communityConfig.policies.recipientLimit,
       }),
   );
   if (result.outcome === "duplicate" || !result.value) return privateReply(stale, [], true);
-  refreshAfterRequestChange(dependencies, row);
+  refreshAfterRequestChange(dependencies);
   return privateReply(`Canceled ${withdrawalTitle(row)}.`, [], true);
 }

@@ -14,9 +14,6 @@ export interface CommunityConfig {
     readonly volunteerRoleId: string;
     readonly streamerUserId: string;
   };
-  readonly policies: {
-    readonly recipientLimit: number;
-  };
 }
 
 export interface CommunityEnvironment {
@@ -31,16 +28,10 @@ export interface CommunityEnvironment {
   DISCORD_STAFF_CHANNEL_ID?: string;
   DISCORD_VOLUNTEER_ROLE_ID?: string;
   DISCORD_STREAMER_USER_ID?: string;
-  RECIPIENT_LIMIT?: string;
 }
 
 function environmentText(value: string | undefined): string {
   return value?.trim() ?? "";
-}
-
-function environmentInteger(value: string | undefined): number {
-  const text = environmentText(value);
-  return /^\d+$/.test(text) ? Number(text) : Number.NaN;
 }
 
 export function communityConfigFromEnvironment(environment: CommunityEnvironment): CommunityConfig {
@@ -60,9 +51,6 @@ export function communityConfigFromEnvironment(environment: CommunityEnvironment
       volunteerRoleId: environmentText(environment.DISCORD_VOLUNTEER_ROLE_ID),
       streamerUserId: environmentText(environment.DISCORD_STREAMER_USER_ID),
     },
-    policies: {
-      recipientLimit: environmentInteger(environment.RECIPIENT_LIMIT),
-    },
   };
 }
 
@@ -72,12 +60,6 @@ const stablePlatformId = /^\d{5,25}$/;
 function validateStableId(errors: string[], label: string, value: string): void {
   if (unresolvedValue.test(value) || !stablePlatformId.test(value)) {
     errors.push(`${label} must be a configured numeric platform ID`);
-  }
-}
-
-function validatePositiveInteger(errors: string[], label: string, value: number): void {
-  if (!Number.isInteger(value) || value <= 0) {
-    errors.push(`${label} must be a positive integer`);
   }
 }
 
@@ -112,7 +94,6 @@ export function validateCommunityConfig(config: CommunityConfig): string[] {
     errors.push("discord.publicKey must be a configured 64-character hexadecimal key");
   }
 
-  validatePositiveInteger(errors, "policies.recipientLimit", config.policies.recipientLimit);
   return errors;
 }
 

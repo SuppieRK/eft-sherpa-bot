@@ -52,7 +52,6 @@ jobs:
       DISCORD_STAFF_CHANNEL_ID: ${{ vars.DISCORD_STAFF_CHANNEL_ID }}
       DISCORD_VOLUNTEER_ROLE_ID: ${{ vars.DISCORD_VOLUNTEER_ROLE_ID }}
       DISCORD_STREAMER_USER_ID: ${{ vars.DISCORD_STREAMER_USER_ID }}
-      RECIPIENT_LIMIT: ${{ vars.RECIPIENT_LIMIT }}
       CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
       D1_DATABASE_ID: ${{ vars.D1_DATABASE_ID }}
       D1_DATABASE_NAME: ${{ vars.D1_DATABASE_NAME }}
@@ -110,8 +109,9 @@ jobs:
         run: node scripts/deployment/wait-for-worker.mjs
         env:
           SPIKE_DIAGNOSTICS_TOKEN: ${{ secrets.SPIKE_DIAGNOSTICS_TOKEN }}
-      - name: Repair legacy unassigned requests
-        run: node scripts/deployment/repair-legacy-requests.mjs
+      # DELETE_AFTER_RETIREMENT (#67)
+      - name: Release old raid memberships
+        run: node scripts/deployment/retire-raid-board.mjs
         env:
           SPIKE_DIAGNOSTICS_TOKEN: ${{ secrets.SPIKE_DIAGNOSTICS_TOKEN }}
       - name: Configure Discord commands and endpoint

@@ -1,5 +1,12 @@
 # Help Request Tickets Specification
 
+## Individual requests (issue #67)
+
+Store an open booking without group membership. Duplicate bookings keep their original goal and age. Only an individual assignment can reserve the viewer. Keep cancellation and confirmation private.
+
+This rule replaces all earlier requirements below for group raids, board controls and queue positions. Unrelated requirements still apply.
+
+
 ## Purpose
 
 Define Twitch-first help-request intake, identity, validation, ordering, and lifecycle.

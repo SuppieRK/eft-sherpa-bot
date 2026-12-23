@@ -454,7 +454,7 @@ describe("raid ordering schema", () => {
   });
 
   it.each(TARKOV_MAPS)("enforces the $name requester capacity", async (map) => {
-    const requesterCapacity = map.sherpaPartyCapacity - 1;
+    const requesterCapacity = map.id === "icebreaker" ? 2 : 4;
     await env.DB.batch([
       env.DB.prepare(
         `INSERT INTO raid_groups

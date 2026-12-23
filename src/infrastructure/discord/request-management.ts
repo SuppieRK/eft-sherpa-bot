@@ -37,12 +37,8 @@ function reply(
     },
   });
 }
-type ReviewRow = ActivityRow & { status: number };
-function describe(row: ReviewRow) {
-  const label = row.leader
-    ? `With <@${row.leader}>`
-    : ["", "", "In raid", "In review", "Reserved", "Busy elsewhere"][row.status];
-  const status = label ? ` · ${label}` : "";
+function describe(row: ActivityRow) {
+  const status = row.leader ? ` · With <@${row.leader}>` : "";
   return `${requestHeader(row)}\n**${resolveTarkovMap(row.map_id)?.name ?? "Unknown map"}**${status} · ${safeText(row.objective, 150)}`;
 }
 
@@ -64,15 +60,11 @@ async function readPage(db: D1Database, mode: number, cursor: Cursor) {
    WHERE game_mode=?1 AND state IN (0,1) AND ${range}${order})`,
       )
       .join(" UNION ALL ") + order;
-  const [counts, page] = await db.batch<
-    { open_count: number; protected_count: number } & ReviewRow
-  >([
-    db
-      .prepare("SELECT open_count,protected_count FROM activity_board_messages WHERE game_mode=?")
-      .bind(mode),
+  const [counts, page] = await db.batch<{ open_count: number } & ActivityRow>([
+    db.prepare("SELECT open_count FROM activity_board_messages WHERE game_mode=?").bind(mode),
     db
       .prepare(
-        `/* d1:requests.page */ ${requestDetails(keys, true)} ORDER BY p.created_at ${dir},p.id ${dir}`,
+        `/* d1:requests.page */ ${requestDetails(keys)} ORDER BY p.created_at ${dir},p.id ${dir}`,
       )
       .bind(mode, ...(id ? [time, id] : [])),
   ]);
@@ -117,7 +109,7 @@ async function renderPage(
   });
   return reply(
     update,
-    `## ${modeTitle(mode)} · Requests\n${openRequests(totals.open_count)} · ${totals.protected_count} reserved or in progress${notice}`,
+    `## ${modeTitle(mode)} · Requests\n${openRequests(totals.open_count)}${notice}`,
     [
       button("Previous", `${prefix}prev:${key(rows[0])}`, !page.previous),
       refresh,
@@ -130,9 +122,9 @@ async function renderPage(
 function parseControl(control: string) {
   const navigation = /^requests:[012]:(?:first|(?:prev|next|at):\d+:\d+)$/.test(control);
   const prompt = /^requests:[012]:ask:(?:\d+:){3}\d+$/.test(control);
-  const confirmation = /^requests:[012]:remove:(?:\d+:){4}[0-5]$/.test(control);
+  const confirmation = /^requests:[012]:remove:(?:\d+:){3}\d+$/.test(control);
   if (!navigation && !prompt && !confirmation) return undefined;
-  const [, modeCode, action, stamp = "0", anchor = "0", target = "0", version = "0", status = "0"] =
+  const [, modeCode, action, stamp = "0", anchor = "0", target = "0", version = "0"] =
     control.split(":");
   const mode = Number(modeCode);
   const direction = action === "prev" || action === "next" || action === "first" ? action : "at";
@@ -140,7 +132,7 @@ function parseControl(control: string) {
   const requestId = Number(target),
     revision = Number(version);
   if (![cursor.time, cursor.id, requestId, revision].every(Number.isSafeInteger)) return undefined;
-  return { mode, cursor, requestId, revision, action, status: Number(status) };
+  return { mode, cursor, requestId, revision, action };
 }
 
 export async function reviewRequests(
@@ -174,23 +166,21 @@ export async function reviewRequests(
       .prepare(
         requestDetails(
           "SELECT id FROM help_requests WHERE id=? AND game_mode=? AND coalesce(action_revision,0)=? AND state IN (0,1)",
-          true,
         ),
       )
       .bind(requestId, mode, revision)
-      .first<ReviewRow>();
+      .first<ActivityRow>();
     if (row)
       return reply(
         true,
         `## Remove this ${modeTitle(mode)} request?\n${describe(row)}\nThis permanently cancels the request without notifying the requester.`,
-        [button("Remove", `${control.replace(":ask:", ":remove:")}:${row.status}`, false, 4), back],
+        [button("Remove", control.replace(":ask:", ":remove:"), false, 4), back],
       );
   } else {
     const result = await executeDiscordMutation(
       { ...dependencies, deliveryId: interaction.interactionId, eventType: "requests:remove" },
       () =>
         repository.removeOpenRequest({
-          status: selected.status,
           mode,
           requestId,
           revision,
@@ -200,7 +190,7 @@ export async function reviewRequests(
     );
     if (result.outcome === "duplicate") return invalid();
     if (result.value) {
-      refreshAfterRequestChange(dependencies, result.value);
+      refreshAfterRequestChange(dependencies);
       notice = "\nRequest removed.";
     }
   }

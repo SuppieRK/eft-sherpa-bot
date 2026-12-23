@@ -164,14 +164,11 @@ export function buildDiscordRequestReply(
 ): string {
   const raidName = formatModeMap(gameMode, mapName);
   if (result.outcome !== "already_active") {
-    return `Your help request for ${raidName} is in the queue. Use \`/queue\` to check it.`;
+    return `Your help request for ${raidName} is open. Use \`/queue\` to check it.`;
   }
   return [
     `**You already have an open request for ${raidName}.**`,
-    `You submitted it on <t:${Math.floor(result.createdAt / 1000)}:D>. No new request was created. Your original goal and place are unchanged.`,
-    ...(result.protectedPlan
-      ? ["Your spot is reserved in a planned raid, so this request stays off the activity list."]
-      : []),
+    `You submitted it on <t:${Math.floor(result.createdAt / 1000)}:D>. No new request was created. Your original goal is unchanged.`,
     "Use `/queue` to check your request or `/cancel` to withdraw it.",
   ].join("\n");
 }

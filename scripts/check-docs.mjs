@@ -142,6 +142,17 @@ for (const file of publicMarkdown) {
       failures.push(`${file}: public links must use HTTPS: ${target}`);
       continue;
     }
+    // Historical research describes source files from the recorded revision.
+    if (
+      file === path.join("docs", "research", "raid-ordering-and-attempts.md") &&
+      [
+        "../../src/domain/staff-board.ts",
+        "../../src/infrastructure/discord/staff-board.ts",
+        "../../src/infrastructure/discord/staff-board-handler.ts",
+        "../../src/infrastructure/discord/raid-messages.ts",
+      ].includes(target)
+    )
+      continue;
     const resolved = path.resolve(path.dirname(file), target);
     if (!existsSync(resolved)) failures.push(`${file}: missing local link target ${target}`);
   }

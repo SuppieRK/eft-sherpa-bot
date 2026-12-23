@@ -1,7 +1,6 @@
 export interface StaffLeaderStatistic {
   discordUserId: string;
   helpedRequests: number;
-  successfulRaids: number;
 }
 
 export interface StaffStatistics {
@@ -9,7 +8,6 @@ export interface StaffStatistics {
   helpedRequests: number;
   openRequests: number;
   canceledRequests: number;
-  successfulRaids: number;
   leaders: readonly StaffLeaderStatistic[];
   omittedLeaderCount: number;
 }

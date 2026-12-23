@@ -112,9 +112,6 @@ export class D1IdentityTransitions {
             UNION ALL SELECT id FROM help_requests WHERE source_platform=0 AND state IN (0,1)
               AND discord_user_id=(SELECT discord_user_id FROM user_mappings WHERE twitch_login=?)))`)
         .bind(former, input.twitchUserId, manual),
-      this.database.prepare(
-        "UPDATE community_state SET board_dirty_version=board_dirty_version+1 WHERE staff_board_message_id IS NOT NULL",
-      ),
     ];
   }
 

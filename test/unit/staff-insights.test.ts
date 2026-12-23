@@ -14,11 +14,9 @@ describe("staff insights Discord presentation", () => {
       helpedRequests: 80_000,
       openRequests: 15_000,
       canceledRequests: 5_000,
-      successfulRaids: 40_000,
       leaders: Array.from({ length: 10 }, (_, index) => ({
         discordUserId: `${9_000_000_000_000_000_000n + BigInt(index)}`,
         helpedRequests: 10_000 - index,
-        successfulRaids: 5_000 - index,
       })),
       omittedLeaderCount: 25,
     });

@@ -6,8 +6,6 @@ import { TARKOV_MAPS } from "../src/domain/maps/catalog";
 import type { CloudflareEnvironment } from "../src/infrastructure/cloudflare/environment";
 import { createTwitchEventSubSignature } from "../src/infrastructure/twitch/eventsub";
 
-const SORT_STEP = 1_000_000;
-const BASE_SORT_OFFSET = 100;
 const SEED_CHUNK_SIZE = 1_000;
 const RECEIPT_PREFIX = "seed-receipt-";
 export const OPERATION_PREFIX = "bench-op-";
@@ -15,26 +13,12 @@ let lastTwitchTimestamp = 0;
 
 export interface SeedState {
   scale: number;
-  groupCount: number;
-  membershipCount: number;
-  maxSortKey: number;
   databaseBytes: number;
-}
-
-interface GroupSeed {
-  gameMode: number;
-  id: number;
-  sortKey: number;
-  mapId: string;
-  capacity: number;
-  automaticFill: number;
 }
 
 interface RequestSeed {
   gameMode: number;
   id: number;
-  groupId: number;
-  position: number;
   mapId: string;
 }
 
@@ -44,9 +28,6 @@ function jsonRows<T>(rows: readonly T[]): string {
 
 async function clearDatabase(): Promise<void> {
   await env.DB.batch([
-    env.DB.prepare("DELETE FROM raid_group_follow_ups"),
-    env.DB.prepare("DELETE FROM raid_group_members"),
-    env.DB.prepare("DELETE FROM raid_groups"),
     env.DB.prepare("DELETE FROM help_requests"),
     env.DB.prepare("DELETE FROM user_mappings"),
     env.DB.prepare("DELETE FROM community_state"),
@@ -58,28 +39,16 @@ async function clearDatabase(): Promise<void> {
            canceled_requests = 0, successful_raids = 0, credited_leader_count = 0
        WHERE singleton = 1`,
     ),
-    env.DB.prepare(
-      "DELETE FROM sqlite_sequence WHERE name IN ('help_requests', 'raid_groups', 'raid_group_members')",
-    ),
+    env.DB.prepare("DELETE FROM sqlite_sequence WHERE name='help_requests'"),
   ]);
 }
 
 async function insertSeedChunk(
   requests: readonly RequestSeed[],
-  groups: readonly GroupSeed[],
   timestamp: number,
 ): Promise<number> {
   const requestJson = jsonRows(requests);
   const results = await env.DB.batch([
-    env.DB.prepare(
-      `INSERT INTO raid_groups
-       (id, game_mode, sort_key, map_id, requester_capacity, automatic_fill,
-        created_at, updated_at)
-       SELECT json_extract(value, '$.id'), json_extract(value, '$.gameMode'), json_extract(value, '$.sortKey'),
-              json_extract(value, '$.mapId'),
-              json_extract(value, '$.capacity'), json_extract(value, '$.automaticFill'), ?, ?
-       FROM json_each(?)`,
-    ).bind(timestamp, timestamp, jsonRows(groups)),
     env.DB.prepare(
       `INSERT INTO user_mappings
        (twitch_login, twitch_user_id, discord_user_id, in_game_name, created_at, updated_at,twitch_link_verified_at)
@@ -107,13 +76,6 @@ async function insertSeedChunk(
        FROM json_each(?)`,
     ).bind(timestamp, timestamp, requestJson),
     env.DB.prepare(
-      `INSERT INTO raid_group_members
-       (id, group_id, request_id, position, created_at, updated_at)
-       SELECT json_extract(value, '$.id'), json_extract(value, '$.groupId'),
-              json_extract(value, '$.id'), json_extract(value, '$.position'), ?, ?
-       FROM json_each(?)`,
-    ).bind(timestamp, timestamp, requestJson),
-    env.DB.prepare(
       `INSERT INTO event_receipts (platform, delivery_id, event_type, received_at)
        SELECT json_extract(value, '$.id') % 2,
               printf('${RECEIPT_PREFIX}%d', json_extract(value, '$.id')), 'seed', ?
@@ -126,71 +88,33 @@ async function insertSeedChunk(
 export async function seedDatabase(scale: number): Promise<SeedState> {
   await clearDatabase();
   const timestamp = Date.now();
-  let requestId = 1;
-  let groupId = 0;
-  let mapIndex = 0;
-  let requestChunk: RequestSeed[] = [];
-  let groupChunk: GroupSeed[] = [];
+
   let databaseBytes = 0;
-  while (requestId <= scale) {
-    const map = TARKOV_MAPS[mapIndex % TARKOV_MAPS.length];
-    if (map === undefined) throw new Error("The Tarkov map catalog is empty.");
-    const capacity = Math.min(3, map.sherpaPartyCapacity - 1);
-    const memberCount = Math.min(capacity, scale - requestId + 1);
-    groupId += 1;
-    const gameMode = [2, 2, 2, 2, 2, 2, 2, 1, 1, 0][(groupId - 1) % 10] as number;
-    mapIndex += 1;
-    groupChunk.push({
-      id: groupId,
-      gameMode,
-      sortKey: (groupId + BASE_SORT_OFFSET) * SORT_STEP,
-      mapId: map.id,
-      capacity,
-      automaticFill: memberCount === capacity ? 1 : 0,
+  for (let start = 0; start < scale; start += SEED_CHUNK_SIZE) {
+    const rows = Array.from({ length: Math.min(SEED_CHUNK_SIZE, scale - start) }, (_, offset) => {
+      const id = start + offset + 1;
+      const map = TARKOV_MAPS[id % TARKOV_MAPS.length];
+      if (!map) throw new Error("Missing benchmark map");
+      return { id, gameMode: id % 10 < 7 ? 2 : id % 10 < 9 ? 1 : 0, mapId: map.id };
     });
-    for (let position = 1; position <= memberCount; position += 1) {
-      requestChunk.push({
-        id: requestId,
-        gameMode,
-        groupId,
-        position,
-        mapId: map.id,
-      });
-      requestId += 1;
-    }
-    if (requestChunk.length >= SEED_CHUNK_SIZE || requestId > scale) {
-      databaseBytes = await insertSeedChunk(requestChunk, groupChunk, timestamp);
-      requestChunk = [];
-      groupChunk = [];
-    }
+    databaseBytes = await insertSeedChunk(rows, timestamp);
   }
   const communityResult = await env.DB.prepare(
     `INSERT INTO community_state
-     (community_id, staff_board_message_id, receipt_cleanup_after, created_at, updated_at)
-     VALUES ('butcoffee', 'benchmark-canonical-board', ?, ?, ?)`,
+     (community_id, receipt_cleanup_after, created_at, updated_at)
+     VALUES ('butcoffee', ?, ?, ?)`,
   )
     .bind(timestamp + 15 * 60 * 1_000, timestamp, timestamp)
     .run();
   databaseBytes = Number(communityResult.meta.size_after ?? databaseBytes);
   return {
     scale,
-    groupCount: groupId,
-    membershipCount: scale,
-    maxSortKey: (groupId + BASE_SORT_OFFSET) * SORT_STEP,
     databaseBytes,
   };
 }
 
 export async function resetOperationFixture(seed: SeedState): Promise<void> {
   await env.DB.batch([
-    env.DB.prepare(
-      "DELETE FROM raid_group_follow_ups WHERE source_group_id > ? OR target_group_id > ?",
-    ).bind(seed.groupCount, seed.groupCount),
-    env.DB.prepare("DELETE FROM raid_group_members WHERE request_id > ? OR group_id > ?").bind(
-      seed.scale,
-      seed.groupCount,
-    ),
-    env.DB.prepare("DELETE FROM raid_groups WHERE id > ?").bind(seed.groupCount),
     env.DB.prepare("DELETE FROM help_requests WHERE id > ?").bind(seed.scale),
     env.DB.prepare("DELETE FROM user_mappings WHERE twitch_login LIKE 'op\\_%' ESCAPE '\\'"),
     env.DB.prepare(
@@ -202,17 +126,12 @@ export async function resetOperationFixture(seed: SeedState): Promise<void> {
     env.DB.prepare("DELETE FROM event_receipts WHERE delivery_id LIKE 'bench-op-%'"),
     env.DB.prepare(
       `UPDATE community_state
-       SET staff_board_message_id = 'benchmark-canonical-board', board_page_number = 1, board_page_direction = 0, board_page_lane = 0, board_page_key = 0, board_page_id = 0, receipt_cleanup_after = ?, updated_at = ?
+
+SET receipt_cleanup_after=?, updated_at=?
        WHERE community_id = 'butcoffee'`,
     ).bind(Date.now() + 15 * 60 * 1_000, Date.now()),
     env.DB.prepare("UPDATE sqlite_sequence SET seq = ? WHERE name = 'help_requests'").bind(
       seed.scale,
-    ),
-    env.DB.prepare("UPDATE sqlite_sequence SET seq = ? WHERE name = 'raid_groups'").bind(
-      seed.groupCount,
-    ),
-    env.DB.prepare("UPDATE sqlite_sequence SET seq = ? WHERE name = 'raid_group_members'").bind(
-      seed.membershipCount,
     ),
   ]);
 }
@@ -236,80 +155,17 @@ export async function seedExpiredReceiptBacklog(count: number): Promise<void> {
   }
 }
 
-export async function seedRemovedMembershipHistory(
-  seed: SeedState,
-  count: number,
-  groupId = 1,
-): Promise<void> {
-  const timestamp = Date.now();
-  const requestId = seed.scale + 1_000_000;
-  await env.DB.batch([
-    env.DB.prepare(
-      `INSERT INTO user_mappings
-         (twitch_login, twitch_user_id, in_game_name, created_at, updated_at)
-       VALUES ('op_history', 'op-history-twitch', 'History PMC', ?, ?)`,
-    ).bind(timestamp, timestamp),
-    env.DB.prepare(
-      `INSERT INTO help_requests
-         (id, source_platform, source_delivery_id, twitch_user_id, twitch_login, in_game_name,
-          game_mode, map_id, objective, state, created_at, updated_at)
-       VALUES (?, 1, 'bench-op-history', 'op-history-twitch', 'op_history', 'History PMC',
-               2, 'customs', 'Removed history', 3, ?, ?)`,
-    ).bind(requestId, timestamp, timestamp),
-  ]);
-  for (let start = 0; start < count; start += SEED_CHUNK_SIZE) {
-    const end = Math.min(count, start + SEED_CHUNK_SIZE);
-    const rows = Array.from({ length: end - start }, (_, offset) => {
-      const ordinal = start + offset;
-      return {
-        ordinal,
-        memberId: seed.membershipCount + 1_000_000 + ordinal,
-        position: ordinal + 10,
-      };
-    });
-    const json = JSON.stringify(rows);
-    // Benchmark setup is intentionally ordered and excluded from the measured request window.
-    await env.DB.prepare(
-      `INSERT INTO raid_group_members
-         (id, group_id, request_id, position, state, created_at, updated_at)
-       SELECT json_extract(value, '$.memberId'), ?, ?,
-              json_extract(value, '$.position'), 2, ?, ?
-       FROM json_each(?)`,
-    )
-      .bind(groupId, requestId, timestamp, timestamp, json)
-      .run();
-  }
-}
-
-export async function prepareStatisticsSeed(seed: SeedState): Promise<void> {
-  const terminalThreshold = Math.max(0, seed.groupCount - 15);
-  const helpedThreshold = Math.max(0, seed.groupCount - 12);
-  await env.DB.batch([
-    env.DB.prepare(
-      `UPDATE help_requests
-       SET state = CASE id % 4 WHEN 0 THEN 0 WHEN 1 THEN 1 WHEN 2 THEN 2 ELSE 3 END`,
-    ),
-    env.DB.prepare(`UPDATE raid_group_members SET state = 1 WHERE group_id > ? AND state = 0`).bind(
-      terminalThreshold,
-    ),
-    env.DB.prepare(
-      `UPDATE raid_group_members SET state = 2
-       WHERE group_id = ? AND position = 1`,
-    ).bind(seed.groupCount),
-    env.DB.prepare(
-      `UPDATE help_requests SET state = 2 WHERE id IN (
-         SELECT request_id FROM raid_group_members WHERE group_id > ?
-       )`,
-    ).bind(terminalThreshold),
-    env.DB.prepare(
-      `UPDATE raid_groups
-       SET state = 2,
-           outcome = CASE WHEN id > ? THEN 0 ELSE 1 END,
-           leader_discord_user_id = printf('bench-leader-%02d', ((id - 1) % 12) + 1),
-           leader_type = 1, completed_at = ?, updated_at = ?
-       WHERE id > ?`,
-    ).bind(helpedThreshold, Date.now(), Date.now(), terminalThreshold),
-  ]);
+export async function prepareStatisticsSeed(seed: SeedState, streamer: string) {
+  // Retain a large open set and scale closed history with the fixture.
+  await env.DB.prepare(
+    `UPDATE help_requests SET
+      taken_by_discord_user_id=CASE WHEN id%4=0 THEN NULL WHEN id%5=0 THEN ?
+        ELSE printf('bench-leader-%02d',id%13) END,
+      state=iif(id%4=0,3,2)
+      WHERE id<=? AND state=1`,
+  )
+    .bind(streamer, seed.scale / 2)
+    .run();
 }
 
 export async function prepareUserDirectorySeed(): Promise<void> {
@@ -347,31 +203,16 @@ export async function seedOperationMapping(input: {
     .run();
 }
 
-export async function seedOperationRaid(input: {
+export async function seedOperationBookings(input: {
   seed: SeedState;
   suffix: string;
   memberCount: number;
-  state: "planned" | "active";
-  streamerDiscordUserId: string;
-  manualOrder?: number;
-  visibleFirst?: boolean;
-  gameMode?: 0 | 1 | 2;
-  staffMessageId?: string;
-  fixtureOrdinal?: number;
-  automaticFill?: boolean;
-}): Promise<{ groupId: number; requestIds: number[] }> {
+}): Promise<number> {
   const timestamp = Date.now();
-  const fixtureOrdinal = input.fixtureOrdinal ?? 1;
-  const groupId = input.seed.groupCount + fixtureOrdinal;
-  const requestIds = Array.from(
-    { length: input.memberCount },
-    (_, index) => input.seed.scale + (fixtureOrdinal - 1) * 4 + index + 1,
-  );
-  const gameMode = input.gameMode ?? 2;
-  const sortKey = input.visibleFirst
-    ? fixtureOrdinal * SORT_STEP
-    : input.seed.maxSortKey + fixtureOrdinal * SORT_STEP;
-  const requestRows = requestIds.map((id, index) => ({ id, position: index + 1 }));
+  const requestRows = Array.from({ length: input.memberCount }, (_, index) => ({
+    id: input.seed.scale + index + 1,
+    position: index + 1,
+  }));
   for (const row of requestRows) {
     await seedOperationMapping({
       suffix: `${input.suffix}_${row.position}`,
@@ -380,31 +221,6 @@ export async function seedOperationRaid(input: {
     });
   }
   await env.DB.batch([
-    env.DB.prepare(
-      `INSERT INTO raid_groups
-       (id, manual_order, game_mode, sort_key, map_id, requester_capacity,
-        leader_discord_user_id, leader_type, automatic_fill, state,
-        discord_call_status, twitch_call_status, staff_message_id, started_at,
-        created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'customs', 3, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).bind(
-      groupId,
-      input.manualOrder ?? 0,
-      gameMode,
-      sortKey,
-      input.state === "active" ? input.streamerDiscordUserId : null,
-      input.state === "active" ? 0 : null,
-      input.automaticFill === true ? 1 : 0,
-      input.state === "active" ? 1 : 0,
-      input.state === "active" ? 1 : 3,
-      input.state === "active" ? 1 : 3,
-      input.state === "active"
-        ? `${OPERATION_PREFIX}detail-${input.suffix}`
-        : (input.staffMessageId ?? null),
-      input.state === "active" ? timestamp : null,
-      timestamp,
-      timestamp,
-    ),
     env.DB.prepare(
       `INSERT INTO help_requests
        (id, source_platform, source_delivery_id, discord_user_id, twitch_user_id,
@@ -418,17 +234,11 @@ export async function seedOperationRaid(input: {
               printf('Benchmark PMC %d', json_extract(value, '$.position')),
               ?, 'customs', printf('Benchmark goal %d', json_extract(value, '$.position')),
               1, ?, ? FROM json_each(?)`,
-    ).bind(gameMode, timestamp, timestamp, jsonRows(requestRows)),
-    env.DB.prepare(
-      `INSERT INTO raid_group_members
-       (group_id, request_id, position, created_at, updated_at)
-       SELECT ?, json_extract(value, '$.id'), json_extract(value, '$.position'), ?, ?
-       FROM json_each(?)`,
-    ).bind(groupId, timestamp, timestamp, jsonRows(requestRows)),
+    ).bind(2, timestamp, timestamp, jsonRows(requestRows)),
   ]);
-  return { groupId, requestIds };
-}
 
+  return input.seed.scale + 1;
+}
 export function queueRequestId(scale: number, percentile: 10 | 50 | 90): number {
   return Math.max(1, Math.ceil((scale * percentile) / 100));
 }

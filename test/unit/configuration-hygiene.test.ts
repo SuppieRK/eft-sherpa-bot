@@ -32,9 +32,9 @@ describe("single-community MVP configuration", () => {
     expect(twitchAuthorization).not.toContain("appTokenExpiresInSeconds");
   });
 
-  it("configures four help recipients per raid before map capacity limits", () => {
+  it("omits the retired group size setting", () => {
     for (const contents of [localTemplate, mvpTemplate]) {
-      expect(contents).toContain('"RECIPIENT_LIMIT": "4"');
+      expect(contents).not.toContain("RECIPIENT_LIMIT");
     }
   });
 

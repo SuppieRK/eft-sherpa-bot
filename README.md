@@ -1,19 +1,14 @@
 # EFT Sherpa Bot
 
-EFT Sherpa Bot plans Escape from Tarkov help raids for the butcoffee community. It receives help requests from Twitch and Discord. It groups compatible requests into raids. It gives staff a visual Discord board.
+EFT Sherpa Bot manages Escape from Tarkov help requests for the butcoffee community. It receives help requests from Twitch and Discord. Staff choose individual requests from Discord activity lists.
 
 ## Main functions
 
 - Twitch viewers use `!request [mode] [map] [goal]` and `!queue`.
 - Discord viewers use `/request`, `/queue`, `/cancel`, and `/link-twitch`.
-- The streamer and volunteer sherpas use `/board`, `/activity`, `/requests`, `/stats`, and `/users` in the Discord staff channel.
-- The bot groups requests only when the game mode and map are the same.
+- The streamer and volunteer sherpas use `/activity`, `/requests`, `/stats`, and `/users` in the Discord staff channel.
 - The activity lists show recent requesters by mode and map. Sherpas can take requests independently.
-- Staff review the complete goals and notes before they call the raid.
-- The staff member who selects **Call and start raid** becomes the raid leader.
-- The bot limits each raid to the map party size and keeps one place for the sherpa.
-- The streamer can move planned raids to the top. Postponed raids move to the end of one shared list.
-- The bot stores queue data in Cloudflare D1.
+- The bot stores requests and assignments in Cloudflare D1.
 - `/stats` shows a caller-only all-time summary. `/users` shows caller-only identity pages.
 
 See [Bot operation](docs/BOT_OPERATION.md) for the complete command behavior.

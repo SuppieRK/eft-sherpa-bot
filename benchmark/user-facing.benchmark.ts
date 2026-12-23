@@ -2,13 +2,11 @@ import { env } from "cloudflare:workers";
 import { expect, it, vi } from "vitest";
 import { createWorker } from "../src";
 import type { CommunityConfig } from "../src/config/community";
-import { TARKOV_MAPS } from "../src/domain/maps/catalog";
 import {
   D1Metrics,
   type D1StatementUsage,
   instrumentD1Database,
 } from "../src/infrastructure/cloudflare/d1-metrics";
-import { D1MvpRepository } from "../src/infrastructure/cloudflare/d1-mvp-repository";
 import type { CloudflareEnvironment } from "../src/infrastructure/cloudflare/environment";
 import { testCommunityConfig } from "../test/fixtures/community";
 import {
@@ -35,8 +33,7 @@ import {
   seedDatabase,
   seedExpiredReceiptBacklog,
   seedOperationMapping,
-  seedOperationRaid,
-  seedRemovedMembershipHistory,
+  seedOperationBookings,
   signedDiscordRequest,
   signedTwitchRequest,
 } from "./support";
@@ -113,32 +110,8 @@ class DiscordMock implements Pick<Fetcher, "fetch"> {
   }
 }
 
-function ordinal(value: number): string {
-  const remainder100 = value % 100;
-  const suffix =
-    remainder100 >= 11 && remainder100 <= 13
-      ? "th"
-      : value % 10 === 1
-        ? "st"
-        : value % 10 === 2
-          ? "nd"
-          : value % 10 === 3
-            ? "rd"
-            : "th";
-  return `${value}${suffix}`;
-}
-
 async function responseText(response: Response): Promise<string> {
   return JSON.stringify(await response.json());
-}
-
-function completedInteractionText(discordMock: DiscordMock, interactionId: string): string {
-  return (
-    discordMock.calls.findLast(
-      (call) =>
-        call.method === "PATCH" && call.url.includes(`/token-${interactionId}/messages/@original`),
-    )?.body ?? ""
-  );
 }
 
 async function runConcurrentWorkerRequests(
@@ -215,60 +188,12 @@ function operationDefinitions(input: {
       eventSubSecret: "benchmark-eventsub-secret-is-long-enough",
       broadcasterUserId: config.twitch.broadcasterUserId,
     });
-  const seedPullFixture = async (seed: SeedState) => {
-    const destination = await seedOperationRaid({
-      seed,
-      suffix: "pull_destination",
-      fixtureOrdinal: 1,
-      memberCount: 2,
-      state: "planned",
-      streamerDiscordUserId: streamerId,
-      manualOrder: 1,
-      staffMessageId: `${OPERATION_PREFIX}detail-pull`,
-    });
-    const source = await seedOperationRaid({
-      seed,
-      suffix: "pull_source",
-      fixtureOrdinal: 2,
-      memberCount: 3,
-      state: "planned",
-      streamerDiscordUserId: streamerId,
-      automaticFill: true,
-      visibleFirst: true,
-    });
-    const pushTarget = await seedOperationRaid({
-      seed,
-      suffix: "pull_target",
-      fixtureOrdinal: 3,
-      memberCount: 1,
-      state: "planned",
-      streamerDiscordUserId: streamerId,
-      automaticFill: true,
-      visibleFirst: true,
-    });
-    return { destination, source, pushTarget };
-  };
   const queueDefinitions = (platform: "discord" | "twitch") =>
     ([10, 50, 90] as const).map<OperationDefinition>((percentile) => ({
       id: `${platform}.queue.p${percentile}`,
       label: `${platform === "discord" ? "Discord /queue" : "Twitch !queue"} at p${percentile}`,
       async prepare(seed, sample) {
         const requestId = queueRequestId(seed.scale, percentile);
-        const queuePosition = await env.DB.prepare(
-          `WITH target AS (
-             SELECT raid.game_mode, raid.service_lane, raid.service_key, raid.id, member.position
-             FROM raid_group_members AS member JOIN raid_groups AS raid ON raid.id = member.group_id
-             WHERE member.request_id = ? AND member.state = 0
-           )
-           SELECT count(*) AS ordinal
-           FROM raid_group_members AS member JOIN raid_groups AS raid ON raid.id = member.group_id, target
-           WHERE member.state = 0 AND raid.state IN (0, 1) AND raid.game_mode = target.game_mode
-             AND ((raid.service_lane, raid.service_key, raid.id) < (target.service_lane, target.service_key, target.id)
-                  OR (raid.id = target.id AND member.position <= target.position))`,
-        )
-          .bind(requestId)
-          .first<{ ordinal: number }>();
-        const expectedOrdinal = Number(queuePosition?.ordinal ?? 0);
         const interactionId = `${OPERATION_PREFIX}${platform}-queue-p${percentile}-${sample}`;
         const request =
           platform === "discord"
@@ -287,10 +212,7 @@ function operationDefinitions(input: {
           request,
           async verify(response) {
             expect(response.status).toBe(platform === "discord" ? 200 : 204);
-            const expectedQueueText =
-              expectedOrdinal <= 101
-                ? `${ordinal(expectedOrdinal)} in the`
-                : "More than 100 requests ahead";
+            const expectedQueueText = "Open request:";
             if (platform === "discord") {
               expect(await responseText(response)).toContain(expectedQueueText);
               expect(
@@ -348,7 +270,7 @@ function operationDefinitions(input: {
           ),
           async verify(response) {
             expect(response.status).toBe(200);
-            expect(await responseText(response)).toContain("is in the queue");
+            expect(await responseText(response)).toContain("is open");
             const row = await env.DB.prepare(
               `SELECT request.state, count(member.id) AS memberships
                FROM help_requests AS request
@@ -357,7 +279,7 @@ function operationDefinitions(input: {
                WHERE request.twitch_login = 'op_discord_created'
                GROUP BY request.id`,
             ).first<{ state: number; memberships: number }>();
-            expect(row).toEqual({ state: 1, memberships: 1 });
+            expect(row).toEqual({ state: 1, memberships: 0 });
           },
         };
       },
@@ -366,12 +288,10 @@ function operationDefinitions(input: {
       id: "discord.request.submit.already-active",
       label: "Discord request submission (already active)",
       async prepare(seed, sample) {
-        await seedOperationRaid({
+        await seedOperationBookings({
           seed,
           suffix: "discord_already",
           memberCount: 1,
-          state: "planned",
-          streamerDiscordUserId: streamerId,
         });
         return {
           request: await signedDiscordRequest(
@@ -393,12 +313,10 @@ function operationDefinitions(input: {
       id: "discord.request.submit.exact-replay",
       label: "Discord request submission (exact delivery replay)",
       async prepare(seed) {
-        await seedOperationRaid({
+        await seedOperationBookings({
           seed,
           suffix: "discord_replay",
           memberCount: 1,
-          state: "planned",
-          streamerDiscordUserId: streamerId,
         });
         return {
           request: await signedDiscordRequest(
@@ -411,7 +329,7 @@ function operationDefinitions(input: {
           ),
           async verify(response) {
             expect(response.status).toBe(200);
-            expect(await responseText(response)).toContain("is in the queue");
+            expect(await responseText(response)).toContain("is open");
           },
         };
       },
@@ -439,15 +357,9 @@ function operationDefinitions(input: {
     },
     {
       id: "discord.requests.page",
-      label: "Discord /requests deep reserved page with tied creation times",
+      label: "Discord /requests deep page with tied creation times",
       async prepare(seed, sample) {
         const anchor = Math.floor(seed.scale * 0.7);
-        const frozen =
-          await env.DB.prepare(`UPDATE raid_groups SET automatic_fill=0 WHERE automatic_fill=1 AND id IN (
-          SELECT group_id FROM raid_group_members WHERE state=0 AND request_id IN (
-          SELECT id FROM help_requests WHERE game_mode=2 AND state IN(0,1) AND id>? ORDER BY id LIMIT 11)) RETURNING id`)
-            .bind(anchor)
-            .raw();
         const time = await env.DB.prepare(
           "SELECT created_at FROM help_requests WHERE id=1",
         ).first<number>("created_at");
@@ -459,12 +371,6 @@ function operationDefinitions(input: {
           async verify(response) {
             const text = await responseText(response);
             expect(text.match(/requests:2:ask:/g)).toHaveLength(10);
-            expect(text.match(/Reserved/g)).toHaveLength(10);
-            await env.DB.prepare(
-              "UPDATE raid_groups SET automatic_fill=1 WHERE id IN (SELECT value FROM json_each(?))",
-            )
-              .bind(JSON.stringify(frozen.flat()))
-              .run();
           },
         };
       },
@@ -473,18 +379,15 @@ function operationDefinitions(input: {
       id: "discord.requests.remove",
       label: "Streamer confirms removal and refills /requests",
       async prepare(seed, sample) {
-        const raid = await seedOperationRaid({
+        const id = await seedOperationBookings({
           seed,
           suffix: "remove",
           memberCount: 1,
-          state: "planned",
-          streamerDiscordUserId: streamerId,
-          automaticFill: true,
         });
         return {
           request: await component({
             id: `${OPERATION_PREFIX}remove-${sample}`,
-            customId: `requests:2:remove:0:0:${raid.requestIds[0]}:0:0`,
+            customId: `requests:2:remove:0:0:${id}:0`,
           }),
           async verify(response) {
             expect(await responseText(response)).toContain("Request removed.");
@@ -494,17 +397,13 @@ function operationDefinitions(input: {
     },
     {
       id: "discord.activity.take",
-      label: "Discord Take from an automatic group",
+      label: "Discord Take and publish the updated activity list",
       async prepare(seed, sample) {
-        const raid = await seedOperationRaid({
+        const id = await seedOperationBookings({
           seed,
           suffix: "take",
           memberCount: 3,
-          state: "planned",
-          streamerDiscordUserId: streamerId,
-          automaticFill: true,
         });
-        const id = raid.requestIds[0] as number;
         await env.DB.prepare(
           "UPDATE activity_board_messages SET message_id='activity',version=1,rendered=1 WHERE game_mode=2",
         ).run();
@@ -523,6 +422,11 @@ function operationDefinitions(input: {
                 .bind(id)
                 .first("leader"),
             ).toBe(streamerId);
+            expect(
+              await env.DB.prepare(
+                "SELECT version=rendered AS published FROM activity_board_messages WHERE game_mode=2",
+              ).first("published"),
+            ).toBe(1);
           },
         };
       },
@@ -531,7 +435,6 @@ function operationDefinitions(input: {
       id: "discord.cancel",
       label: "Discord /cancel confirmation for a verified owner",
       async prepare(seed, sample) {
-        // The last group can be frozen at some scales. Use a full automatic group at every scale.
         const userId = `bench-discord-${seed.scale - 3}`;
         return {
           request: await command({
@@ -609,7 +512,7 @@ function operationDefinitions(input: {
           }),
           async verify(response) {
             expect(response.status).toBe(204);
-            expect(twitchCalls.at(-1)?.body).toContain("queued for PvE · Customs");
+            expect(twitchCalls.at(-1)?.body).toContain("open for PvE · Customs");
             const row = await env.DB.prepare(
               `SELECT request.state, count(member.id) AS memberships
                FROM help_requests AS request
@@ -618,7 +521,7 @@ function operationDefinitions(input: {
                WHERE request.twitch_login = 'op_twitch_created'
                GROUP BY request.id`,
             ).first<{ state: number; memberships: number }>();
-            expect(row).toEqual({ state: 1, memberships: 1 });
+            expect(row).toEqual({ state: 1, memberships: 0 });
           },
         };
       },
@@ -686,12 +589,10 @@ function operationDefinitions(input: {
       id: "twitch.request.already-active",
       label: "Twitch !request (already active)",
       async prepare(seed, sample) {
-        await seedOperationRaid({
+        await seedOperationBookings({
           seed,
           suffix: "twitch_already",
           memberCount: 1,
-          state: "planned",
-          streamerDiscordUserId: streamerId,
         });
         return {
           request: await twitch({
@@ -784,833 +685,10 @@ function operationDefinitions(input: {
     },
     ...queueDefinitions("twitch"),
     {
-      id: "discord.board.create",
-      label: "Discord /board create",
-      async prepare(_seed, sample) {
-        const interactionId = `${OPERATION_PREFIX}board-create-${sample}`;
-        await env.DB.prepare(
-          "UPDATE community_state SET staff_board_message_id = NULL WHERE community_id = 'butcoffee'",
-        ).run();
-        return {
-          request: await command({
-            id: interactionId,
-            name: "board",
-            userId: streamerId,
-            staff: true,
-          }),
-          verify(response) {
-            expect(response.status).toBe(200);
-            expect(completedInteractionText(discordMock, interactionId)).toContain(
-              "Open the sherpa board",
-            );
-            expect(discordMock.calls.some((call) => call.method === "POST")).toBe(true);
-          },
-        };
-      },
-    },
-    {
-      id: "discord.board.open",
-      label: "Discord /board open existing",
-      async prepare(_seed, sample) {
-        return {
-          request: await command({
-            id: `${OPERATION_PREFIX}board-open-${sample}`,
-            name: "board",
-            userId: streamerId,
-            staff: true,
-          }),
-          verify(response) {
-            expect(response.status).toBe(200);
-            expect(
-              discordMock.calls.some(
-                (call) => call.method === "PATCH" && call.url.endsWith("benchmark-canonical-board"),
-              ),
-            ).toBe(false);
-          },
-        };
-      },
-    },
-    ...(["first", "middle", "deep", "previous"] as const).map<OperationDefinition>((position) => ({
-      id: `discord.board.page.${position}`,
-      label: `Discord board navigation ${position}`,
-      async prepare(seed, sample) {
-        const currentPage =
-          position === "first"
-            ? 1
-            : position === "middle"
-              ? Math.max(2, Math.floor(seed.groupCount / 20))
-              : Math.max(2, Math.floor(seed.groupCount / 10));
-        const previous = position === "previous";
-        const boundaryId = previous ? (currentPage - 1) * 10 + 1 : currentPage * 10;
-        const boundary = await env.DB.prepare(
-          "SELECT service_key AS key FROM raid_groups WHERE id = ?",
-        )
-          .bind(boundaryId)
-          .first<{ key: number }>();
-        if (boundary === null) throw new Error("Missing benchmark page boundary");
-        await env.DB.prepare(
-          "UPDATE community_state SET board_page_number = ? WHERE community_id='butcoffee'",
-        )
-          .bind(currentPage)
-          .run();
-        const snapshot = await new D1MvpRepository(env.DB).getBoardSnapshot();
-        const pageNumber = currentPage + (previous ? -1 : 1);
-        return {
-          request: await component({
-            id: `${OPERATION_PREFIX}page-${position}-${sample}`,
-            messageId: "benchmark-canonical-board",
-            customId: `board:v7:page:${snapshot.boardVersion}:${previous ? "previous" : "next"}:1:${boundary.key}:${boundaryId}:${pageNumber}`,
-          }),
-          async verify(response) {
-            expect(response.status).toBe(200);
-            const current = await new D1MvpRepository(env.DB).getBoardSnapshot();
-            expect(current.pageNumber).toBe(pageNumber);
-            expect(current.raids[0]?.id).toBe((pageNumber - 1) * 10 + 1);
-            expect(
-              discordMock.calls.some(
-                (call) => call.method === "PATCH" && call.url.endsWith("benchmark-canonical-board"),
-              ),
-            ).toBe(true);
-          },
-        };
-      },
-    })),
-    ...(["move", "unmove", "move.no-op", "move.stale"] as const).map<OperationDefinition>(
-      (action) => ({
-        id: `discord.board.${action}`,
-        label: `Discord raid ordering ${action}`,
-        async prepare(seed, sample) {
-          const raid = await seedOperationRaid({
-            seed,
-            suffix: "ordering",
-            memberCount: 3,
-            state: "planned",
-            streamerDiscordUserId: streamerId,
-            ...(action === "unmove" || action === "move.no-op" ? { manualOrder: 1 } : {}),
-          });
-          const repo = new D1MvpRepository(env.DB);
-          const snapshot = await repo.getBoardSnapshot();
-          const version = (snapshot.boardVersion ?? 0) + (action === "move.stale" ? 1 : 0);
-          return {
-            request: await component({
-              id: `${OPERATION_PREFIX}ordering-${action}-${sample}`,
-              messageId: "benchmark-canonical-board",
-              customId: `board:v7:${action === "unmove" ? "unmove" : "move"}:${version}`,
-              values: [String(raid.groupId)],
-            }),
-            async verify(response) {
-              expect(response.status).toBe(200);
-              const current = await repo.getRaid(raid.groupId);
-              expect(current?.members).toHaveLength(3);
-              expect(current?.manualOrder).toBe(
-                action === "move" ? version + 1 : action === "move.no-op" ? 1 : 0,
-              );
-              expect(
-                discordMock.calls.some(
-                  (call) =>
-                    call.method === "PATCH" && call.url.endsWith("benchmark-canonical-board"),
-                ),
-              ).toBe(action === "move" || action === "unmove");
-            },
-          };
-        },
-      }),
-    ),
-    {
-      id: "discord.raid.postpone.whole",
-      label: "Discord whole raid postponement",
-      async prepare(seed, sample) {
-        const raid = await seedOperationRaid({
-          seed,
-          suffix: "whole_postpone",
-          memberCount: 3,
-          state: "active",
-          streamerDiscordUserId: streamerId,
-          visibleFirst: true,
-        });
-        const messageId = `${OPERATION_PREFIX}detail-whole_postpone`;
-        return {
-          request: await component({
-            id: `${OPERATION_PREFIX}whole-postpone-${sample}`,
-            customId: `raid:v4:result:${raid.groupId}`,
-            messageId,
-            values: ["postpone_raid"],
-          }),
-          async verify(response) {
-            expect(response.status).toBe(200);
-            expect(await new D1MvpRepository(env.DB).getRaid(raid.groupId)).toMatchObject({
-              state: "planned",
-              manualOrder: 0,
-              leaderDiscordUserId: streamerId,
-              discordCallStatus: "not_requested",
-              twitchCallStatus: "not_requested",
-            });
-          },
-        };
-      },
-    },
-    {
-      id: "discord.board.refresh",
-      label: "Discord board Refresh",
-      async prepare(seed, sample) {
-        await seedOperationRaid({
-          seed,
-          suffix: "refresh",
-          memberCount: 2,
-          state: "active",
-          streamerDiscordUserId: streamerId,
-          manualOrder: 1,
-          visibleFirst: true,
-        });
-        return {
-          request: await component({
-            id: `${OPERATION_PREFIX}board-refresh-${sample}`,
-            customId: "board:v6:refresh",
-          }),
-          verify(response) {
-            expect(response.status).toBe(200);
-            expect(discordMock.calls.some((call) => call.method === "GET")).toBe(false);
-            expect(discordMock.calls.some((call) => call.method === "PATCH")).toBe(true);
-          },
-        };
-      },
-    },
-    {
-      id: "discord.board.refresh.removed-history",
-      label: "Discord board Refresh with removed membership history",
-      async prepare(seed, sample) {
-        await seedRemovedMembershipHistory(seed, seed.scale);
-        return {
-          request: await component({
-            id: `${OPERATION_PREFIX}board-history-${sample}`,
-            customId: "board:v6:refresh",
-          }),
-          async verify(response) {
-            expect(response.status).toBe(200);
-            const remaining = await env.DB.prepare(
-              `SELECT count(*) AS count FROM raid_group_members
-               WHERE group_id = 1 AND state = 2`,
-            ).first<{ count: number }>();
-            expect(remaining?.count).toBe(seed.scale);
-          },
-        };
-      },
-    },
-    ...([10, 100] as const).map<OperationDefinition>((count) => ({
-      id: `discord.board.refresh.concurrent-${count}`,
-      label: `${count} concurrent Discord board Refresh interactions`,
-      async prepare(_seed, sample) {
-        const requests = await Promise.all(
-          Array.from({ length: count }, (_, index) =>
-            component({
-              id: `${OPERATION_PREFIX}board-burst-${count}-${sample}-${index}`,
-              customId: "board:v6:refresh",
-            }),
-          ),
-        );
-        return {
-          request: requests[0] as Request,
-          execute: (worker, environment) =>
-            runConcurrentWorkerRequests(worker, environment, requests),
-          async verify(response) {
-            expect(response.status).toBe(200);
-            const state = await env.DB.prepare(
-              `SELECT board_dirty_version AS dirtyVersion,
-                      board_rendered_version AS renderedVersion
-               FROM community_state WHERE community_id = 'butcoffee'`,
-            ).first<{ dirtyVersion: number; renderedVersion: number }>();
-            expect(state?.renderedVersion).toBe(state?.dirtyVersion);
-            expect(
-              discordMock.calls.filter(
-                (call) => call.method === "PATCH" && call.url.endsWith("benchmark-canonical-board"),
-              ).length,
-            ).toBeLessThan(count);
-          },
-        };
-      },
-    })),
-    {
-      id: "discord.raid.review",
-      label: "Discord planned raid review",
-      async prepare(seed, sample) {
-        const raid = await seedOperationRaid({
-          seed,
-          suffix: "review",
-          memberCount: 3,
-          state: "planned",
-          streamerDiscordUserId: streamerId,
-          manualOrder: 1,
-          visibleFirst: true,
-        });
-        return {
-          request: await component({
-            id: `${OPERATION_PREFIX}raid-review-${sample}`,
-            customId: "board:v7:review",
-            values: [String(raid.groupId)],
-          }),
-          async verify(response) {
-            expect(response.status).toBe(200);
-            const row = await env.DB.prepare(
-              `SELECT state, automatic_fill AS automaticFill,                       leader_discord_user_id AS leaderId,
-                      discord_call_status AS discordCallStatus,
-                      twitch_call_status AS twitchCallStatus, staff_message_id AS staffMessageId
-               FROM raid_groups WHERE id = ?`,
-            )
-              .bind(raid.groupId)
-              .first<Record<string, number | string | null>>();
-            expect(row).toEqual({
-              state: 0,
-              automaticFill: 0,
-              leaderId: null,
-              discordCallStatus: 3,
-              twitchCallStatus: 3,
-              staffMessageId: `${OPERATION_PREFIX}message-1`,
-            });
-            expect(twitchCalls.some((call) => call.url.includes("/chat/messages"))).toBe(false);
-          },
-        };
-      },
-    },
-    {
-      id: "discord.raid.review.expired-leases-10",
-      label: "Ten concurrent Discord reviews reclaiming expired leases",
-      async prepare(seed, sample) {
-        const raids = await Promise.all(
-          Array.from({ length: 10 }, (_, index) =>
-            seedOperationRaid({
-              seed,
-              suffix: `expired_review_${index}`,
-              fixtureOrdinal: index + 1,
-              memberCount: 1,
-              state: "planned",
-              streamerDiscordUserId: streamerId,
-              manualOrder: 1,
-              visibleFirst: true,
-            }),
-          ),
-        );
-        const deliveryIds = raids.map(
-          (_raid, index) => `${OPERATION_PREFIX}expired-review-${sample}-${index}`,
-        );
-        await env.DB.prepare(
-          `INSERT INTO event_receipts
-             (platform, delivery_id, event_type, received_at,
-              discord_mutation_status, discord_claim_until, discord_claim_token)
-           SELECT 0, value, 'raid:review', ?, 0, 0, 'abandoned'
-           FROM json_each(?)`,
-        )
-          .bind(Date.now() - 60_000, JSON.stringify(deliveryIds))
-          .run();
-        const requests = await Promise.all(
-          raids.map((raid, index) =>
-            component({
-              id: deliveryIds[index] as string,
-              customId: "board:v7:review",
-              values: [String(raid.groupId)],
-            }),
-          ),
-        );
-        return {
-          request: requests[0] as Request,
-          execute: (worker, environment) =>
-            runConcurrentWorkerRequests(worker, environment, requests),
-          async verify(response) {
-            expect(response.status).toBe(200);
-            const reviewed = await env.DB.prepare(
-              `SELECT count(*) AS count FROM raid_groups
-               WHERE id > ? AND automatic_fill = 0 AND staff_message_id IS NOT NULL`,
-            )
-              .bind(seed.groupCount)
-              .first<{ count: number }>();
-            expect(reviewed?.count).toBe(10);
-          },
-        };
-      },
-    },
-    {
-      id: "discord.raid.review.cancel",
-      label: "Discord planned raid review Cancel",
-      async prepare(seed, sample) {
-        const interactionId = `${OPERATION_PREFIX}raid-cancel-review-${sample}`;
-        const messageId = `${OPERATION_PREFIX}detail-cancel-review`;
-        const raid = await seedOperationRaid({
-          seed,
-          suffix: "cancel_review",
-          memberCount: 3,
-          state: "planned",
-          streamerDiscordUserId: streamerId,
-          manualOrder: 1,
-          visibleFirst: true,
-          staffMessageId: messageId,
-        });
-        return {
-          request: await component({
-            id: interactionId,
-            customId: `raid:v4:cancel:${raid.groupId}`,
-            messageId,
-          }),
-          async verify(response) {
-            expect(response.status).toBe(200);
-            expect(completedInteractionText(discordMock, interactionId)).toContain("Review closed");
-            const row = await env.DB.prepare(
-              `SELECT state, automatic_fill AS automaticFill,
-                      staff_message_id AS staffMessageId
-               FROM raid_groups WHERE id = ?`,
-            )
-              .bind(raid.groupId)
-              .first<Record<string, number | string | null>>();
-            expect(row).toEqual({
-              state: 0,
-              automaticFill: 0,
-              staffMessageId: null,
-            });
-            expect(
-              discordMock.calls.some(
-                (call) => call.method === "DELETE" && call.url.endsWith(`/${messageId}`),
-              ),
-            ).toBe(true);
-            expect(twitchCalls.some((call) => call.url.includes("/chat/messages"))).toBe(false);
-          },
-        };
-      },
-    },
-    {
-      id: "discord.raid.call-start.streamer",
-      label: "Discord streamer-led Call and start raid",
-      async prepare(seed, sample) {
-        const raid = await seedOperationRaid({
-          seed,
-          suffix: "call_start",
-          memberCount: 3,
-          state: "planned",
-          streamerDiscordUserId: streamerId,
-          manualOrder: 1,
-          visibleFirst: true,
-          staffMessageId: `${OPERATION_PREFIX}detail-call-start`,
-        });
-        return {
-          request: await component({
-            id: `${OPERATION_PREFIX}raid-call-start-${sample}`,
-            customId: `raid:v2:call:${raid.groupId}`,
-          }),
-          async verify(response) {
-            expect(response.status).toBe(200);
-            const row = await env.DB.prepare(
-              "SELECT state, leader_discord_user_id AS leaderId FROM raid_groups WHERE id = ?",
-            )
-              .bind(raid.groupId)
-              .first<{ state: number; leaderId: string }>();
-            expect(row).toEqual({ state: 1, leaderId: streamerId });
-            expect(twitchCalls.some((call) => call.url.includes("/chat/messages"))).toBe(true);
-          },
-        };
-      },
-    },
-    {
-      id: "discord.requester.pull.candidates",
-      label: "Discord direct pull requester selector",
-      async prepare(seed, sample) {
-        const fixture = await seedPullFixture(seed);
-        const initialSource = (
-          await new D1MvpRepository(env.DB).getPullRequesterCandidates(fixture.destination.groupId)
-        )?.source;
-        if (initialSource === undefined) throw new Error("Pull benchmark has no eligible source");
-        return {
-          request: await component({
-            id: `${OPERATION_PREFIX}pull-candidates-${sample}`,
-            customId: "board:v7:review",
-            values: [String(fixture.destination.groupId)],
-          }),
-          verify(response) {
-            expect(response.status).toBe(200);
-            const detailUpdate = discordMock.calls.find(
-              (call) =>
-                call.method === "PATCH" && call.url.endsWith(`/${OPERATION_PREFIX}detail-pull`),
-            );
-            expect(detailUpdate?.body).toContain(
-              `raid:v4:pull:${fixture.destination.groupId}:${initialSource.id}`,
-            );
-            expect(detailUpdate?.body).toContain(`@${initialSource.members[0]?.twitchLogin}`);
-            expect(detailUpdate?.body).toContain(initialSource.members[0]?.objective);
-          },
-        };
-      },
-    },
-    {
-      id: "discord.requester.pull.with-push",
-      label: "Discord pull requester with bounded push-down",
-      async prepare(seed, sample) {
-        const fixture = await seedPullFixture(seed);
-        const selectedRequestId = fixture.source.requestIds[0] as number;
-        return {
-          request: await component({
-            id: `${OPERATION_PREFIX}pull-with-push-${sample}`,
-            customId: `raid:v4:pull:${fixture.destination.groupId}:${fixture.source.groupId}`,
-            values: [String(selectedRequestId)],
-          }),
-          async verify(response) {
-            expect(response.status).toBe(200);
-            expect(await responseText(response)).toContain("remaining source requesters moved");
-            const groups = await env.DB.prepare(
-              `SELECT id, state, current_member_count AS memberCount
-               FROM raid_groups WHERE id IN (?, ?, ?) ORDER BY id`,
-            )
-              .bind(fixture.destination.groupId, fixture.source.groupId, fixture.pushTarget.groupId)
-              .all<{ id: number; state: number; memberCount: number }>();
-            expect(groups.results).toEqual([
-              { id: fixture.destination.groupId, state: 0, memberCount: 3 },
-              { id: fixture.source.groupId, state: 3, memberCount: 0 },
-              { id: fixture.pushTarget.groupId, state: 0, memberCount: 3 },
-            ]);
-            const selected = await env.DB.prepare(
-              "SELECT is_priority AS isPriority FROM help_requests WHERE id = ?",
-            )
-              .bind(selectedRequestId)
-              .first<{ isPriority: number }>();
-            expect(selected?.isPriority).toBe(0);
-            expect(twitchCalls.some((call) => call.url.includes("/chat/messages"))).toBe(false);
-          },
-        };
-      },
-    },
-    {
-      id: "discord.requester.pull.active",
-      label: "Discord pull requester into an active raid",
-      async prepare(seed, sample) {
-        const fixture = await seedPullFixture(seed);
-        const repository = new D1MvpRepository(env.DB);
-        const active = await repository.startRaid({
-          groupId: fixture.destination.groupId,
-          leaderDiscordUserId: streamerId,
-          leaderType: "streamer",
-          requestTwitchCall: false,
-          changedAt: new Date("2096-08-15T21:00:00.000Z"),
-        });
-        const selected = fixture.source.requestIds[0] as number;
-        return {
-          request: await component({
-            id: `${OPERATION_PREFIX}active-pull-${sample}`,
-            customId: `raid:v4:pull:${fixture.destination.groupId}:${fixture.source.groupId}`,
-            values: [String(selected)],
-          }),
-          async verify(response) {
-            expect(await responseText(response)).toContain("Requester pulled up");
-            const updated = await repository.getRaid(active.id);
-            expect(updated).toMatchObject({
-              state: "active",
-              startedAt: active.startedAt,
-              leaderDiscordUserId: streamerId,
-            });
-            expect(updated?.members.map((member) => member.requestId)).toContain(selected);
-            expect(twitchCalls.some((call) => call.url.includes("/chat/messages"))).toBe(false);
-          },
-        };
-      },
-    },
-    {
-      id: "discord.requester.pull.reserved-source",
-      label: "Discord pull requester from a frozen reserved raid",
-      async prepare(seed, sample) {
-        const fixture = await seedPullFixture(seed);
-        await env.DB.prepare(`UPDATE raid_groups SET automatic_fill = 0,
-          leader_discord_user_id = ?, leader_type = 0 WHERE id = ?`)
-          .bind(streamerId, fixture.source.groupId)
-          .run();
-        return {
-          request: await component({
-            id: `${OPERATION_PREFIX}reserved-source-pull-${sample}`,
-            customId: `raid:v4:pull:${fixture.destination.groupId}:${fixture.source.groupId}`,
-            values: [String(fixture.source.requestIds[0])],
-          }),
-          async verify(response) {
-            expect(await responseText(response)).toContain("Requester pulled up");
-            const source = await new D1MvpRepository(env.DB).getRaid(fixture.source.groupId);
-            expect(source).toMatchObject({
-              state: "canceled",
-              leaderDiscordUserId: streamerId,
-              automaticFill: false,
-            });
-            expect(twitchCalls.some((call) => call.url.includes("/chat/messages"))).toBe(false);
-          },
-        };
-      },
-    },
-    {
-      id: "discord.requester.pull.navigate",
-      label: "Discord browse a different compatible source raid",
-      async prepare(seed, sample) {
-        const fixture = await seedPullFixture(seed);
-        return {
-          request: await component({
-            id: `${OPERATION_PREFIX}navigate-pull-${sample}`,
-            customId: `raid:v4:pull_page:${fixture.destination.groupId}:${fixture.pushTarget.groupId}`,
-          }),
-          async verify(response) {
-            const body = await responseText(response);
-            expect(body).toContain(
-              `raid:v4:pull:${fixture.destination.groupId}:${fixture.pushTarget.groupId}`,
-            );
-            expect(body).toContain("@op_pull_target_1");
-            expect(body).toContain("Benchmark goal 1");
-            expect(body).toContain("Previous source");
-          },
-        };
-      },
-    },
-    {
-      id: "discord.requester.pull.removed-history",
-      label: "Discord pull requester with 10,000 removed source memberships",
-      async prepare(seed, sample) {
-        const fixture = await seedPullFixture(seed);
-        await seedRemovedMembershipHistory(seed, 10_000, fixture.source.groupId);
-        const selectedRequestId = fixture.source.requestIds[0] as number;
-        return {
-          request: await component({
-            id: `${OPERATION_PREFIX}pull-history-${sample}`,
-            customId: `raid:v4:pull:${fixture.destination.groupId}:${fixture.source.groupId}`,
-            values: [String(selectedRequestId)],
-          }),
-          async verify(response) {
-            expect(response.status).toBe(200);
-            const current = await env.DB.prepare(
-              `SELECT count(*) AS count FROM raid_group_members
-               WHERE request_id = ? AND state = 0`,
-            )
-              .bind(selectedRequestId)
-              .first<{ count: number }>();
-            expect(current?.count).toBe(1);
-          },
-        };
-      },
-    },
-    {
-      id: "discord.raid.result.helped",
-      label: "Discord raid result Helped",
-      async prepare(seed, sample) {
-        const raid = await seedOperationRaid({
-          seed,
-          suffix: "helped",
-          memberCount: 3,
-          state: "active",
-          streamerDiscordUserId: streamerId,
-          manualOrder: 1,
-          visibleFirst: true,
-        });
-        return {
-          request: await component({
-            id: `${OPERATION_PREFIX}raid-helped-${sample}`,
-            customId: `raid:v2:result:${raid.groupId}`,
-            values: ["helped"],
-          }),
-          async verify(response) {
-            expect(response.status).toBe(200);
-            const row = await env.DB.prepare("SELECT state, outcome FROM raid_groups WHERE id = ?")
-              .bind(raid.groupId)
-              .first<{ state: number; outcome: number }>();
-            expect(row).toEqual({ state: 2, outcome: 0 });
-          },
-        };
-      },
-    },
-    ...(["reviewed", "no-destination", "stale"] as const).map<OperationDefinition>((kind) => ({
-      id: `discord.requester.move.${kind}`,
-      label: `Discord reviewed requester move (${kind})`,
-      async prepare(seed, sample) {
-        const source = await seedOperationRaid({
-          seed,
-          suffix: "reviewed_move_source",
-          fixtureOrdinal: 1,
-          memberCount: 2,
-          state: "planned",
-          streamerDiscordUserId: streamerId,
-          manualOrder: 1,
-          visibleFirst: true,
-          staffMessageId: `${OPERATION_PREFIX}detail-reviewed-move`,
-        });
-        let destinationId: number | undefined;
-        if (kind !== "no-destination") {
-          const destination = await seedOperationRaid({
-            seed,
-            suffix: "reviewed_move_destination",
-            fixtureOrdinal: 2,
-            memberCount: 1,
-            state: "planned",
-            streamerDiscordUserId: streamerId,
-            automaticFill: true,
-          });
-          destinationId = destination.groupId;
-          if (kind === "stale")
-            await env.DB.prepare("UPDATE raid_groups SET automatic_fill=0 WHERE id=?")
-              .bind(destinationId)
-              .run();
-        }
-        return {
-          request: await component({
-            id: `${OPERATION_PREFIX}reviewed-move-${kind}-${sample}`,
-            customId: `raid:v4:move:${source.groupId}:${destinationId ?? seed.groupCount + 2}`,
-            values: [String(source.requestIds[0])],
-          }),
-          async verify(response) {
-            expect(response.status).toBe(200);
-            if (kind === "reviewed") {
-              expect(
-                await env.DB.prepare(
-                  "SELECT group_id AS id FROM raid_group_members WHERE request_id=? AND state=0",
-                )
-                  .bind(source.requestIds[0])
-                  .first(),
-              ).toEqual({ id: destinationId });
-              expect(
-                await env.DB.prepare("SELECT count(*) AS count FROM raid_groups WHERE id>?")
-                  .bind(seed.groupCount)
-                  .first(),
-              ).toEqual({ count: 2 });
-            } else {
-              expect(await responseText(response)).toContain("No later compatible raid has room");
-              expect(
-                await env.DB.prepare(
-                  "SELECT group_id AS id FROM raid_group_members WHERE request_id=? AND state=0",
-                )
-                  .bind(source.requestIds[0])
-                  .first(),
-              ).toEqual({ id: source.groupId });
-            }
-          },
-        };
-      },
-    })),
-    ...([false, true] as const).map<OperationDefinition>((last) => ({
-      id: last ? "discord.requester.postpone.last" : "discord.requester.postpone.remaining",
-      label: `Discord postpone requester (${last ? "last requester" : "source remains"})`,
-      async prepare(seed, sample) {
-        const raid = await seedOperationRaid({
-          seed,
-          suffix: `postpone_${last ? "last" : "remaining"}`,
-          memberCount: last ? 1 : 2,
-          state: "active",
-          streamerDiscordUserId: streamerId,
-          manualOrder: 1,
-          visibleFirst: true,
-        });
-        const requestId = raid.requestIds[0] as number;
-        return {
-          request: await component({
-            id: `${OPERATION_PREFIX}postpone-${last ? "last" : "remaining"}-${sample}`,
-            customId: `raid:v2:postpone:${raid.groupId}`,
-            values: [String(requestId)],
-          }),
-          async verify(response) {
-            expect(response.status).toBe(200);
-            const source = await env.DB.prepare("SELECT state FROM raid_groups WHERE id = ?")
-              .bind(raid.groupId)
-              .first<{ state: number }>();
-            expect(source?.state).toBe(last ? 3 : 1);
-            const membershipCount = await env.DB.prepare(
-              "SELECT count(*) AS count FROM raid_group_members WHERE request_id = ? AND state = 0",
-            )
-              .bind(requestId)
-              .first<{ count: number }>();
-            expect(membershipCount?.count).toBe(1);
-          },
-        };
-      },
-    })),
-    ...(["removed-members", "closed-follow-ups"] as const).map<OperationDefinition>((history) => ({
-      id:
-        history === "removed-members"
-          ? "discord.requester.postpone.removed-history"
-          : "discord.requester.postpone.closed-follow-ups",
-      label: `Discord postpone requester with 10,000 ${history}`,
-      async prepare(seed, sample) {
-        const raid = await seedOperationRaid({
-          seed,
-          suffix: "postpone_history",
-          memberCount: 2,
-          state: "active",
-          streamerDiscordUserId: streamerId,
-          manualOrder: 1,
-          visibleFirst: true,
-        });
-        if (history === "removed-members") {
-          await seedRemovedMembershipHistory(seed, 10_000, raid.groupId);
-        } else {
-          const ids = Array.from(
-            { length: 10_000 },
-            (_, index) => seed.groupCount + 100_000 + index,
-          );
-          await env.DB.prepare(`INSERT INTO raid_groups
-            (id, game_mode, sort_key, map_id, requester_capacity, created_at, updated_at)
-            SELECT value, 2, value * 1000000, 'customs', 4, 10, 10 FROM json_each(?)`)
-            .bind(JSON.stringify(ids))
-            .run();
-          await env.DB.prepare(`INSERT INTO raid_group_follow_ups
-            SELECT ?, value, 10, 10 FROM json_each(?)`)
-            .bind(raid.groupId, JSON.stringify(ids))
-            .run();
-          await env.DB.prepare(`UPDATE raid_groups SET state = 2, outcome = 1, completed_at = 20
-            WHERE id >= ?`)
-            .bind(seed.groupCount + 100_000)
-            .run();
-        }
-        const requestId = raid.requestIds[0] as number;
-        return {
-          request: await component({
-            id: `${OPERATION_PREFIX}postpone-history-${sample}`,
-            customId: `raid:v2:postpone:${raid.groupId}`,
-            values: [String(requestId)],
-          }),
-          async verify(response) {
-            expect(response.status).toBe(200);
-            const current = await env.DB.prepare(
-              `SELECT count(*) AS count FROM raid_group_members
-               WHERE request_id = ? AND state = 0`,
-            )
-              .bind(requestId)
-              .first<{ count: number }>();
-            expect(current?.count).toBe(1);
-          },
-        };
-      },
-    })),
-    ...([false, true] as const).map<OperationDefinition>((last) => ({
-      id: last ? "discord.requester.remove.last" : "discord.requester.remove.remaining",
-      label: `Discord remove requester (${last ? "last requester" : "source remains"})`,
-      async prepare(seed, sample) {
-        const raid = await seedOperationRaid({
-          seed,
-          suffix: `remove_${last ? "last" : "remaining"}`,
-          memberCount: last ? 1 : 2,
-          state: "active",
-          streamerDiscordUserId: streamerId,
-          manualOrder: 1,
-          visibleFirst: true,
-        });
-        const requestId = raid.requestIds[0] as number;
-        return {
-          request: await component({
-            id: `${OPERATION_PREFIX}remove-${last ? "last" : "remaining"}-${sample}`,
-            customId: `raid:v2:remove:${raid.groupId}`,
-            values: [String(requestId)],
-          }),
-          async verify(response) {
-            expect(response.status).toBe(200);
-            const request = await env.DB.prepare("SELECT state FROM help_requests WHERE id = ?")
-              .bind(requestId)
-              .first<{ state: number }>();
-            expect(request?.state).toBe(3);
-            const source = await env.DB.prepare("SELECT state FROM raid_groups WHERE id = ?")
-              .bind(raid.groupId)
-              .first<{ state: number }>();
-            expect(source?.state).toBe(last ? 3 : 1);
-          },
-        };
-      },
-    })),
-    {
       id: "discord.stats.all-time",
       label: "Discord /stats all-time snapshot",
       async prepare(seed, sample) {
-        await prepareStatisticsSeed(seed);
+        if (sample === 0) await prepareStatisticsSeed(seed, streamerId);
         return {
           request: await command({
             id: `${OPERATION_PREFIX}stats-${sample}`,
@@ -1622,6 +700,7 @@ function operationDefinitions(input: {
             expect(response.status).toBe(200);
             const body = await responseText(response);
             expect(body).toContain("All-time sherpa statistics");
+            expect(body).toContain(streamerId);
             expect(body).toContain("bench-leader");
             expect(body).toContain("more leaders");
           },
@@ -1692,128 +771,6 @@ function operationDefinitions(input: {
       },
     },
     {
-      id: "operator.legacy-repair.max-buckets",
-      label: "Operator legacy repair with all 39 mode/map demand buckets",
-      async prepare(seed, sample) {
-        // Statistics fixtures deliberately change request states. This recovery fixture starts from assigned seed members.
-        await env.DB.prepare("UPDATE help_requests SET state = 1 WHERE id <= ? AND state = 0")
-          .bind(seed.scale)
-          .run();
-        const buckets = [0, 1, 2].flatMap((gameMode) =>
-          TARKOV_MAPS.map((map) => ({ gameMode, mapId: map.id })),
-        );
-        const rows = Array.from({ length: 81 }, (_, index) => {
-          const bucket = buckets[index % buckets.length] as (typeof buckets)[number];
-          return {
-            gameMode: bucket.gameMode,
-            mapId: bucket.mapId,
-            index: index + 1,
-          };
-        });
-        await env.DB.prepare(
-          `UPDATE raid_groups
-           SET state = 2, outcome = 0, completed_at = ?, updated_at = ?
-           WHERE id <= ?`,
-        )
-          .bind(Date.now(), Date.now(), seed.groupCount)
-          .run();
-        await env.DB.batch([
-          env.DB.prepare(
-            `INSERT INTO user_mappings
-               (twitch_login, twitch_user_id, in_game_name, created_at, updated_at)
-             SELECT printf('op_repair_%d', json_extract(value, '$.index')),
-                    printf('op-repair-twitch-%d', json_extract(value, '$.index')),
-                    printf('Repair PMC %d', json_extract(value, '$.index')), ?, ?
-             FROM json_each(?)`,
-          ).bind(Date.now(), Date.now(), JSON.stringify(rows)),
-          env.DB.prepare(
-            `INSERT INTO help_requests
-               (source_platform, source_delivery_id, twitch_user_id, twitch_login, in_game_name,
-                game_mode, map_id, objective, state, created_at, updated_at)
-             SELECT 1, printf('bench-op-repair-%d', json_extract(value, '$.index')),
-                    printf('op-repair-twitch-%d', json_extract(value, '$.index')),
-                    printf('op_repair_%d', json_extract(value, '$.index')),
-                    printf('Repair PMC %d', json_extract(value, '$.index')),
-                    json_extract(value, '$.gameMode'), json_extract(value, '$.mapId'),
-                    printf('Repair goal %d', json_extract(value, '$.index')),
-                    0, ?, ?
-             FROM json_each(?)`,
-          ).bind(Date.now(), Date.now(), JSON.stringify(rows)),
-        ]);
-        return {
-          request: new Request("https://benchmark.invalid/internal/repair-unassigned-requests", {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${String((env as CloudflareEnvironment).SPIKE_DIAGNOSTICS_TOKEN)}`,
-              "X-Benchmark-Sample": String(sample),
-            },
-          }),
-          async verify(response) {
-            expect(response.status).toBe(200);
-            const result = await response.json();
-            await env.DB.prepare(
-              `UPDATE raid_groups
-               SET state = 0, outcome = NULL, completed_at = NULL, updated_at = ?
-               WHERE id <= ?`,
-            )
-              .bind(Date.now(), seed.groupCount)
-              .run();
-            expect(result).toMatchObject({ hasMore: true });
-            expect(result).toEqual({ repaired: 80, hasMore: true });
-          },
-        };
-      },
-    },
-    {
-      id: "operator.follow-up.close-history",
-      label: "Follow-up source close with 10,000 unrelated relationships",
-      async prepare(seed) {
-        const sourceIds = Array.from({ length: 10_000 }, (_, index) => seed.groupCount + index + 1);
-        const targetId = seed.groupCount + 10_001;
-        const groupIds = [...sourceIds, targetId];
-        await env.DB.prepare(
-          `INSERT INTO raid_groups
-             (id, game_mode, sort_key, map_id, requester_capacity,
-              automatic_fill, state, created_at, updated_at)
-           SELECT value, 2, ? + (key + 1) * 1000000, 'customs', 4, 0, 1, ?, ?
-           FROM json_each(?)`,
-        )
-          .bind(seed.maxSortKey, Date.now(), Date.now(), JSON.stringify(groupIds))
-          .run();
-        await env.DB.prepare(
-          `INSERT INTO raid_group_follow_ups
-             (source_group_id, target_group_id, created_at, updated_at)
-           SELECT value, ?, ?, ? FROM json_each(?)`,
-        )
-          .bind(targetId, Date.now(), Date.now(), JSON.stringify(sourceIds))
-          .run();
-        const sourceId = sourceIds[0] as number;
-        return {
-          request: new Request("https://benchmark.invalid/internal/follow-up-close"),
-          async execute(_worker, environment) {
-            const startedAt = performance.now();
-            await environment.DB.prepare(
-              `UPDATE raid_groups
-               SET state = 2, outcome = 1, completed_at = ?, updated_at = ?
-               WHERE id = ?`,
-            )
-              .bind(Date.now(), Date.now(), sourceId)
-              .run();
-            return {
-              response: new Response(null, { status: 204 }),
-              wallMs: Number(Math.max(0, performance.now() - startedAt).toFixed(3)),
-            };
-          },
-          async verify(response) {
-            expect(response.status).toBe(204);
-            await expect(
-              env.DB.prepare(`SELECT count(*) AS count FROM raid_group_follow_ups`).first(),
-            ).resolves.toEqual({ count: 9_999 });
-          },
-        };
-      },
-    },
-    {
       id: "operator.status",
       label: "Operator /internal/status",
       prepare() {
@@ -1825,7 +782,7 @@ function operationDefinitions(input: {
           }),
           async verify(response) {
             expect(response.status).toBe(200);
-            expect(await responseText(response)).toContain("hasLegacyUnassignedRequests");
+            expect(await responseText(response)).toContain("stableIdentityRepairCount");
           },
         });
       },
@@ -1837,22 +794,17 @@ async function seedCounts(seed: SeedState) {
   const result = await env.DB.batch<Record<string, number>>([
     env.DB.prepare("SELECT count(*) AS count FROM user_mappings"),
     env.DB.prepare("SELECT count(*) AS count FROM help_requests WHERE state IN (0, 1)"),
-    env.DB.prepare("SELECT count(*) AS count FROM raid_groups WHERE state IN (0, 1)"),
-    env.DB.prepare("SELECT count(*) AS count FROM raid_group_members WHERE state = 0"),
     env.DB.prepare("SELECT count(*) AS count FROM event_receipts"),
   ]);
   const count = (index: number) => Number(result[index]?.results[0]?.count ?? 0);
   expect(count(0)).toBe(seed.scale);
   expect(count(1)).toBe(seed.scale);
-  expect(count(3)).toBe(seed.scale);
-  expect(count(4)).toBe(seed.scale);
+  expect(count(2)).toBe(seed.scale);
   return {
     scale: seed.scale,
     userMappings: count(0),
     activeRequests: count(1),
-    openRaids: count(2),
-    openMemberships: count(3),
-    receipts: count(4),
+    receipts: count(2),
     databaseBytes: seed.databaseBytes,
   };
 }

@@ -3,11 +3,8 @@ import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createWorker } from "../../src";
 import { type CommunityConfig, validateCommunityConfig } from "../../src/config/community";
-import type { StaffBoardRaid } from "../../src/domain/staff-board";
 import { D1MvpRepository } from "../../src/infrastructure/cloudflare/d1-mvp-repository";
 import type { CloudflareEnvironment } from "../../src/infrastructure/cloudflare/environment";
-import { synchronizeCanonicalBoard } from "../../src/infrastructure/discord/raid-messages";
-import { createTwitchEventSubSignature } from "../../src/infrastructure/twitch/eventsub";
 import { testCommunityConfig } from "../fixtures/community";
 
 const callbackUrl = "https://example.com/webhooks/discord/interactions";
@@ -17,13 +14,7 @@ let privateKey: CryptoKey;
 let config: CommunityConfig;
 let worker: ReturnType<typeof createWorker>;
 let messageSequence = 0;
-let deleteResponseStatus = 204;
-let createResponseStatus = 200;
 let messagePatchStatuses = new Map<string, number>();
-let createBarrierTarget = 0;
-let createBarrierResolvers: Array<() => void> = [];
-let raidCallGate: Promise<void> | undefined;
-let recordRaidCallStart: ((platform: "discord" | "twitch") => void) | undefined;
 let outbound: Array<{ method: string; url: string; body: Record<string, unknown> }> = [];
 
 const discordFetcher = {
@@ -37,34 +28,12 @@ const discordFetcher = {
         : {};
     outbound.push({ method: request.method, url: request.url, body });
     if (request.method === "DELETE") {
-      return new Response(null, { status: deleteResponseStatus });
+      return new Response(null, { status: 204 });
     }
     const existingId = /\/messages\/([^/]+)$/.exec(new URL(request.url).pathname)?.[1];
     if (request.method === "PATCH" && existingId !== undefined) {
       const status = messagePatchStatuses.get(existingId) ?? 200;
       if (status !== 200) return new Response(null, { status });
-    }
-    if (request.method === "POST" && createResponseStatus !== 200) {
-      return new Response(null, { status: createResponseStatus });
-    }
-    if (
-      request.method === "POST" &&
-      request.url.includes(`/channels/${config.discord.requestChannelId}/messages`) &&
-      raidCallGate !== undefined
-    ) {
-      recordRaidCallStart?.("discord");
-      await raidCallGate;
-    }
-    if (request.method === "POST" && createBarrierTarget > 0) {
-      await new Promise<void>((resolve) => {
-        createBarrierResolvers.push(resolve);
-        if (createBarrierResolvers.length === createBarrierTarget) {
-          const resolvers = createBarrierResolvers;
-          createBarrierTarget = 0;
-          createBarrierResolvers = [];
-          for (const release of resolvers) release();
-        }
-      });
     }
     const id = existingId ?? `message-${++messageSequence}`;
     return Response.json({ id });
@@ -155,71 +124,6 @@ function requestModal(
   });
 }
 
-async function seedActiveRaid(input: {
-  interactionId: string;
-  staffMessageId?: string;
-}): Promise<{ repo: D1MvpRepository; raid: StaffBoardRaid }> {
-  await worker.fetch(
-    await signedRequest(requestModal(input.interactionId)),
-    testEnvironment,
-    createExecutionContext(),
-  );
-  const repo = new D1MvpRepository(env.DB);
-  const planned = (await repo.getBoardSnapshot(changedAt)).raids[0] as StaffBoardRaid;
-  await repo.reviewRaid({ groupId: planned.id, changedAt });
-  const reviewMessageId = input.staffMessageId ?? `seed-review-${planned.id}`;
-  await repo.compareAndSetRaidStaffMessage({
-    groupId: planned.id,
-    messageId: reviewMessageId,
-    changedAt,
-  });
-  let raid = await repo.startRaid({
-    groupId: planned.id,
-    leaderDiscordUserId: "volunteer",
-    leaderType: "volunteer",
-    requestTwitchCall: false,
-    changedAt,
-  });
-  if (input.staffMessageId === undefined) {
-    await repo.compareAndSetRaidStaffMessage({
-      groupId: raid.id,
-      expectedMessageId: reviewMessageId,
-      changedAt,
-    });
-    raid = (await repo.getRaid(raid.id)) as StaffBoardRaid;
-  }
-  await repo.setCanonicalBoardMessage({
-    messageId: "canonical-board",
-    renderedVersion: 0,
-    changedAt,
-  });
-  return { repo, raid };
-}
-
-async function activateRaid(input: {
-  repo: D1MvpRepository;
-  raid: StaffBoardRaid;
-  leaderDiscordUserId: string;
-  leaderType?: "streamer" | "volunteer";
-  requestTwitchCall?: boolean;
-  staffMessageId: string;
-}): Promise<StaffBoardRaid> {
-  await input.repo.reviewRaid({ groupId: input.raid.id, changedAt });
-  await input.repo.compareAndSetRaidStaffMessage({
-    groupId: input.raid.id,
-    messageId: input.staffMessageId,
-    changedAt,
-  });
-  return input.repo.startRaid({
-    groupId: input.raid.id,
-    leaderDiscordUserId: input.leaderDiscordUserId,
-    leaderType: input.leaderType ?? "volunteer",
-    requestTwitchCall: input.requestTwitchCall ?? false,
-    canOverrideReservedLeader: input.leaderType === "streamer",
-    changedAt,
-  });
-}
-
 async function createRepositoryRequest(
   repo: D1MvpRepository,
   index: number,
@@ -234,58 +138,9 @@ async function createRepositoryRequest(
     inGameName: `Pull PMC ${index}`,
     mapId,
     objective: `Pull goal ${index}`,
-    recipientLimit: 4,
     observedAt: new Date(changedAt.getTime() + index),
   });
   return created.request.id;
-}
-
-async function refreshBoard(interactionId: string): Promise<Response> {
-  const executionContext = createExecutionContext();
-  const response = await worker.fetch(
-    await signedRequest(
-      context({
-        channel_id: config.discord.staffChannelId,
-        member: {
-          user: { id: "volunteer", username: "Volunteer" },
-          roles: [config.discord.volunteerRoleId],
-        },
-        id: interactionId,
-        type: 3,
-        data: { custom_id: "board:v5:refresh", values: [] },
-      }),
-    ),
-    testEnvironment,
-    executionContext,
-  );
-  await waitOnExecutionContext(executionContext);
-  return response;
-}
-
-async function submitRaidResult(input: {
-  interactionId: string;
-  raidId: number;
-  result: "helped" | "unsuccessful" | "postpone_raid";
-}): Promise<Response> {
-  const executionContext = createExecutionContext();
-  const response = await worker.fetch(
-    await signedRequest(
-      context({
-        channel_id: config.discord.staffChannelId,
-        member: {
-          user: { id: "volunteer", username: "Volunteer" },
-          roles: [config.discord.volunteerRoleId],
-        },
-        id: input.interactionId,
-        type: 3,
-        data: { custom_id: `raid:v1:result:${input.raidId}`, values: [input.result] },
-      }),
-    ),
-    testEnvironment,
-    executionContext,
-  );
-  await waitOnExecutionContext(executionContext);
-  return response;
 }
 
 beforeAll(async () => {
@@ -311,13 +166,7 @@ beforeEach(() => {
   vi.restoreAllMocks();
   outbound = [];
   messageSequence = 0;
-  deleteResponseStatus = 204;
-  createResponseStatus = 200;
   messagePatchStatuses = new Map();
-  createBarrierTarget = 0;
-  createBarrierResolvers = [];
-  raidCallGate = undefined;
-  recordRaidCallStart = undefined;
 });
 
 async function seedVerifiedViewer() {
@@ -325,7 +174,7 @@ async function seedVerifiedViewer() {
     "INSERT INTO user_mappings(twitch_login,twitch_user_id,discord_user_id,created_at,updated_at,twitch_link_verified_at) VALUES('twitchviewer','stable-viewer','requester',1,1,1)",
   ).run();
 }
-describe("Discord progressive raid workflow", () => {
+describe("Discord request workflow", () => {
   beforeEach(seedVerifiedViewer);
   it("rejects a correctly signed interaction after the replay window", async () => {
     const staleTimestamp = String(Math.floor(Date.now() / 1_000) - 11 * 60);
@@ -374,7 +223,7 @@ describe("Discord progressive raid workflow", () => {
     );
     expect(await response.json()).toMatchObject({
       data: {
-        content: "Your help request for PvE · Customs is in the queue. Use `/queue` to check it.",
+        content: "Your help request for PvE · Customs is open. Use `/queue` to check it.",
       },
     });
     const duplicate = await worker.fetch(
@@ -384,7 +233,7 @@ describe("Discord progressive raid workflow", () => {
     );
     expect(await duplicate.json()).toMatchObject({
       data: {
-        content: "Your help request for PvE · Customs is in the queue. Use `/queue` to check it.",
+        content: "Your help request for PvE · Customs is open. Use `/queue` to check it.",
       },
     });
     await expect(
@@ -419,53 +268,16 @@ describe("Discord progressive raid workflow", () => {
     ]);
     expect(replies.map((reply) => reply.content)).toEqual(
       expect.arrayContaining([
-        expect.stringContaining("is in the queue"),
+        expect.stringContaining("is open"),
         expect.stringContaining("No new request was created"),
       ]),
     );
     expect(
-      await env.DB.prepare("SELECT count(*) AS total FROM raid_group_members WHERE state=0").first(
+      await env.DB.prepare("SELECT count(*) AS total FROM help_requests WHERE state=1").first(
         "total",
       ),
     ).toBe(1);
   });
-
-  it.each(["automatic", "frozen", "reserved"])(
-    "explains a second Lab submission and preserves the %s booking",
-    async (plan) => {
-      expect((await submitLab("first-lab", "Original goal")).content).toContain("is in the queue");
-      const booking = env.DB.prepare(
-        `SELECT r.id, r.created_at, r.objective, m.group_id, m.position FROM help_requests r
-       JOIN raid_group_members m ON m.request_id=r.id AND m.state=0`,
-      );
-      const original = (await booking.all<{ created_at: number }>()).results;
-      expect(original).toHaveLength(1);
-      if (plan === "frozen") await env.DB.prepare("UPDATE raid_groups SET automatic_fill=0").run();
-      if (plan === "reserved")
-        await env.DB.prepare(
-          "UPDATE raid_groups SET leader_discord_user_id='leader',leader_type=1",
-        ).run();
-      await env.DB.prepare("DELETE FROM recent_activity").run();
-      expect((await submitLab("first-lab", "Original goal")).content).toContain("is in the queue");
-      expect(await env.DB.prepare("SELECT count(*) FROM recent_activity").first("count(*)")).toBe(
-        0,
-      );
-
-      const data = await submitLab("second-lab", "Replacement goal");
-      expect(data.flags).toBe(64);
-      expect(data.content).toContain("**You already have an open request for PvE · The Lab.**");
-      expect(data.content).toContain(
-        "No new request was created. Your original goal and place are unchanged.",
-      );
-      expect(data.content).toContain("Use `/queue`");
-      expect(data.content).toContain(`<t:${Math.floor(Number(original[0]?.created_at) / 1000)}:D>`);
-      expect(data.content.includes("planned raid")).toBe(plan !== "automatic");
-      expect((await booking.all()).results).toEqual(original);
-      expect(
-        await env.DB.prepare("SELECT board_visible FROM help_requests").first("board_visible"),
-      ).toBe(plan === "automatic" ? 1 : null);
-    },
-  );
 
   it("accepts a legacy request modal as PvE", async () => {
     const response = await worker.fetch(
@@ -511,7 +323,7 @@ describe("Discord progressive raid workflow", () => {
     );
     expect(await queue.json()).toMatchObject({
       data: {
-        content: "PvE · Customs: 1st in the PvE queue, no raids ahead.",
+        content: "Open request: PvE · Customs.",
       },
     });
     const position = await worker.fetch(
@@ -524,2450 +336,21 @@ describe("Discord progressive raid workflow", () => {
     expect(position.status).toBe(400);
   });
 
-  it("formats the board command in unauthorized guidance", async () => {
-    const response = await worker.fetch(
-      await signedRequest(
-        context({ id: "board-denied", type: 2, data: { type: 1, name: "board" } }),
-      ),
-      testEnvironment,
-      createExecutionContext(),
-    );
-
-    expect(await response.json()).toMatchObject({
-      data: {
-        content: "Use `/board` in the staff channel as the streamer or a volunteer sherpa.",
-      },
-    });
-  });
-
-  it("reviews before starting and safely rejects a retired attempt control", async () => {
-    await worker.fetch(
-      await signedRequest(requestModal("create-request")),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    const staff = {
-      channel_id: config.discord.staffChannelId,
-      member: {
-        user: { id: "volunteer", username: "Volunteer" },
-        roles: [config.discord.volunteerRoleId],
-      },
-    };
-    const boardContext = createExecutionContext();
-    const board = await worker.fetch(
-      await signedRequest(
-        context({ ...staff, id: "board", type: 2, data: { type: 1, name: "board" } }),
-      ),
-      testEnvironment,
-      boardContext,
-    );
-    await waitOnExecutionContext(boardContext);
-    expect(await deferredCompletion(board, "board")).toMatchObject({
-      content: expect.stringContaining("/message-1"),
-    });
-    const repo = new D1MvpRepository(env.DB);
-    const raidId = (await repo.getBoardSnapshot(changedAt)).raids[0]?.id;
-    expect(raidId).toBeDefined();
-    const reviewContext = createExecutionContext();
-    const review = await worker.fetch(
-      await signedRequest(
-        context({
-          ...staff,
-          id: "review",
-          type: 3,
-          data: { custom_id: "board:v7:review", values: [String(raidId)] },
-        }),
-      ),
-      testEnvironment,
-      reviewContext,
-    );
-    await waitOnExecutionContext(reviewContext);
-    expect(review.status).toBe(200);
-    expect(await deferredCompletion(review, "review")).toMatchObject({
-      content: expect.stringContaining("/message-2"),
-    });
-    expect(outbound.some((request) => request.url.includes(config.discord.requestChannelId))).toBe(
-      false,
-    );
-    expect(await repo.getRaid(raidId ?? 0)).toMatchObject({
-      state: "planned",
-      automaticFill: false,
-      discordCallStatus: "not_requested",
-      twitchCallStatus: "not_requested",
-      staffMessageId: "message-2",
-    });
-    const reviewMessage = outbound.find(
-      (request) =>
-        request.method === "POST" &&
-        request.url.includes(`/channels/${config.discord.staffChannelId}/messages`) &&
-        JSON.stringify(request.body).includes("review this proposed raid"),
-    );
-    expect(reviewMessage?.body).toMatchObject({
-      content: "<@volunteer> review this proposed raid.",
-      allowed_mentions: { parse: [], users: ["volunteer"] },
-    });
-    const startContext = createExecutionContext();
-    const start = await worker.fetch(
-      await signedRequest(
-        context({
-          ...staff,
-          id: "start",
-          type: 3,
-          data: { custom_id: `raid:v2:call:${raidId}`, values: [] },
-        }),
-      ),
-      testEnvironment,
-      startContext,
-    );
-    expect(start.status).toBe(200);
-    expect(await start.json()).toMatchObject({ type: 7 });
-    await waitOnExecutionContext(startContext);
-    expect(outbound.filter((request) => request.method === "POST")).toHaveLength(3);
-    const requestCall = outbound.find(
-      (request) =>
-        request.method === "POST" &&
-        request.url.includes(`/channels/${config.discord.requestChannelId}/messages`),
-    );
-    expect(requestCall?.body).toMatchObject({
-      content: expect.stringContaining("Starting PvE · Customs"),
-      allowed_mentions: { parse: [], users: ["volunteer", "requester"] },
-    });
-    expect(requestCall?.body.content).not.toEqual(expect.stringContaining("Bring:"));
-    let raid = await repo.getRaid(raidId ?? 0);
-    expect(raid).toMatchObject({
-      state: "active",
-      leaderDiscordUserId: "volunteer",
-      discordCallStatus: "sent",
-      twitchCallStatus: "not_requested",
-      staffMessageId: "message-2",
-    });
-    const result = await worker.fetch(
-      await signedRequest(
-        context({
-          ...staff,
-          id: "attempt-two",
-          type: 3,
-          data: { custom_id: `raid:v2:result:${raidId}`, values: ["unsuccessful"] },
-        }),
-      ),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    expect(await result.json()).toMatchObject({
-      type: 4,
-      data: {
-        flags: 64,
-        content: expect.stringContaining("out of date"),
-      },
-    });
-    raid = await repo.getRaid(raidId ?? 0);
-    expect(raid).not.toHaveProperty("attemptCount");
-    expect(
-      outbound.filter((request) => request.url.includes(config.discord.requestChannelId)),
-    ).toHaveLength(1);
-  });
-
-  it("reuses one review message and resolves concurrent review candidates", async () => {
-    await worker.fetch(
-      await signedRequest(requestModal("concurrent-review-request")),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    const repo = new D1MvpRepository(env.DB);
-    const raidId = (await repo.getBoardSnapshot(changedAt)).raids[0]?.id ?? 0;
-    const reviewRequest = async (id: string, userId: string) => {
-      const executionContext = createExecutionContext();
+  it.each(["board:v7:review", "raid:v4:start:1"])(
+    "rejects retired %s controls without changing bookings",
+    async (custom_id) => {
       const response = await worker.fetch(
         await signedRequest(
-          context({
-            channel_id: config.discord.staffChannelId,
-            member: {
-              user: { id: userId, username: userId },
-              roles: [config.discord.volunteerRoleId],
-            },
-            id,
-            type: 3,
-            data: { custom_id: "board:v7:review", values: [String(raidId)] },
-          }),
+          context({ id: "old-control", type: 3, data: { custom_id, values: ["1"] } }),
         ),
         testEnvironment,
-        executionContext,
+        createExecutionContext(),
       );
-      await waitOnExecutionContext(executionContext);
-      return response;
-    };
-    createBarrierTarget = 2;
-
-    const responses = await Promise.all([
-      reviewRequest("concurrent-review-one", "volunteer-one"),
-      reviewRequest("concurrent-review-two", "volunteer-two"),
-    ]);
-
-    const creates = outbound.filter((request) => request.method === "POST");
-    const deletes = outbound.filter((request) => request.method === "DELETE");
-    expect(creates).toHaveLength(2);
-    expect(deletes).toHaveLength(1);
-    const retained = await repo.getRaid(raidId);
-    expect(retained).toMatchObject({ state: "planned", automaticFill: false });
-    expect(retained?.staffMessageId).toMatch(/^message-[12]$/);
-    for (const [index, response] of responses.entries()) {
-      expect(
-        await deferredCompletion(response, `concurrent-review-${index === 0 ? "one" : "two"}`),
-      ).toMatchObject({ content: expect.stringContaining(`/${retained?.staffMessageId}`) });
-    }
-
-    outbound = [];
-    const repeated = await reviewRequest("repeat-review", "volunteer-one");
-    expect(await deferredCompletion(repeated, "repeat-review")).toMatchObject({
-      content: expect.stringContaining(`/${retained?.staffMessageId}`),
-    });
-    expect(outbound.filter((request) => request.method === "POST")).toHaveLength(0);
-  });
-
-  it("moves a requester during review without calling or starting the raid", async () => {
-    await worker.fetch(
-      await signedRequest(requestModal("review-move-first")),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    const repo = new D1MvpRepository(env.DB);
-    await repo.createRequest({
-      sourcePlatform: "twitch",
-      sourceDeliveryId: "review-move-second",
-      twitchUserId: "review-move-twitch",
-      twitchLogin: "second_viewer",
-      gameMode: "pve",
-      inGameName: "Second PMC",
-      mapId: "customs",
-      objective: "Second goal",
-      recipientLimit: config.policies.recipientLimit,
-      observedAt: changedAt,
-    });
-    const planned = (await repo.getBoardSnapshot(changedAt)).raids[0] as StaffBoardRaid;
-    const staff = {
-      channel_id: config.discord.staffChannelId,
-      member: {
-        user: { id: "volunteer", username: "Volunteer" },
-        roles: [config.discord.volunteerRoleId],
-      },
-    };
-    const moveReviewContext = createExecutionContext();
-    await worker.fetch(
-      await signedRequest(
-        context({
-          ...staff,
-          id: "review-before-move",
-          type: 3,
-          data: { custom_id: "board:v7:review", values: [String(planned.id)] },
-        }),
-      ),
-      testEnvironment,
-      moveReviewContext,
-    );
-    await waitOnExecutionContext(moveReviewContext);
-    await repo.createRequest({
-      sourcePlatform: "twitch",
-      sourceDeliveryId: "review-move-destination",
-      twitchUserId: "review-move-third",
-      twitchLogin: "third_viewer",
-      gameMode: "pve",
-      inGameName: "Third PMC",
-      mapId: "customs",
-      objective: "Third goal",
-      recipientLimit: config.policies.recipientLimit,
-      observedAt: changedAt,
-    });
-    outbound = [];
-    const movedRequestId = planned.members[1]?.requestId;
-    const destinationId = (await repo.getRaid(planned.id))?.nextMoveRaidId;
-    if (destinationId === undefined) throw new Error("Missing move destination");
-    const moveContext = createExecutionContext();
-    const moved = await worker.fetch(
-      await signedRequest(
-        context({
-          ...staff,
-          id: "move-before-call",
-          type: 3,
-          data: {
-            custom_id: `raid:v4:move:${planned.id}:${destinationId}`,
-            values: [String(movedRequestId)],
-          },
-        }),
-      ),
-      testEnvironment,
-      moveContext,
-    );
-    await waitOnExecutionContext(moveContext);
-    const movedBody = await moved.json();
-    expect(movedBody).toMatchObject({
-      type: 7,
-      data: {
-        embeds: [
-          expect.objectContaining({ description: expect.stringContaining("Planned review") }),
-        ],
-      },
-    });
-    expect(JSON.stringify(movedBody)).toContain("Pull requester up");
-    const source = await repo.getRaid(planned.id);
-    expect(source).toMatchObject({
-      state: "planned",
-      automaticFill: false,
-      discordCallStatus: "not_requested",
-      twitchCallStatus: "not_requested",
-    });
-    expect(source?.members).toHaveLength(1);
-    expect(outbound.some((request) => request.url.includes(config.discord.requestChannelId))).toBe(
-      false,
-    );
-    const duplicateContext = createExecutionContext();
-    const duplicate = await worker.fetch(
-      await signedRequest(
-        context({
-          ...staff,
-          id: "move-before-call",
-          type: 3,
-          data: {
-            custom_id: `raid:v4:move:${planned.id}:${destinationId}`,
-            values: [String(movedRequestId)],
-          },
-        }),
-      ),
-      testEnvironment,
-      duplicateContext,
-    );
-    await waitOnExecutionContext(duplicateContext);
-    expect(await duplicate.json()).toMatchObject({
-      type: 4,
-      data: { flags: 64, content: expect.stringContaining("already received") },
-    });
-    expect((await repo.getRaid(planned.id))?.members).toHaveLength(1);
-  });
-
-  it.each([11, 1])(
-    "hides Lab movement without an existing destination with %i raids",
-    async (raidCount) => {
-      const repo = new D1MvpRepository(env.DB);
-      const pairs = (
-        [
-          ["pve", "customs"],
-          ["pve", "shoreline"],
-          ["pvp", "shoreline"],
-          ["pvp-seasonal", "customs"],
-          ["pvp", "lighthouse"],
-          ["pve", "reserve"],
-          ["pve", "the-lab"],
-          ["pvp", "factory"],
-          ["pvp-seasonal", "factory"],
-          ["pve", "woods"],
-          ["pvp", "woods"],
-        ] as const
-      ).filter(([, mapId]) => raidCount !== 1 || mapId === "the-lab");
-      for (const [index, [gameMode, mapId]] of pairs.entries()) {
-        await repo.createRequest({
-          sourcePlatform: "discord",
-          sourceDeliveryId: `lab-diagnosis-${index}`,
-          discordUserId: "requester",
-          twitchLogin: "diagnosis_viewer",
-          gameMode,
-          mapId,
-          inGameName: "Test PMC",
-          objective: "Test goal",
-          recipientLimit: 4,
-          observedAt: changedAt,
-        });
-      }
-      await repo.setCanonicalBoardMessage({
-        messageId: "canonical-board",
-        renderedVersion: 0,
-        changedAt,
-      });
-      const board = await repo.getBoardSnapshot();
-      expect(board.raidCount).toBe(raidCount);
-      const lab = board.raids.find((raid) => raid.gameMode === "pve" && raid.mapId === "the-lab");
-      if (lab === undefined) throw new Error("Missing test Lab raid");
-      const labBefore = await env.DB.prepare(
-        "SELECT id FROM raid_groups WHERE game_mode=2 AND map_id='the-lab' AND state IN (0,1)",
-      ).all();
-      expect(labBefore.results).toEqual([{ id: lab.id }]);
-      const staff = {
-        channel_id: config.discord.staffChannelId,
-        member: { user: { id: "volunteer" }, roles: [config.discord.volunteerRoleId] },
-      };
-      const reviewContext = createExecutionContext();
-      await worker.fetch(
-        await signedRequest(
-          context({
-            ...staff,
-            id: "lab-diagnosis-review",
-            type: 3,
-            data: { custom_id: "board:v7:review", values: [String(lab.id)] },
-          }),
-        ),
-        testEnvironment,
-        reviewContext,
-      );
-      await waitOnExecutionContext(reviewContext);
-      const details = outbound.find(
-        (request) =>
-          request.method === "POST" && JSON.stringify(request.body).includes("PvE · The Lab raid"),
-      );
-      expect(JSON.stringify(details?.body)).not.toContain("Move requester to next raid");
-      expect(JSON.stringify(details?.body)).toContain("Remove requester");
-      const queueBefore = await repo.getQueueFacts({ platform: "discord", userId: "requester" });
-      const sourceBefore = await repo.getRaid(lab.id);
-      const boardBefore = await repo.getBoardSnapshot();
-      const moveContext = createExecutionContext();
-      const response = await worker.fetch(
-        await signedRequest(
-          context({
-            ...staff,
-            id: "lab-diagnosis-move",
-            type: 3,
-            data: {
-              custom_id: `raid:v4:move:${lab.id}:${lab.id + 10000}`,
-              values: [String(lab.members[0]?.requestId)],
-            },
-          }),
-        ),
-        testEnvironment,
-        moveContext,
-      );
-      await waitOnExecutionContext(moveContext);
-      expect(await response.json()).toMatchObject({
-        type: 4,
-        data: { flags: 64, content: "No later compatible raid has room. Refresh the board." },
-      });
-      expect(await repo.getRaid(lab.id)).toEqual(sourceBefore);
-      expect((await repo.getBoardSnapshot()).boardVersion).toBe(boardBefore.boardVersion);
-      expect((await repo.getBoardSnapshot()).raidCount).toBe(raidCount);
-      expect(await repo.getQueueFacts({ platform: "discord", userId: "requester" })).toEqual(
-        queueBefore,
-      );
+      expect(JSON.stringify(await response.json())).toContain("retired");
+      expect(outbound).toHaveLength(0);
     },
   );
-
-  it("rejects a reviewed move if another leader starts the raid after the staff read", async () => {
-    const repo = new D1MvpRepository(env.DB);
-    await repo.createRequest({
-      sourcePlatform: "discord",
-      sourceDeliveryId: "move-state-source",
-      discordUserId: "requester",
-      twitchLogin: "state_source",
-      gameMode: "pve",
-      mapId: "the-lab",
-      inGameName: "Test PMC",
-      objective: "Test goal",
-      recipientLimit: 4,
-      observedAt: changedAt,
-    });
-    const source = (await repo.getBoardSnapshot()).raids[0];
-    if (source === undefined) throw new Error("Missing source");
-    await repo.reviewRaid({ groupId: source.id, changedAt });
-    await repo.setRaidStaffMessage(source.id, "state-review", changedAt);
-    await repo.createRequest({
-      sourcePlatform: "twitch",
-      sourceDeliveryId: "move-state-target",
-      twitchUserId: "state-target",
-      twitchLogin: "state_target",
-      gameMode: "pve",
-      mapId: "the-lab",
-      inGameName: "Other PMC",
-      objective: "Other goal",
-      recipientLimit: 4,
-      observedAt: changedAt,
-    });
-    const destinationId = (await repo.getRaid(source.id))?.nextMoveRaidId;
-    if (destinationId === undefined) throw new Error("Missing destination");
-    const sourceId = source.id;
-    let pending = true;
-    function afterRead(statement: D1PreparedStatement): D1PreparedStatement {
-      return new Proxy(statement, {
-        get(target, key) {
-          if (key === "bind") return (...values: unknown[]) => afterRead(target.bind(...values));
-          if (key === "all")
-            return async () => {
-              const result = await target.all();
-              if (pending) {
-                pending = false;
-                await repo.startRaid({
-                  groupId: sourceId,
-                  leaderDiscordUserId: "other-leader",
-                  leaderType: "volunteer",
-                  requestTwitchCall: false,
-                  changedAt,
-                });
-              }
-              return result;
-            };
-          const value = Reflect.get(target, key);
-          return typeof value === "function" ? value.bind(target) : value;
-        },
-      });
-    }
-    const database = new Proxy(env.DB, {
-      get(db, key) {
-        if (key === "prepare")
-          return (sql: string) =>
-            sql.includes("d1:raid.hydrate") ? afterRead(db.prepare(sql)) : db.prepare(sql);
-        const value = Reflect.get(db, key);
-        return typeof value === "function" ? value.bind(db) : value;
-      },
-    });
-    const executionContext = createExecutionContext();
-    const response = await worker.fetch(
-      await signedRequest(
-        context({
-          id: "move-versus-new-leader",
-          type: 3,
-          channel_id: config.discord.staffChannelId,
-          message: { id: "state-review" },
-          member: { user: { id: "volunteer" }, roles: [config.discord.volunteerRoleId] },
-          data: {
-            custom_id: `raid:v4:move:${source.id}:${destinationId}`,
-            values: [String(source.members[0]?.requestId)],
-          },
-        }),
-      ),
-      { ...testEnvironment, DB: database },
-      executionContext,
-    );
-    await waitOnExecutionContext(executionContext);
-    expect(await response.json()).toMatchObject({
-      type: 4,
-      data: { flags: 64, content: expect.stringContaining("out of date") },
-    });
-    expect((await repo.getRaid(source.id))?.members.map((member) => member.requestId)).toEqual(
-      source.members.map((member) => member.requestId),
-    );
-    expect(await repo.getRaid(source.id)).toMatchObject({
-      state: "active",
-      leaderDiscordUserId: "other-leader",
-    });
-    expect(await env.DB.prepare("SELECT count(*) AS count FROM raid_groups").first()).toEqual({
-      count: 2,
-    });
-  });
-
-  it("refresh replaces retired board controls with the current review controls", async () => {
-    await worker.fetch(
-      await signedRequest(requestModal("refresh-controls-request")),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    const repo = new D1MvpRepository(env.DB);
-    await repo.setCanonicalBoardMessage({
-      messageId: "canonical-board",
-      renderedVersion: 0,
-      changedAt,
-    });
-
-    outbound = [];
-    const response = await refreshBoard("refresh-old-controls");
-    expect(await response.json()).toMatchObject({
-      type: 4,
-      data: { content: "Refreshing the sherpa board.", flags: 64 },
-    });
-    const canonicalWrites = outbound.filter(
-      (request) => request.method === "PATCH" && request.url.endsWith("/canonical-board"),
-    );
-    expect(canonicalWrites).toHaveLength(1);
-    const body = JSON.stringify(canonicalWrites[0]?.body);
-    expect(body).toContain("board:v7:refresh");
-    expect(body).toContain("board:v7:review");
-    expect(body).toContain("Review a raid");
-    expect(body).not.toContain("board:v5:start");
-    expect(body).not.toContain("Start a raid");
-  });
-
-  it("rejects the retired immediate-start selector with refresh guidance", async () => {
-    const response = await worker.fetch(
-      await signedRequest(
-        context({
-          channel_id: config.discord.staffChannelId,
-          member: {
-            user: { id: "volunteer", username: "Volunteer" },
-            roles: [config.discord.volunteerRoleId],
-          },
-          id: "retired-start",
-          type: 3,
-          data: { custom_id: "board:v5:start", values: ["1"] },
-        }),
-      ),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    expect(await response.json()).toMatchObject({
-      type: 4,
-      data: { content: expect.stringContaining("Use Refresh") },
-    });
-  });
-
-  it.each([
-    ["the-lab", "pvp-seasonal", "PvP Seasonal · The Lab", "TerraGroup Labs access keycard"],
-    ["the-labyrinth", "pvp", "PvP · The Labyrinth", "Knossos LLC facility key"],
-    ["terminal", "pve", "PvE · Terminal", "Prapor's letter for the port checkpoint"],
-    ["icebreaker", "pve", "PvE · Icebreaker", "current Euro exit fee"],
-  ] as const)(
-    "adds the %s preparation reminder to streamer-led Discord and Twitch calls",
-    async (mapId, gameMode, raidName, expectedReminder) => {
-      await worker.fetch(
-        await signedRequest(requestModal(`streamer-call-request-${mapId}`, gameMode, false, mapId)),
-        testEnvironment,
-        createExecutionContext(),
-      );
-      const repo = new D1MvpRepository(env.DB);
-      const raid = (await repo.getBoardSnapshot(changedAt)).raids[0] as StaffBoardRaid;
-      const twitchFetch = vi
-        .spyOn(globalThis, "fetch")
-        .mockResolvedValue(
-          Response.json({ data: [{ message_id: "call-message", is_sent: true }] }),
-        );
-      const staff = {
-        channel_id: config.discord.staffChannelId,
-        member: { user: { id: config.discord.streamerUserId, username: "Streamer" }, roles: [] },
-      };
-      await worker.fetch(
-        await signedRequest(
-          context({
-            ...staff,
-            id: `streamer-review-${mapId}`,
-            type: 3,
-            data: { custom_id: "board:v7:review", values: [String(raid.id)] },
-          }),
-        ),
-        testEnvironment,
-        createExecutionContext(),
-      );
-      const callContext = createExecutionContext();
-      const response = await worker.fetch(
-        await signedRequest(
-          context({
-            ...staff,
-            id: `streamer-start-${mapId}`,
-            type: 3,
-            data: { custom_id: `raid:v2:call:${raid.id}`, values: [] },
-          }),
-        ),
-        testEnvironment,
-        callContext,
-      );
-      expect(response.status).toBe(200);
-      expect(await response.json()).toMatchObject({ type: 7 });
-      await waitOnExecutionContext(callContext);
-      const discordCall = outbound.find((request) =>
-        request.url.includes(`/channels/${config.discord.requestChannelId}/messages`),
-      );
-      expect(discordCall?.body).toMatchObject({
-        content: expect.stringContaining(`Starting ${raidName}`),
-        allowed_mentions: { parse: [], users: [config.discord.streamerUserId, "requester"] },
-      });
-      expect(discordCall?.body.content).toEqual(expect.stringContaining("Bring:"));
-      expect(discordCall?.body.content).toEqual(expect.stringContaining(expectedReminder));
-      const twitchBody = twitchFetch.mock.calls[0]?.[1]?.body;
-      const twitchMessage =
-        typeof twitchBody === "string"
-          ? ((JSON.parse(twitchBody) as { message?: string }).message ?? "")
-          : "";
-      expect(twitchMessage).toContain(`Starting ${raidName}`);
-      expect(twitchMessage).toContain("@twitchviewer");
-      expect(twitchMessage).toContain("Bring:");
-      expect(twitchMessage).toContain(expectedReminder);
-      if (mapId === "icebreaker") {
-        for (const message of [discordCall?.body.content, twitchMessage]) {
-          expect(message).toContain("Sudak-Tudak kit");
-          expect(message).toContain("current Euro exit fee");
-          expect(message).not.toMatch(/rouble/i);
-        }
-      }
-      expect(await repo.getRaid(raid.id)).toMatchObject({
-        state: "active",
-        discordCallStatus: "sent",
-        twitchCallStatus: "sent",
-      });
-      twitchFetch.mockRestore();
-    },
-  );
-
-  it.each([false, true])(
-    "reports partial call delivery failure and only retries a current message (replaced %s)",
-    async (replaced) => {
-      await worker.fetch(
-        await signedRequest(requestModal("partial-call-request")),
-        testEnvironment,
-        createExecutionContext(),
-      );
-      const repo = new D1MvpRepository(env.DB);
-      const raid = (await repo.getBoardSnapshot(changedAt)).raids[0] as StaffBoardRaid;
-      const staff = {
-        channel_id: config.discord.staffChannelId,
-        member: { user: { id: config.discord.streamerUserId, username: "Streamer" }, roles: [] },
-      };
-      const reviewContext = createExecutionContext();
-      await worker.fetch(
-        await signedRequest(
-          context({
-            ...staff,
-            id: "partial-call-review",
-            type: 3,
-            data: { custom_id: "board:v7:review", values: [String(raid.id)] },
-          }),
-        ),
-        testEnvironment,
-        reviewContext,
-      );
-      await waitOnExecutionContext(reviewContext);
-      createResponseStatus = 500;
-      const detail = (await repo.getRaid(raid.id))?.staffMessageId ?? "";
-      messagePatchStatuses.set(detail, 503);
-      const twitchFetch = vi
-        .spyOn(globalThis, "fetch")
-        .mockResolvedValue(
-          Response.json({ data: [{ message_id: "partial-call", is_sent: true }] }),
-        );
-
-      const callContext = createExecutionContext();
-      const response = await worker.fetch(
-        await signedRequest(
-          context({
-            ...staff,
-            id: "partial-call-start",
-            type: 3,
-            data: { custom_id: `raid:v2:call:${raid.id}`, values: [] },
-          }),
-        ),
-        testEnvironment,
-        callContext,
-      );
-
-      expect(await response.json()).toMatchObject({ type: 7 });
-      const edits = () =>
-        outbound.filter((c) => c.method === "PATCH" && c.url.endsWith(`/${detail}`));
-      await vi.waitFor(() => expect(edits()).toHaveLength(1));
-      if (replaced)
-        await env.DB.prepare("UPDATE raid_groups SET staff_message_id='replacement' WHERE id=?")
-          .bind(raid.id)
-          .run();
-      messagePatchStatuses.delete(detail);
-      await waitOnExecutionContext(callContext);
-      expect(edits()).toHaveLength(replaced ? 1 : 2);
-      expect(twitchFetch).toHaveBeenCalledTimes(1);
-      expect(await repo.getRaid(raid.id)).toMatchObject({
-        state: "active",
-        leaderDiscordUserId: config.discord.streamerUserId,
-        discordCallStatus: "failed",
-        twitchCallStatus: "sent",
-      });
-      expect(
-        outbound.some(
-          (call) =>
-            call.method === "PATCH" &&
-            JSON.stringify(call.body).includes("Discord failed · Twitch sent"),
-        ),
-      ).toBe(true);
-      twitchFetch.mockRestore();
-    },
-  );
-
-  it("returns before concurrent best-effort raid calls finish", async () => {
-    await worker.fetch(
-      await signedRequest(requestModal("concurrent-call-request")),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    const repo = new D1MvpRepository(env.DB);
-    const raid = (await repo.getBoardSnapshot(changedAt)).raids[0] as StaffBoardRaid;
-    const staff = {
-      channel_id: config.discord.staffChannelId,
-      member: { user: { id: config.discord.streamerUserId, username: "Streamer" }, roles: [] },
-    };
-    await worker.fetch(
-      await signedRequest(
-        context({
-          ...staff,
-          id: "concurrent-call-review",
-          type: 3,
-          data: { custom_id: "board:v7:review", values: [String(raid.id)] },
-        }),
-      ),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    const startedPlatforms: string[] = [];
-    let releaseCalls = () => {};
-    raidCallGate = new Promise<void>((resolve) => {
-      releaseCalls = resolve;
-    });
-    recordRaidCallStart = (platform) => startedPlatforms.push(platform);
-    const twitchFetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
-      recordRaidCallStart?.("twitch");
-      await raidCallGate;
-      return Response.json({ data: [{ message_id: "concurrent-call", is_sent: true }] });
-    });
-    const executionContext = createExecutionContext();
-
-    const response = await worker.fetch(
-      await signedRequest(
-        context({
-          ...staff,
-          id: "concurrent-call-start",
-          type: 3,
-          data: { custom_id: `raid:v2:call:${raid.id}`, values: [] },
-        }),
-      ),
-      testEnvironment,
-      executionContext,
-    );
-
-    const immediate = await response.json();
-    expect(immediate).toMatchObject({ type: 7 });
-    expect(JSON.stringify(immediate)).toContain("Status: Active");
-    expect(JSON.stringify(immediate)).toContain("Helped");
-    expect(JSON.stringify(immediate)).not.toContain("Cancel review");
-    await vi.waitFor(() => expect(startedPlatforms.sort()).toEqual(["discord", "twitch"]));
-    releaseCalls();
-    await waitOnExecutionContext(executionContext);
-    expect(await repo.getRaid(raid.id)).toMatchObject({
-      discordCallStatus: "sent",
-      twitchCallStatus: "sent",
-    });
-    raidCallGate = undefined;
-    recordRaidCallStart = undefined;
-    twitchFetch.mockRestore();
-  });
-
-  it("does not relabel sent calls when best-effort status storage fails", async () => {
-    await worker.fetch(
-      await signedRequest(requestModal("call-status-write-request")),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    const repo = new D1MvpRepository(env.DB);
-    const raid = (await repo.getBoardSnapshot(changedAt)).raids[0] as StaffBoardRaid;
-    const staff = {
-      channel_id: config.discord.staffChannelId,
-      member: { user: { id: config.discord.streamerUserId, username: "Streamer" }, roles: [] },
-    };
-    await worker.fetch(
-      await signedRequest(
-        context({
-          ...staff,
-          id: "call-status-write-review",
-          type: 3,
-          data: { custom_id: "board:v7:review", values: [String(raid.id)] },
-        }),
-      ),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    const twitchFetch = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValue(Response.json({ data: [{ message_id: "status-write", is_sent: true }] }));
-    const statusWrite = vi
-      .spyOn(D1MvpRepository.prototype, "updateCallStatus")
-      .mockRejectedValue(new Error("d1_status_write_failed"));
-    const executionContext = createExecutionContext();
-
-    const response = await worker.fetch(
-      await signedRequest(
-        context({
-          ...staff,
-          id: "call-status-write-start",
-          type: 3,
-          data: { custom_id: `raid:v2:call:${raid.id}`, values: [] },
-        }),
-      ),
-      testEnvironment,
-      executionContext,
-    );
-    await waitOnExecutionContext(executionContext);
-
-    expect(response.status).toBe(200);
-    expect(statusWrite.mock.calls.map(([call]) => [call.platform, call.status])).toEqual(
-      expect.arrayContaining([
-        ["discord", "sent"],
-        ["twitch", "sent"],
-      ]),
-    );
-    expect(statusWrite.mock.calls.some(([call]) => call.status === "failed")).toBe(false);
-    expect(
-      outbound.some((request) =>
-        request.url.includes(`/channels/${config.discord.requestChannelId}/messages`),
-      ),
-    ).toBe(true);
-    twitchFetch.mockRestore();
-    statusWrite.mockRestore();
-  });
-
-  it("deletes the obsolete details message after recording Helped", async () => {
-    const { repo, raid } = await seedActiveRaid({
-      interactionId: "helped-result",
-      staffMessageId: "helped-detail",
-    });
-
-    const response = await submitRaidResult({
-      interactionId: "record-helped",
-      raidId: raid.id,
-      result: "helped",
-    });
-
-    expect(await deferredCompletion(response, "record-helped")).toMatchObject({
-      content: "Raid recorded as Helped.",
-    });
-    expect(outbound).toContainEqual(
-      expect.objectContaining({
-        method: "DELETE",
-        url: expect.stringContaining("/messages/helped-detail"),
-      }),
-    );
-    const completed = await repo.getRaid(raid.id);
-    expect(completed).toMatchObject({
-      state: "completed",
-      outcome: "helped",
-    });
-    expect(completed?.staffMessageId).toBeUndefined();
-    expect((await repo.getBoardSnapshot(changedAt)).raids).toEqual([]);
-  });
-
-  it("keeps Helped durable and warns when Discord cannot delete the old message", async () => {
-    const { repo, raid } = await seedActiveRaid({
-      interactionId: "helped-delete-failure",
-      staffMessageId: "undeletable-helped-detail",
-    });
-    deleteResponseStatus = 500;
-
-    const response = await submitRaidResult({
-      interactionId: "record-helped-delete-failure",
-      raidId: raid.id,
-      result: "helped",
-    });
-
-    expect(await deferredCompletion(response, "record-helped-delete-failure")).toMatchObject({
-      content: "Raid recorded as Helped, but its old details message could not be deleted.",
-    });
-    const completed = await repo.getRaid(raid.id);
-    expect(completed).toMatchObject({
-      state: "completed",
-      outcome: "helped",
-    });
-    expect(completed?.staffMessageId).toBeUndefined();
-  });
-
-  it("postpones an active raid directly without creating a replacement", async () => {
-    const { repo, raid } = await seedActiveRaid({
-      interactionId: "final-postpone-result",
-      staffMessageId: "final-postpone-detail",
-    });
-    const response = await submitRaidResult({
-      interactionId: "record-final-postpone",
-      raidId: raid.id,
-      result: "postpone_raid",
-    });
-
-    expect(await deferredCompletion(response, "record-final-postpone")).toMatchObject({
-      content: "Raid postponed to the end of the raid list.",
-    });
-    expect(outbound).toContainEqual(
-      expect.objectContaining({
-        method: "DELETE",
-        url: expect.stringContaining("/messages/final-postpone-detail"),
-      }),
-    );
-    const postponed = await repo.getRaid(raid.id);
-    expect(postponed).toMatchObject({
-      id: raid.id,
-      state: "planned",
-    });
-    expect(postponed?.staffMessageId).toBeUndefined();
-    const groupCount = await env.DB.prepare(`SELECT count(*) AS count FROM raid_groups`).first<{
-      count: number;
-    }>();
-    expect(groupCount?.count).toBe(1);
-  });
-
-  it("recreates deleted active raid details without restarting or pinging users", async () => {
-    const { repo, raid } = await seedActiveRaid({
-      interactionId: "repair-deleted",
-      staffMessageId: "deleted-detail",
-    });
-    messagePatchStatuses.set("deleted-detail", 404);
-
-    const response = await refreshBoard("refresh-deleted");
-    expect(await response.json()).toMatchObject({ type: 4, data: { flags: 64 } });
-
-    const repaired = await repo.getRaid(raid.id);
-    expect(repaired).toMatchObject({
-      id: raid.id,
-      state: "active",
-      leaderDiscordUserId: "volunteer",
-      discordCallStatus: raid.discordCallStatus,
-      twitchCallStatus: raid.twitchCallStatus,
-      staffMessageId: "message-1",
-    });
-    expect(repaired?.members).toEqual(raid.members);
-    const replacement = outbound.find((request) => request.method === "POST");
-    expect(replacement?.body).toMatchObject({
-      content: "<@volunteer> this raid is ready.",
-      allowed_mentions: { parse: [] },
-    });
-    const canonicalUpdate = outbound.findLast(
-      (request) => request.method === "PATCH" && request.url.endsWith("/canonical-board"),
-    );
-    expect(JSON.stringify(canonicalUpdate?.body)).toContain("/message-1");
-    expect(JSON.stringify(canonicalUpdate?.body)).not.toContain("/deleted-detail");
-  });
-
-  it("dismisses a deleted planned review without assigning a leader or calling users", async () => {
-    await worker.fetch(
-      await signedRequest(requestModal("repair-planned-review")),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    const repo = new D1MvpRepository(env.DB);
-    const planned = (await repo.getBoardSnapshot(changedAt)).raids[0] as StaffBoardRaid;
-    await repo.reviewRaid({ groupId: planned.id, changedAt });
-    await repo.compareAndSetRaidStaffMessage({
-      groupId: planned.id,
-      messageId: "deleted-planned-detail",
-      changedAt,
-    });
-    await repo.setCanonicalBoardMessage({
-      messageId: "canonical-board",
-      renderedVersion: 0,
-      changedAt,
-    });
-    messagePatchStatuses.set("deleted-planned-detail", 404);
-    outbound = [];
-
-    await refreshBoard("refresh-deleted-planned");
-
-    const repaired = await repo.getRaid(planned.id);
-    expect(repaired).toMatchObject({
-      state: "planned",
-      automaticFill: false,
-      discordCallStatus: "not_requested",
-      twitchCallStatus: "not_requested",
-    });
-    expect(repaired?.staffMessageId).toBeUndefined();
-    expect(repaired?.leaderDiscordUserId).toBeUndefined();
-    expect(outbound.some((request) => request.method === "POST")).toBe(false);
-    const canonicalUpdate = outbound.findLast(
-      (request) => request.method === "PATCH" && request.url.endsWith("/canonical-board"),
-    );
-    expect(JSON.stringify(canonicalUpdate?.body)).not.toContain("/deleted-planned-detail");
-    expect(outbound.some((request) => request.url.includes(config.discord.requestChannelId))).toBe(
-      false,
-    );
-  });
-
-  it("dismisses a deleted planned detail when staff review the raid again", async () => {
-    await worker.fetch(
-      await signedRequest(requestModal("repair-repeat-review")),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    const repo = new D1MvpRepository(env.DB);
-    const planned = (await repo.getBoardSnapshot(changedAt)).raids[0] as StaffBoardRaid;
-    await repo.reviewRaid({ groupId: planned.id, changedAt });
-    await repo.compareAndSetRaidStaffMessage({
-      groupId: planned.id,
-      messageId: "deleted-repeat-review",
-      changedAt,
-    });
-    messagePatchStatuses.set("deleted-repeat-review", 404);
-    outbound = [];
-
-    const reviewContext = createExecutionContext();
-    const response = await worker.fetch(
-      await signedRequest(
-        context({
-          id: "repeat-deleted-review",
-          type: 3,
-          channel_id: config.discord.staffChannelId,
-          member: {
-            user: { id: "volunteer", username: "Volunteer" },
-            roles: [config.discord.volunteerRoleId],
-          },
-          data: { custom_id: "board:v7:review", values: [String(planned.id)] },
-        }),
-      ),
-      testEnvironment,
-      reviewContext,
-    );
-    await waitOnExecutionContext(reviewContext);
-
-    expect(await deferredCompletion(response, "repeat-deleted-review")).toMatchObject({
-      content: expect.stringContaining("raid is back on the board"),
-    });
-    expect(await repo.getRaid(planned.id)).toMatchObject({
-      state: "planned",
-      automaticFill: false,
-    });
-    expect((await repo.getRaid(planned.id))?.staffMessageId).toBeUndefined();
-    expect(outbound.some((request) => request.method === "POST")).toBe(false);
-    expect(outbound.some((request) => request.url.includes(config.discord.requestChannelId))).toBe(
-      false,
-    );
-  });
-
-  it("clears one stale link when deleted-detail review actions overlap", async () => {
-    await worker.fetch(
-      await signedRequest(requestModal("repair-concurrent-repeat-review")),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    const repo = new D1MvpRepository(env.DB);
-    const planned = (await repo.getBoardSnapshot(changedAt)).raids[0] as StaffBoardRaid;
-    await repo.reviewRaid({ groupId: planned.id, changedAt });
-    await repo.compareAndSetRaidStaffMessage({
-      groupId: planned.id,
-      messageId: "deleted-concurrent-review",
-      changedAt,
-    });
-    messagePatchStatuses.set("deleted-concurrent-review", 404);
-    outbound = [];
-    const review = async (id: string) => {
-      const executionContext = createExecutionContext();
-      const response = await worker.fetch(
-        await signedRequest(
-          context({
-            id,
-            type: 3,
-            channel_id: config.discord.staffChannelId,
-            member: {
-              user: { id: "volunteer", username: "Volunteer" },
-              roles: [config.discord.volunteerRoleId],
-            },
-            data: { custom_id: "board:v7:review", values: [String(planned.id)] },
-          }),
-        ),
-        testEnvironment,
-        executionContext,
-      );
-      await waitOnExecutionContext(executionContext);
-      return response;
-    };
-
-    const responses = await Promise.all([
-      review("concurrent-deleted-review-one"),
-      review("concurrent-deleted-review-two"),
-    ]);
-    expect((await repo.getRaid(planned.id))?.staffMessageId).toBeUndefined();
-    for (const [index, response] of responses.entries()) {
-      const id = `concurrent-deleted-review-${index === 0 ? "one" : "two"}`;
-      expect(JSON.stringify(await deferredCompletion(response, id))).toContain(
-        "raid is back on the board",
-      );
-    }
-    expect(outbound.filter((request) => request.method === "POST")).toHaveLength(0);
-    expect(outbound.filter((request) => request.method === "DELETE")).toHaveLength(0);
-  });
-
-  it("cancels one planned review without changing its raid or other details", async () => {
-    const repo = new D1MvpRepository(env.DB);
-    for (const [index, mapId] of ["customs", "woods"].entries()) {
-      await repo.createRequest({
-        sourcePlatform: "twitch",
-        sourceDeliveryId: `cancel-review-${mapId}`,
-        twitchUserId: `cancel-twitch-${index}`,
-        twitchLogin: `cancel_viewer_${index}`,
-        gameMode: "pve",
-        inGameName: `Cancel PMC ${index}`,
-        mapId,
-        objective: `Cancel goal ${mapId}`,
-        recipientLimit: config.policies.recipientLimit,
-        observedAt: new Date(changedAt.getTime() + index),
-      });
-    }
-    const raids = (await repo.getBoardSnapshot(changedAt)).raids;
-    const customs = raids.find((raid) => raid.mapId === "customs") as StaffBoardRaid;
-    const woods = raids.find((raid) => raid.mapId === "woods") as StaffBoardRaid;
-    await repo.reviewRaid({ groupId: customs.id, changedAt });
-    await repo.reviewRaid({ groupId: woods.id, changedAt });
-    await repo.compareAndSetRaidStaffMessage({
-      groupId: customs.id,
-      messageId: "cancel-customs-detail",
-      changedAt,
-    });
-    await repo.compareAndSetRaidStaffMessage({
-      groupId: woods.id,
-      messageId: "keep-woods-detail",
-      changedAt,
-    });
-    await repo.setCanonicalBoardMessage({
-      messageId: "canonical-board",
-      renderedVersion: 0,
-      changedAt,
-    });
-    outbound = [];
-
-    const executionContext = createExecutionContext();
-    const response = await worker.fetch(
-      await signedRequest(
-        context({
-          id: "cancel-planned-review",
-          type: 3,
-          channel_id: config.discord.staffChannelId,
-          member: {
-            user: { id: "volunteer", username: "Volunteer" },
-            roles: [config.discord.volunteerRoleId],
-          },
-          message: { id: "cancel-customs-detail" },
-          data: { custom_id: `raid:v4:cancel:${customs.id}`, values: [] },
-        }),
-      ),
-      testEnvironment,
-      executionContext,
-    );
-    await waitOnExecutionContext(executionContext);
-
-    expect(await deferredCompletion(response, "cancel-planned-review")).toMatchObject({
-      content: "Review closed. The raid is still on the board.",
-    });
-    expect(await repo.getRaid(customs.id)).toMatchObject({
-      state: "planned",
-      automaticFill: false,
-      members: customs.members,
-    });
-    expect((await repo.getRaid(customs.id))?.staffMessageId).toBeUndefined();
-    expect(await repo.getRaid(woods.id)).toMatchObject({
-      state: "planned",
-      staffMessageId: "keep-woods-detail",
-      members: woods.members,
-    });
-    expect(outbound).toContainEqual(
-      expect.objectContaining({
-        method: "DELETE",
-        url: expect.stringContaining("/messages/cancel-customs-detail"),
-      }),
-    );
-    const boardUpdate = outbound.findLast(
-      (request) => request.method === "PATCH" && request.url.endsWith("/canonical-board"),
-    );
-    expect(JSON.stringify(boardUpdate?.body)).not.toContain("/cancel-customs-detail");
-    expect(JSON.stringify(boardUpdate?.body)).toContain("/keep-woods-detail");
-
-    const repeated = await worker.fetch(
-      await signedRequest(
-        context({
-          id: "cancel-planned-review-repeat",
-          type: 3,
-          channel_id: config.discord.staffChannelId,
-          member: {
-            user: { id: "volunteer", username: "Volunteer" },
-            roles: [config.discord.volunteerRoleId],
-          },
-          message: { id: "cancel-customs-detail" },
-          data: { custom_id: `raid:v4:cancel:${customs.id}`, values: [] },
-        }),
-      ),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    expect(JSON.stringify(await repeated.json())).toContain("no longer available to cancel");
-  });
-
-  it("accepts a missing Cancel target and restores the link after another deletion error", async () => {
-    await worker.fetch(
-      await signedRequest(requestModal("cancel-delete-outcomes")),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    const repo = new D1MvpRepository(env.DB);
-    const planned = (await repo.getBoardSnapshot(changedAt)).raids[0] as StaffBoardRaid;
-    await repo.reviewRaid({ groupId: planned.id, changedAt });
-    await repo.compareAndSetRaidStaffMessage({
-      groupId: planned.id,
-      messageId: "missing-cancel-detail",
-      changedAt,
-    });
-    const cancel = async (id: string, messageId: string) => {
-      const executionContext = createExecutionContext();
-      const response = await worker.fetch(
-        await signedRequest(
-          context({
-            id,
-            type: 3,
-            channel_id: config.discord.staffChannelId,
-            member: {
-              user: { id: "volunteer", username: "Volunteer" },
-              roles: [config.discord.volunteerRoleId],
-            },
-            message: { id: messageId },
-            data: { custom_id: `raid:v4:cancel:${planned.id}`, values: [] },
-          }),
-        ),
-        testEnvironment,
-        executionContext,
-      );
-      await waitOnExecutionContext(executionContext);
-      return response;
-    };
-
-    deleteResponseStatus = 404;
-    const missing = await cancel("cancel-missing-detail", "missing-cancel-detail");
-    expect(JSON.stringify(await deferredCompletion(missing, "cancel-missing-detail"))).toContain(
-      "Review closed",
-    );
-    expect((await repo.getRaid(planned.id))?.staffMessageId).toBeUndefined();
-
-    await repo.compareAndSetRaidStaffMessage({
-      groupId: planned.id,
-      messageId: "failed-cancel-detail",
-      changedAt,
-    });
-    deleteResponseStatus = 500;
-    const failed = await cancel("cancel-failed-detail", "failed-cancel-detail");
-    expect(JSON.stringify(await deferredCompletion(failed, "cancel-failed-detail"))).toContain(
-      "could not close",
-    );
-    expect(await repo.getRaid(planned.id)).toMatchObject({
-      state: "planned",
-      automaticFill: false,
-      staffMessageId: "failed-cancel-detail",
-    });
-  });
-
-  it("rejects stale and active Cancel review controls without deleting details", async () => {
-    await worker.fetch(
-      await signedRequest(requestModal("cancel-stale-active")),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    const repo = new D1MvpRepository(env.DB);
-    const planned = (await repo.getBoardSnapshot(changedAt)).raids[0] as StaffBoardRaid;
-    await repo.reviewRaid({ groupId: planned.id, changedAt });
-    await repo.compareAndSetRaidStaffMessage({
-      groupId: planned.id,
-      messageId: "current-cancel-detail",
-      changedAt,
-    });
-    const cancel = async (id: string, messageId: string) =>
-      worker.fetch(
-        await signedRequest(
-          context({
-            id,
-            type: 3,
-            channel_id: config.discord.staffChannelId,
-            member: {
-              user: { id: "volunteer", username: "Volunteer" },
-              roles: [config.discord.volunteerRoleId],
-            },
-            message: { id: messageId },
-            data: { custom_id: `raid:v4:cancel:${planned.id}`, values: [] },
-          }),
-        ),
-        testEnvironment,
-        createExecutionContext(),
-      );
-
-    outbound = [];
-    const stale = await cancel("cancel-stale-control", "stale-cancel-detail");
-    expect(JSON.stringify(await stale.json())).toContain("no longer available to cancel");
-    expect((await repo.getRaid(planned.id))?.staffMessageId).toBe("current-cancel-detail");
-    expect(outbound.some((request) => request.method === "DELETE")).toBe(false);
-
-    await repo.startRaid({
-      groupId: planned.id,
-      leaderDiscordUserId: "volunteer",
-      leaderType: "volunteer",
-      requestTwitchCall: false,
-      changedAt,
-    });
-    outbound = [];
-    const active = await cancel("cancel-active-control", "current-cancel-detail");
-    expect(JSON.stringify(await active.json())).toContain("no longer available to cancel");
-    expect(await repo.getRaid(planned.id)).toMatchObject({
-      state: "active",
-      staffMessageId: "current-cancel-detail",
-    });
-    expect(outbound.some((request) => request.method === "DELETE")).toBe(false);
-  });
-
-  it("tracks multiple raid detail messages through recovery and independent actions", async () => {
-    const repo = new D1MvpRepository(env.DB);
-    for (const [index, mapId] of ["customs", "woods", "shoreline"].entries()) {
-      await repo.createRequest({
-        sourcePlatform: "twitch",
-        sourceDeliveryId: `multi-detail-${mapId}`,
-        twitchUserId: `multi-twitch-${index}`,
-        twitchLogin: `multi_viewer_${index}`,
-        gameMode: "pve",
-        inGameName: `Multi PMC ${index}`,
-        mapId,
-        objective: `Goal for ${mapId}`,
-        recipientLimit: config.policies.recipientLimit,
-        observedAt: new Date(changedAt.getTime() + index),
-      });
-    }
-    await repo.setCanonicalBoardMessage({
-      messageId: "canonical-board",
-      renderedVersion: 0,
-      changedAt,
-    });
-    const staff = {
-      channel_id: config.discord.staffChannelId,
-      member: {
-        user: { id: "volunteer", username: "Volunteer" },
-        roles: [config.discord.volunteerRoleId],
-      },
-    };
-    const component = async (id: string, customId: string, values: string[] = []) => {
-      const executionContext = createExecutionContext();
-      const response = await worker.fetch(
-        await signedRequest(
-          context({ ...staff, id, type: 3, data: { custom_id: customId, values } }),
-        ),
-        testEnvironment,
-        executionContext,
-      );
-      await waitOnExecutionContext(executionContext);
-      return response;
-    };
-    const initialRaids = (await repo.getBoardSnapshot(changedAt)).raids;
-    expect(initialRaids).toHaveLength(3);
-
-    for (const raid of initialRaids) {
-      const response = await component(`multi-review-${raid.mapId}`, "board:v7:review", [
-        String(raid.id),
-      ]);
-      expect(response.status).toBe(200);
-    }
-
-    const reviewed = await Promise.all(initialRaids.map((raid) => repo.getRaid(raid.id)));
-    const reviewedByMap = new Map(reviewed.map((raid) => [raid?.mapId, raid]));
-    const messageIds = reviewed.map((raid) => raid?.staffMessageId);
-    expect(new Set(messageIds).size).toBe(3);
-    expect(messageIds.every((messageId) => messageId !== undefined)).toBe(true);
-    for (const raid of reviewed) {
-      expect(raid).toMatchObject({
-        state: "planned",
-        automaticFill: false,
-        discordCallStatus: "not_requested",
-        twitchCallStatus: "not_requested",
-      });
-      const message = outbound.find(
-        (request) =>
-          request.method === "POST" &&
-          JSON.stringify(request.body).includes(`Goal for ${raid?.mapId}`),
-      );
-      expect(JSON.stringify(message?.body)).toContain(
-        raid?.mapId === "customs" ? "Customs" : raid?.mapId === "woods" ? "Woods" : "Shoreline",
-      );
-    }
-
-    const customs = reviewedByMap.get("customs") as StaffBoardRaid;
-    const woods = reviewedByMap.get("woods") as StaffBoardRaid;
-    const shoreline = reviewedByMap.get("shoreline") as StaffBoardRaid;
-    messagePatchStatuses.set(woods.staffMessageId as string, 404);
-    outbound = [];
-    await refreshBoard("multi-detail-refresh");
-
-    const recoveredCustoms = (await repo.getRaid(customs.id)) as StaffBoardRaid;
-    const recoveredWoods = (await repo.getRaid(woods.id)) as StaffBoardRaid;
-    const recoveredShoreline = (await repo.getRaid(shoreline.id)) as StaffBoardRaid;
-    expect(recoveredCustoms.staffMessageId).toBe(customs.staffMessageId);
-    expect(recoveredShoreline.staffMessageId).toBe(shoreline.staffMessageId);
-    expect(recoveredWoods.staffMessageId).toBeUndefined();
-    expect(outbound.filter((request) => request.method === "POST")).toHaveLength(0);
-    const refreshedBoard = outbound.findLast(
-      (request) => request.method === "PATCH" && request.url.endsWith("/canonical-board"),
-    );
-    const refreshedBody = JSON.stringify(refreshedBoard?.body);
-    expect(refreshedBody).toContain(`/${recoveredCustoms.staffMessageId}`);
-    expect(refreshedBody).toContain(`/${recoveredShoreline.staffMessageId}`);
-    expect(refreshedBody).not.toContain(`/${woods.staffMessageId}`);
-
-    await component("multi-rereview-woods", "board:v7:review", [String(woods.id)]);
-    const reviewedWoodsAgain = (await repo.getRaid(woods.id)) as StaffBoardRaid;
-    expect(reviewedWoodsAgain.staffMessageId).toMatch(/^message-/);
-
-    outbound = [];
-    await component("multi-start-customs", `raid:v2:call:${customs.id}`);
-    expect(await repo.getRaid(customs.id)).toMatchObject({
-      state: "active",
-      leaderDiscordUserId: "volunteer",
-    });
-    expect(await repo.getRaid(woods.id)).toMatchObject({ state: "planned" });
-    expect(await repo.getRaid(shoreline.id)).toMatchObject({ state: "planned" });
-
-    await component("multi-remove-shoreline", `raid:v2:remove:${shoreline.id}`, [
-      String(shoreline.members[0]?.requestId),
-    ]);
-    expect(await repo.getRaid(shoreline.id)).toMatchObject({
-      state: "canceled",
-      outcome: "not_run",
-    });
-    expect(await repo.getRaid(customs.id)).toMatchObject({ state: "active" });
-
-    await repo.createRequest({
-      sourcePlatform: "twitch",
-      sourceDeliveryId: "multi-existing-woods",
-      twitchUserId: "multi-existing-woods",
-      twitchLogin: "woods_destination",
-      gameMode: "pve",
-      mapId: "woods",
-      inGameName: "Destination PMC",
-      objective: "Destination goal",
-      recipientLimit: config.policies.recipientLimit,
-      observedAt: changedAt,
-    });
-    const woodsDestinationId = (await repo.getRaid(woods.id))?.nextMoveRaidId;
-    if (woodsDestinationId === undefined) throw new Error("Missing Woods destination");
-    await component("multi-move-woods", `raid:v4:move:${woods.id}:${woodsDestinationId}`, [
-      String(woods.members[0]?.requestId),
-    ]);
-    expect(await repo.getRaid(woods.id)).toMatchObject({ state: "canceled", outcome: "not_run" });
-    const woodsFollowUp = (await repo.getBoardSnapshot(changedAt)).raids.find(
-      (raid) => raid.mapId === "woods",
-    );
-    expect(woodsFollowUp).toMatchObject({ state: "planned", automaticFill: true });
-
-    await component("multi-help-customs", `raid:v2:result:${customs.id}`, ["helped"]);
-    expect(await repo.getRaid(customs.id)).toMatchObject({ state: "completed", outcome: "helped" });
-    const deletedUrls = outbound
-      .filter((request) => request.method === "DELETE")
-      .map((request) => request.url);
-    expect(deletedUrls.some((url) => url.endsWith(`/${recoveredCustoms.staffMessageId}`))).toBe(
-      true,
-    );
-    expect(deletedUrls.some((url) => url.endsWith(`/${reviewedWoodsAgain.staffMessageId}`))).toBe(
-      true,
-    );
-    expect(deletedUrls.some((url) => url.endsWith(`/${recoveredShoreline.staffMessageId}`))).toBe(
-      true,
-    );
-  });
-
-  it("retains an active message identity on a temporary Discord update failure", async () => {
-    const { repo, raid } = await seedActiveRaid({
-      interactionId: "retain-temporary",
-      staffMessageId: "temporary-detail",
-    });
-    messagePatchStatuses.set("temporary-detail", 500);
-
-    await refreshBoard("refresh-temporary");
-
-    expect((await repo.getRaid(raid.id))?.staffMessageId).toBe("temporary-detail");
-    expect(outbound.filter((request) => request.method === "POST")).toHaveLength(0);
-    const canonicalUpdate = outbound.findLast(
-      (request) => request.method === "PATCH" && request.url.endsWith("/canonical-board"),
-    );
-    expect(JSON.stringify(canonicalUpdate?.body)).toContain("/temporary-detail");
-  });
-
-  it("retains a confirmed dead link so replacement creation can retry", async () => {
-    const { repo, raid } = await seedActiveRaid({
-      interactionId: "failed-replacement",
-      staffMessageId: "dead-detail",
-    });
-    messagePatchStatuses.set("dead-detail", 404);
-    createResponseStatus = 500;
-
-    await refreshBoard("refresh-failed-replacement");
-
-    expect((await repo.getRaid(raid.id))?.staffMessageId).toBe("dead-detail");
-  });
-
-  it("coalesces overlapping refresh reconciliation before replacing a missing raid message", async () => {
-    const { repo, raid } = await seedActiveRaid({ interactionId: "concurrent-repair" });
-
-    await Promise.all([refreshBoard("refresh-one"), refreshBoard("refresh-two")]);
-
-    const creates = outbound.filter((request) => request.method === "POST");
-    const deletes = outbound.filter((request) => request.method === "DELETE");
-    expect(creates).toHaveLength(1);
-    expect(deletes).toHaveLength(0);
-    const retainedMessageId = (await repo.getRaid(raid.id))?.staffMessageId;
-    expect(retainedMessageId).toBe("message-1");
-  });
-
-  it("deletes a newly created canonical board when D1 cannot record it", async () => {
-    const repo = new D1MvpRepository(env.DB);
-    await repo.markBoardDirty(changedAt);
-    await env.DB.prepare(
-      `CREATE TRIGGER reject_canonical_board_record
-       BEFORE UPDATE OF staff_board_message_id ON community_state
-       WHEN NEW.staff_board_message_id IS NOT NULL
-       BEGIN SELECT RAISE(ABORT, 'forced board record failure'); END`,
-    ).run();
-    outbound = [];
-
-    try {
-      await expect(
-        synchronizeCanonicalBoard({
-          environment: testEnvironment,
-          communityConfig: config,
-          changedAt,
-          createIfMissing: true,
-        }),
-      ).rejects.toThrow("forced board record failure");
-    } finally {
-      await env.DB.prepare(`DROP TRIGGER reject_canonical_board_record`).run();
-    }
-
-    expect(outbound.map((request) => request.method)).toEqual(["POST", "DELETE"]);
-    await expect(repo.getCanonicalBoardMessageId()).resolves.toBeUndefined();
-  });
-
-  it("deletes an empty raid message after postponing its last requester", async () => {
-    await worker.fetch(
-      await signedRequest(requestModal("postpone-last-request")),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    const repo = new D1MvpRepository(env.DB);
-    const raid = (await repo.getBoardSnapshot(changedAt)).raids[0] as StaffBoardRaid;
-    await activateRaid({
-      repo,
-      raid,
-      leaderDiscordUserId: "volunteer",
-      staffMessageId: "postpone-last-message",
-    });
-    const executionContext = createExecutionContext();
-    const response = await worker.fetch(
-      await signedRequest(
-        context({
-          channel_id: config.discord.staffChannelId,
-          member: {
-            user: { id: "volunteer", username: "Volunteer" },
-            roles: [config.discord.volunteerRoleId],
-          },
-          id: "postpone-last",
-          type: 3,
-          data: {
-            custom_id: `raid:v1:postpone:${raid.id}`,
-            values: [String(raid.members[0]?.requestId)],
-          },
-        }),
-      ),
-      testEnvironment,
-      executionContext,
-    );
-    await waitOnExecutionContext(executionContext);
-
-    expect(await deferredCompletion(response, "postpone-last")).toMatchObject({
-      content: expect.stringContaining("empty raid was closed"),
-    });
-    expect(outbound).toContainEqual(
-      expect.objectContaining({
-        method: "DELETE",
-        url: expect.stringContaining("/messages/postpone-last-message"),
-      }),
-    );
-    expect(await repo.getRaid(raid.id)).toMatchObject({ state: "canceled", outcome: "not_run" });
-    expect((await repo.getBoardSnapshot(changedAt)).raids[0]).toMatchObject({
-      state: "planned",
-      automaticFill: true,
-    });
-  });
-
-  it("keeps a permanent removal when the empty raid message cannot be deleted", async () => {
-    await worker.fetch(
-      await signedRequest(requestModal("remove-last-request")),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    const repo = new D1MvpRepository(env.DB);
-    const raid = (await repo.getBoardSnapshot(changedAt)).raids[0] as StaffBoardRaid;
-    await activateRaid({
-      repo,
-      raid,
-      leaderDiscordUserId: "volunteer",
-      staffMessageId: "remove-last-message",
-    });
-    deleteResponseStatus = 500;
-    const executionContext = createExecutionContext();
-    const response = await worker.fetch(
-      await signedRequest(
-        context({
-          channel_id: config.discord.staffChannelId,
-          member: {
-            user: { id: "volunteer", username: "Volunteer" },
-            roles: [config.discord.volunteerRoleId],
-          },
-          id: "remove-last",
-          type: 3,
-          data: {
-            custom_id: `raid:v1:remove:${raid.id}`,
-            values: [String(raid.members[0]?.requestId)],
-          },
-        }),
-      ),
-      testEnvironment,
-      executionContext,
-    );
-    await waitOnExecutionContext(executionContext);
-
-    expect(await deferredCompletion(response, "remove-last")).toMatchObject({
-      content: expect.stringContaining("old details message could not be deleted"),
-    });
-    expect(outbound).toContainEqual(
-      expect.objectContaining({
-        method: "DELETE",
-        url: expect.stringContaining("/messages/remove-last-message"),
-      }),
-    );
-    const request = await env.DB.prepare(
-      `SELECT CASE state WHEN 3 THEN 'canceled' ELSE 'other' END AS state
-       FROM help_requests WHERE id = ?`,
-    )
-      .bind(raid.members[0]?.requestId)
-      .first<{ state: string }>();
-    expect(request?.state).toBe("canceled");
-    expect((await repo.getBoardSnapshot(changedAt)).raids).toEqual([]);
-  });
-
-  it("postpones a whole raid to the unified tail and deletes its old message", async () => {
-    await worker.fetch(
-      await signedRequest(requestModal("postpone-whole-request")),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    const repo = new D1MvpRepository(env.DB);
-    const raid = (await repo.getBoardSnapshot(changedAt)).raids[0] as StaffBoardRaid;
-    await activateRaid({
-      repo,
-      raid,
-      leaderDiscordUserId: "volunteer",
-      staffMessageId: "postpone-whole-message",
-    });
-    const executionContext = createExecutionContext();
-    const response = await worker.fetch(
-      await signedRequest(
-        context({
-          channel_id: config.discord.staffChannelId,
-          member: {
-            user: { id: "volunteer", username: "Volunteer" },
-            roles: [config.discord.volunteerRoleId],
-          },
-          id: "postpone-whole",
-          type: 3,
-          data: {
-            custom_id: `raid:v1:result:${raid.id}`,
-            values: ["postpone_raid"],
-          },
-        }),
-      ),
-      testEnvironment,
-      executionContext,
-    );
-    await waitOnExecutionContext(executionContext);
-
-    expect(await deferredCompletion(response, "postpone-whole")).toMatchObject({
-      content: "Raid postponed to the end of the raid list.",
-    });
-    expect(outbound).toContainEqual(
-      expect.objectContaining({
-        method: "DELETE",
-        url: expect.stringContaining("/messages/postpone-whole-message"),
-      }),
-    );
-    expect(await repo.getRaid(raid.id)).toMatchObject({
-      state: "planned",
-      leaderDiscordUserId: "volunteer",
-      automaticFill: false,
-      discordCallStatus: "not_requested",
-      twitchCallStatus: "not_requested",
-    });
-  });
-
-  it("denies raid controls to a volunteer who is not the assigned leader", async () => {
-    await worker.fetch(
-      await signedRequest(requestModal("create-request")),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    const repo = new D1MvpRepository(env.DB);
-    const raidId = (await repo.getBoardSnapshot(changedAt)).raids[0]?.id ?? 0;
-    const raid = (await repo.getRaid(raidId)) as StaffBoardRaid;
-    await activateRaid({
-      repo,
-      raid,
-      leaderDiscordUserId: "assigned-leader",
-      staffMessageId: "assigned-detail",
-    });
-    const response = await worker.fetch(
-      await signedRequest(
-        context({
-          channel_id: config.discord.staffChannelId,
-          member: {
-            user: { id: "other-volunteer", username: "Other" },
-            roles: [config.discord.volunteerRoleId],
-          },
-          id: "unauthorized-result",
-          type: 3,
-          data: { custom_id: `raid:v1:result:${raidId}`, values: ["helped"] },
-        }),
-      ),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    expect(await response.json()).toMatchObject({
-      data: { content: expect.stringContaining("Only this raid's leader") },
-    });
-    expect((await repo.getRaid(raidId))?.state).toBe("active");
-  });
 });
-
-describe("Discord requester pull-up workflow", () => {
-  function pullInteraction(input: {
-    id: string;
-    customId: string;
-    values?: string[];
-    discordUserId?: string;
-    roleIds?: string[];
-  }) {
-    return context({
-      channel_id: config.discord.staffChannelId,
-      member: {
-        user: { id: input.discordUserId ?? config.discord.streamerUserId, username: "Staff" },
-        roles: input.roleIds ?? [],
-      },
-      id: input.id,
-      type: 3,
-      data: { custom_id: input.customId, values: input.values ?? [] },
-    });
-  }
-
-  async function reviewedDestinationWithSource(input: {
-    requestCount?: number;
-    messageId: string;
-  }): Promise<{
-    repo: D1MvpRepository;
-    destination: StaffBoardRaid;
-    source: StaffBoardRaid;
-  }> {
-    const repo = new D1MvpRepository(env.DB);
-    for (let index = 1; index <= (input.requestCount ?? 5); index += 1) {
-      await createRepositoryRequest(repo, index);
-    }
-    const [first, source] = (await repo.getBoardSnapshot()).raids;
-    await repo.reviewRaid({ groupId: first?.id as number, changedAt });
-    await repo.compareAndSetRaidStaffMessage({
-      groupId: first?.id as number,
-      messageId: input.messageId,
-      changedAt,
-    });
-    const reviewed = (await repo.getRaid(first?.id as number)) as StaffBoardRaid;
-    await repo.removeRequester({
-      groupId: reviewed.id,
-      requestId: reviewed.members[0]?.requestId as number,
-      actionKey: `${input.messageId}-open-seat`,
-      changedAt,
-    });
-    await repo.setCanonicalBoardMessage({
-      messageId: "canonical-pull-board",
-      renderedVersion: 0,
-      changedAt,
-    });
-    return {
-      repo,
-      destination: (await repo.getRaid(reviewed.id)) as StaffBoardRaid,
-      source: source as StaffBoardRaid,
-    };
-  }
-
-  it("pulls between reserved raids after the source review is closed", async () => {
-    const { repo, destination, source } = await reviewedDestinationWithSource({
-      messageId: "reserved-pull-detail",
-    });
-    await env.DB.prepare(
-      `UPDATE raid_groups SET leader_discord_user_id = ?, leader_type = 0, automatic_fill = 0 WHERE id IN (?, ?)`,
-    )
-      .bind(config.discord.streamerUserId, destination.id, source.id)
-      .run();
-    const pageContext = createExecutionContext();
-    const page = await worker.fetch(
-      await signedRequest(
-        pullInteraction({
-          id: "reserved-pull-page",
-          customId: `raid:v4:pull_page:${destination.id}:${source.id}`,
-        }),
-      ),
-      testEnvironment,
-      pageContext,
-    );
-    expect(JSON.stringify(await page.json())).toContain(
-      `raid:v4:pull:${destination.id}:${source.id}`,
-    );
-    await waitOnExecutionContext(pageContext);
-    const pullContext = createExecutionContext();
-    const response = await worker.fetch(
-      await signedRequest(
-        pullInteraction({
-          id: "reserved-pull-submit",
-          customId: `raid:v4:pull:${destination.id}:${source.id}`,
-          values: [String(source.members[0]?.requestId)],
-        }),
-      ),
-      testEnvironment,
-      pullContext,
-    );
-    expect(await response.json()).toMatchObject({
-      data: { content: expect.stringContaining("Requester pulled up") },
-    });
-    await waitOnExecutionContext(pullContext);
-    expect((await repo.getRaid(destination.id))?.members).toHaveLength(4);
-    expect((await repo.getRaid(source.id))?.state).toBe("canceled");
-    expect((await repo.getRaid(destination.id))?.leaderDiscordUserId).toBe(
-      config.discord.streamerUserId,
-    );
-  });
-
-  it.each(["streamer", "volunteer"] as const)(
-    "lets the %s pull into an active raid after browsing sources",
-    async (leaderType) => {
-      const { repo, destination, source } = await reviewedDestinationWithSource({
-        requestCount: 10,
-        messageId: "active-browse-detail",
-      });
-      const discordUserId = leaderType === "streamer" ? config.discord.streamerUserId : "volunteer";
-      const roleIds = leaderType === "volunteer" ? [config.discord.volunteerRoleId] : [];
-      const callContext = createExecutionContext();
-      const startedResponse = await worker.fetch(
-        await signedRequest(
-          pullInteraction({
-            id: "active-browse-start",
-            customId: `raid:v4:call:${destination.id}`,
-            discordUserId,
-            roleIds,
-          }),
-        ),
-        testEnvironment,
-        callContext,
-      );
-      expect(await startedResponse.json()).toMatchObject({ type: 7 });
-      await waitOnExecutionContext(callContext);
-      expect(
-        JSON.stringify(
-          outbound.find((c) => c.method === "PATCH" && c.url.endsWith("/active-browse-detail"))
-            ?.body,
-        ),
-      ).toContain("Pull requester up");
-      const active = await repo.getRaid(destination.id);
-      const candidates = await repo.getPullRequesterCandidates(destination.id);
-      const nextId = candidates?.source.nextSourceId as number;
-      expect(nextId).toBeGreaterThan(source.id);
-      const next = (await repo.getRaid(nextId)) as StaffBoardRaid;
-      outbound = [];
-      const pageContext = createExecutionContext();
-      const pageResponse = await worker.fetch(
-        await signedRequest(
-          pullInteraction({
-            id: "active-browse-page",
-            customId: `raid:v4:pull_page:${destination.id}:${nextId}`,
-            discordUserId,
-            roleIds,
-          }),
-        ),
-        testEnvironment,
-        pageContext,
-      );
-      expect(JSON.stringify(await pageResponse.json())).toContain(
-        `raid:v4:pull:${destination.id}:${nextId}`,
-      );
-      await waitOnExecutionContext(pageContext);
-      const pullContext = createExecutionContext();
-      const response = await worker.fetch(
-        await signedRequest(
-          pullInteraction({
-            id: "active-browse-pull",
-            customId: `raid:v4:pull:${destination.id}:${nextId}`,
-            values: [String(next.members[0]?.requestId)],
-            discordUserId,
-            roleIds,
-          }),
-        ),
-        testEnvironment,
-        pullContext,
-      );
-      expect(await response.json()).toMatchObject({
-        data: { content: expect.stringContaining("Requester pulled up") },
-      });
-      await waitOnExecutionContext(pullContext);
-      expect(await repo.getRaid(destination.id)).toMatchObject({
-        state: "active",
-        startedAt: active?.startedAt,
-        leaderDiscordUserId: discordUserId,
-        discordCallStatus: active?.discordCallStatus,
-        twitchCallStatus: active?.twitchCallStatus,
-      });
-      expect(
-        (await repo.getRaid(destination.id))?.members.map((member) => member.requestId),
-      ).toContain(next.members[0]?.requestId);
-      expect(
-        outbound.some(
-          (request) =>
-            request.method === "POST" &&
-            request.url.includes(`/channels/${config.discord.requestChannelId}/messages`),
-        ),
-      ).toBe(false);
-    },
-  );
-
-  it("rejects a planned pull if another volunteer starts the raid before the mutation", async () => {
-    const { repo, destination, source } = await reviewedDestinationWithSource({
-      messageId: "concurrent-start-detail",
-    });
-    const originalPull = repo.pullRequester.bind(repo);
-    const pull = vi
-      .spyOn(D1MvpRepository.prototype, "pullRequester")
-      .mockImplementationOnce(async (input) => {
-        await activateRaid({
-          repo,
-          raid: destination,
-          leaderDiscordUserId: "new-leader",
-          staffMessageId: "concurrent-start-detail",
-        });
-        return originalPull(input);
-      });
-    const executionContext = createExecutionContext();
-    try {
-      const response = await worker.fetch(
-        await signedRequest(
-          pullInteraction({
-            id: "concurrent-start-pull",
-            customId: `raid:v4:pull:${destination.id}:${source.id}`,
-            values: [String(source.members[0]?.requestId)],
-            discordUserId: "other-volunteer",
-            roleIds: [config.discord.volunteerRoleId],
-          }),
-        ),
-        testEnvironment,
-        executionContext,
-      );
-      expect(await response.json()).toMatchObject({
-        data: { content: expect.stringContaining("out of date") },
-      });
-      await waitOnExecutionContext(executionContext);
-      expect((await repo.getRaid(destination.id))?.members).toEqual(destination.members);
-      expect((await repo.getRaid(source.id))?.members).toEqual(source.members);
-    } finally {
-      pull.mockRestore();
-    }
-  });
-
-  it.each(["pull", "pull_page", "pull_candidates"] as const)(
-    "denies active %s controls to another volunteer",
-    async (action) => {
-      const { repo, destination, source } = await reviewedDestinationWithSource({
-        messageId: "protected-active-detail",
-      });
-      await activateRaid({
-        repo,
-        raid: destination,
-        leaderDiscordUserId: "assigned-leader",
-        staffMessageId: "protected-active-detail",
-      });
-      const executionContext = createExecutionContext();
-      const response = await worker.fetch(
-        await signedRequest(
-          pullInteraction({
-            id: `unauthorized-${action}`,
-            customId:
-              action === "pull_candidates"
-                ? `raid:v4:${action}:${destination.id}`
-                : `raid:v4:${action}:${destination.id}:${source.id}`,
-            values: [String(source.members[0]?.requestId)],
-            discordUserId: "other-volunteer",
-            roleIds: [config.discord.volunteerRoleId],
-          }),
-        ),
-        testEnvironment,
-        executionContext,
-      );
-      expect(await response.json()).toMatchObject({
-        data: { content: expect.stringContaining("Only this raid's leader") },
-      });
-      await waitOnExecutionContext(executionContext);
-      expect((await repo.getRaid(destination.id))?.members).toEqual(destination.members);
-      expect((await repo.getRaid(source.id))?.members).toEqual(source.members);
-    },
-  );
-
-  it("shows Twitch nicknames with goals and pulls without starting or calling", async () => {
-    const { repo, destination, source } = await reviewedDestinationWithSource({
-      messageId: "pull-detail",
-    });
-    outbound = [];
-    const reviewContext = createExecutionContext();
-    const reviewResponse = await worker.fetch(
-      await signedRequest(
-        pullInteraction({
-          id: "refresh-pull-selector",
-          customId: "board:v7:review",
-          values: [String(destination.id)],
-          discordUserId: "volunteer",
-          roleIds: [config.discord.volunteerRoleId],
-        }),
-      ),
-      testEnvironment,
-      reviewContext,
-    );
-    await waitOnExecutionContext(reviewContext);
-    expect(await deferredCompletion(reviewResponse, "refresh-pull-selector")).toMatchObject({
-      content: expect.stringContaining("/pull-detail"),
-    });
-    const detailUpdate = outbound.find(
-      (request) => request.method === "PATCH" && request.url.endsWith("/pull-detail"),
-    );
-    expect(detailUpdate).toBeDefined();
-    const rows = (detailUpdate?.body.components ?? []) as Array<{
-      components: Array<Record<string, unknown>>;
-    }>;
-    const selector = rows
-      .flatMap((row) => row.components)
-      .find((component) => component.custom_id === `raid:v4:pull:${destination.id}:${source.id}`);
-    expect(selector).toMatchObject({
-      placeholder: "Pull requester up",
-      options: [
-        {
-          label: `@${source.members[0]?.twitchLogin}`,
-          description: source.members[0]?.objective,
-          value: String(source.members[0]?.requestId),
-        },
-      ],
-    });
-
-    outbound = [];
-    const executionContext = createExecutionContext();
-    const pullResponse = await worker.fetch(
-      await signedRequest(
-        pullInteraction({
-          id: "pull-selected",
-          customId: `raid:v4:pull:${destination.id}:${source.id}`,
-          values: [String(source.members[0]?.requestId)],
-        }),
-      ),
-      testEnvironment,
-      executionContext,
-    );
-    await waitOnExecutionContext(executionContext);
-    expect(await pullResponse.json()).toMatchObject({
-      type: 4,
-      data: {
-        content: "Requester pulled up. The empty source raid was closed.",
-        flags: 64,
-      },
-    });
-    expect(outbound).toContainEqual(
-      expect.objectContaining({
-        method: "PATCH",
-        url: expect.stringContaining("/messages/pull-detail"),
-      }),
-    );
-    expect(outbound).toContainEqual(
-      expect.objectContaining({
-        method: "PATCH",
-        url: expect.stringContaining("/messages/canonical-pull-board"),
-      }),
-    );
-    expect(
-      outbound.some(
-        (request) =>
-          request.method === "POST" &&
-          request.url.includes(`/channels/${config.discord.requestChannelId}/messages`),
-      ),
-    ).toBe(false);
-    expect(await repo.getRaid(destination.id)).toMatchObject({
-      state: "planned",
-      discordCallStatus: "not_requested",
-      twitchCallStatus: "not_requested",
-    });
-
-    const duplicate = await worker.fetch(
-      await signedRequest(
-        pullInteraction({
-          id: "pull-selected",
-          customId: `raid:v4:pull:${destination.id}:${source.id}`,
-          values: [String(source.members[0]?.requestId)],
-        }),
-      ),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    expect(await duplicate.json()).toMatchObject({
-      type: 4,
-      data: { content: "That action was already received." },
-    });
-  });
-
-  it("does not offer or move members of a concurrent volunteer-led active raid", async () => {
-    const repo = new D1MvpRepository(env.DB);
-    for (let index = 1; index <= 9; index += 1) await createRepositoryRequest(repo, index);
-    const [first, volunteerPlanned, later] = (await repo.getBoardSnapshot()).raids;
-    const active = await activateRaid({
-      repo,
-      raid: volunteerPlanned as StaffBoardRaid,
-      leaderDiscordUserId: "volunteer",
-      staffMessageId: "volunteer-active-detail",
-    });
-    const activeRequestIds = active.members.map((member) => member.requestId);
-    await repo.reviewRaid({ groupId: first?.id as number, changedAt });
-    await repo.compareAndSetRaidStaffMessage({
-      groupId: first?.id as number,
-      messageId: "streamer-review-detail",
-      changedAt,
-    });
-    const destination = (await repo.getRaid(first?.id as number)) as StaffBoardRaid;
-    await repo.removeRequester({
-      groupId: destination.id,
-      requestId: destination.members[0]?.requestId as number,
-      actionKey: "streamer-review-open-seat",
-      changedAt,
-    });
-
-    const response = await worker.fetch(
-      await signedRequest(
-        pullInteraction({
-          id: "active-source-excluded",
-          customId: `raid:v4:pull_candidates:${destination.id}`,
-        }),
-      ),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    const body = JSON.stringify(await response.json());
-    expect(body).toContain(`raid:v4:pull:${destination.id}:${later?.id}`);
-    for (const requestId of activeRequestIds) expect(body).not.toContain(`"value":"${requestId}"`);
-
-    await worker.fetch(
-      await signedRequest(
-        pullInteraction({
-          id: "pull-past-active-source",
-          customId: `raid:v4:pull:${destination.id}:${later?.id}`,
-          values: [String(later?.members[0]?.requestId)],
-        }),
-      ),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    expect((await repo.getRaid(active.id))?.members.map((member) => member.requestId)).toEqual(
-      activeRequestIds,
-    );
-    expect((await repo.getRaid(active.id))?.state).toBe("active");
-    expect(
-      outbound.some((request) => request.url.includes("/messages/volunteer-active-detail")),
-    ).toBe(false);
-  });
-
-  it("reports when a non-fitting source remainder stays in place", async () => {
-    const { repo, destination, source } = await reviewedDestinationWithSource({
-      requestCount: 10,
-      messageId: "retained-pull-detail",
-    });
-    const sourceRemainder = source.members.slice(1).map((member) => member.requestId);
-    const response = await worker.fetch(
-      await signedRequest(
-        pullInteraction({
-          id: "retained-pull",
-          customId: `raid:v4:pull:${destination.id}:${source.id}`,
-          values: [String(source.members[0]?.requestId)],
-        }),
-      ),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    expect(await response.json()).toMatchObject({
-      type: 4,
-      data: {
-        content: "Requester pulled up. The remaining source raid stayed in place.",
-        flags: 64,
-      },
-    });
-    expect((await repo.getRaid(source.id))?.members.map((member) => member.requestId)).toEqual(
-      sourceRemainder,
-    );
-  });
-
-  it("returns a short response when no safe source is available", async () => {
-    const { repo, destination, source } = await reviewedDestinationWithSource({
-      messageId: "no-source-pull-detail",
-    });
-    await repo.reviewRaid({ groupId: source.id, changedAt });
-    outbound = [];
-    const reviewContext = createExecutionContext();
-    await worker.fetch(
-      await signedRequest(
-        pullInteraction({
-          id: "render-no-pull-source",
-          customId: "board:v7:review",
-          values: [String(destination.id)],
-        }),
-      ),
-      testEnvironment,
-      reviewContext,
-    );
-    await waitOnExecutionContext(reviewContext);
-    const detailUpdate = outbound.find(
-      (request) => request.method === "PATCH" && request.url.endsWith("/no-source-pull-detail"),
-    );
-    const rows = (detailUpdate?.body.components ?? []) as Array<{
-      components: Array<Record<string, unknown>>;
-    }>;
-    const unavailable = rows
-      .flatMap((row) => row.components)
-      .find((component) => component.placeholder === "Pull requester up");
-    expect(unavailable).toMatchObject({
-      disabled: true,
-      options: [{ label: "No compatible requester available", value: "unavailable" }],
-    });
-    const response = await worker.fetch(
-      await signedRequest(
-        pullInteraction({
-          id: "no-pull-source",
-          customId: `raid:v4:pull_candidates:${destination.id}`,
-        }),
-      ),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    expect(await response.json()).toMatchObject({
-      type: 4,
-      data: {
-        content:
-          "No compatible requester is available for this raid. Refresh the board to update the list.",
-      },
-    });
-  });
-
-  it.each(["planned", "active"] as const)(
-    "handles a deleted %s destination detail once after a pull",
-    async (state) => {
-      const { repo, destination, source } = await reviewedDestinationWithSource({
-        messageId: "deleted-pull-detail",
-      });
-      if (state === "active") {
-        await repo.startRaid({
-          groupId: destination.id,
-          leaderDiscordUserId: config.discord.streamerUserId,
-          leaderType: "streamer",
-          requestTwitchCall: true,
-          changedAt,
-        });
-      }
-      messagePatchStatuses.set("deleted-pull-detail", 404);
-      const executionContext = createExecutionContext();
-      const response = await worker.fetch(
-        await signedRequest(
-          pullInteraction({
-            id: "pull-deleted-detail",
-            customId: `raid:v4:pull:${destination.id}:${source.id}`,
-            values: [String(source.members[0]?.requestId)],
-          }),
-        ),
-        testEnvironment,
-        executionContext,
-      );
-      await waitOnExecutionContext(executionContext);
-      expect(await response.json()).toMatchObject({
-        type: 4,
-        data: { content: expect.stringContaining("Requester pulled up"), flags: 64 },
-      });
-      const current = await repo.getRaid(destination.id);
-      expect(current?.state).toBe(state);
-      expect(current).not.toHaveProperty("attemptCount");
-      if (state === "planned") expect(current?.staffMessageId).toBeUndefined();
-      else expect(current?.staffMessageId).toMatch(/^message-/);
-      expect(
-        outbound.filter(
-          (request) => request.method === "PATCH" && request.url.endsWith("/deleted-pull-detail"),
-        ),
-      ).toHaveLength(1);
-      expect(outbound.filter((request) => request.method === "POST")).toHaveLength(
-        state === "active" ? 1 : 0,
-      );
-      expect(
-        outbound.some((request) =>
-          request.url.includes(`/channels/${config.discord.requestChannelId}/messages`),
-        ),
-      ).toBe(false);
-    },
-  );
-
-  it("denies pull controls to a non-staff user", async () => {
-    const { destination } = await reviewedDestinationWithSource({
-      messageId: "denied-pull-detail",
-    });
-    const response = await worker.fetch(
-      await signedRequest(
-        pullInteraction({
-          id: "denied-pull",
-          customId: `raid:v4:pull_candidates:${destination.id}`,
-          discordUserId: "viewer",
-        }),
-      ),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    expect(await response.json()).toMatchObject({
-      type: 4,
-      data: { content: "Only the streamer or a volunteer sherpa can use these controls." },
-    });
-  });
-});
-
-describe("Discord output limits", () => {
-  it("reviews maximum escaped details without exceeding embed field limits", async () => {
-    const repo = new D1MvpRepository(env.DB);
-    for (const index of [1, 2, 3, 4]) {
-      await repo.createRequest({
-        sourcePlatform: "discord",
-        sourceDeliveryId: `max-${index}`,
-        discordUserId: `100000000000000000${index}`,
-        twitchLogin: "_".repeat(24) + index,
-        gameMode: "pve",
-        inGameName: "*".repeat(64),
-        mapId: "customs",
-        objective: "*".repeat(150),
-        notes: "*".repeat(250),
-        recipientLimit: 4,
-        observedAt: changedAt,
-      });
-    }
-    const raid = (await repo.getBoardSnapshot()).raids[0];
-    const execution = createExecutionContext();
-    const response = await worker.fetch(
-      await signedRequest(
-        context({
-          id: "maximum-review",
-          type: 3,
-          channel_id: config.discord.staffChannelId,
-          member: { user: { id: "volunteer" }, roles: [config.discord.volunteerRoleId] },
-          data: { custom_id: "board:v7:review", values: [String(raid?.id)] },
-        }),
-      ),
-      testEnvironment,
-      execution,
-    );
-    await waitOnExecutionContext(execution);
-    expect(response.status).toBe(200);
-    const message = outbound.find(
-      (item) =>
-        item.method === "POST" && JSON.stringify(item.body).includes("review this proposed raid"),
-    );
-    const embeds = message?.body.embeds as Array<{
-      title?: string;
-      description?: string;
-      fields: Array<{ name: string; value: string }>;
-    }>;
-    expect(embeds).toHaveLength(1);
-    let total = 0;
-    for (const embed of embeds) {
-      total += (embed.title?.length ?? 0) + (embed.description?.length ?? 0);
-      expect(embed.fields.length).toBeLessThanOrEqual(25);
-      for (const field of embed.fields) {
-        expect(field.value.length).toBeLessThanOrEqual(1024);
-        total += field.name.length + field.value.length;
-      }
-      const contents = embed.fields.map((field) => field.value).join("\n");
-      expect(contents.split(`Goal: ${"\\*".repeat(150)}`)).toHaveLength(5);
-      expect(contents.split(`Notes: ${"\\*".repeat(250)}`)).toHaveLength(5);
-    }
-    expect(total).toBeLessThanOrEqual(6000);
-  });
-});
-
 it.each(["request", "link-twitch"])(
   "requires authorization despite a manual mapping for %s",
   async (name) => {
@@ -3006,7 +389,7 @@ it.each(["request", "link-twitch"])(
 );
 
 describe("Discord mutation receipt lifecycle", () => {
-  const actions = ["eft", "raid"] as const;
+  const actions = ["eft"] as const;
 
   async function mutationInteraction(action: (typeof actions)[number]) {
     const repo = new D1MvpRepository(env.DB);
@@ -3023,61 +406,17 @@ describe("Discord mutation receipt lifecycle", () => {
       },
       id: `receipt-${action}`,
     };
-    if (action === "eft") {
-      return context({
-        ...staff,
-        type: 5,
-        data: {
-          custom_id: "users:v1:add_eft:receipt_viewer:receipt_viewer:receipt-twitch:0",
-          components: [
-            { type: 18, component: { type: 4, custom_id: "users:eft-name", value: "Receipt PMC" } },
-          ],
-        },
-      });
-    }
-    await createRepositoryRequest(repo, 989);
-    const raid = (await repo.getBoardSnapshot(changedAt)).raids[0];
     return context({
       ...staff,
-      type: 3,
-      data: { custom_id: "board:v7:review", values: [String(raid?.id)] },
+      type: 5,
+      data: {
+        custom_id: "users:v1:add_eft:receipt_viewer:receipt_viewer:receipt-twitch:0",
+        components: [
+          { type: 18, component: { type: 4, custom_id: "users:eft-name", value: "Receipt PMC" } },
+        ],
+      },
     });
   }
-
-  it("announces a committed start once even if receipt completion fails", async () => {
-    const repo = new D1MvpRepository(env.DB);
-    await createRepositoryRequest(repo, 1);
-    await repo.reviewRaid({ groupId: 1, changedAt });
-    await repo.setRaidStaffMessage(1, "start-detail", changedAt);
-    const body = context({
-      id: "commit-then-fail",
-      type: 3,
-      channel_id: config.discord.staffChannelId,
-      member: { user: { id: config.discord.streamerUserId, username: "Streamer" }, roles: [] },
-      data: { custom_id: "raid:v4:call:1", values: [] },
-    });
-    const calls = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValue(Response.json({ data: [{ message_id: "sent", is_sent: true }] }));
-    const completion = vi
-      .spyOn(D1MvpRepository.prototype, "completeDiscordMutation")
-      .mockRejectedValueOnce(new Error("storage failed"));
-    const execution = createExecutionContext();
-    await expect(
-      worker.fetch(await signedRequest(body), testEnvironment, execution),
-    ).rejects.toThrow("storage failed");
-    await waitOnExecutionContext(execution);
-    completion.mockRestore();
-    const repeat = createExecutionContext();
-    const replay = await worker.fetch(await signedRequest(body), testEnvironment, repeat);
-    await waitOnExecutionContext(repeat);
-    expect(await replay.text()).toContain("already received");
-    expect(calls).toHaveBeenCalledTimes(1);
-    expect(JSON.stringify(outbound.find((c) => c.url.endsWith("/start-detail"))?.body)).toContain(
-      "Status: Active",
-    );
-    calls.mockRestore();
-  });
 
   it.each(actions)("keeps the %s claim pending when completion storage fails", async (action) => {
     const body = await mutationInteraction(action);
@@ -3103,11 +442,6 @@ describe("Discord mutation receipt lifecycle", () => {
       "receipt_viewer",
     );
     if (action === "eft") expect(mapping?.inGameName).toBe("Receipt PMC");
-    if (action === "raid") {
-      expect(
-        (await new D1MvpRepository(env.DB).getBoardSnapshot(changedAt)).raids[0],
-      ).toMatchObject({ automaticFill: false, staffMessageId: expect.any(String) });
-    }
     const callsAfterMutation = outbound.length;
     completion.mockRestore();
     const repeatedContext = createExecutionContext();
@@ -3134,7 +468,6 @@ describe("Discord mutation receipt lifecycle", () => {
       const body = await mutationInteraction(action);
       const methods = {
         eft: "completeMissingInGameNameAndGet",
-        raid: "reviewRaid",
       } as const;
       vi.spyOn(D1MvpRepository.prototype, methods[action]).mockRejectedValueOnce(
         new Error("action storage failed"),
@@ -3204,37 +537,6 @@ describe("Discord mutation receipt lifecycle", () => {
         outcome: "exception",
       }),
     );
-  });
-
-  it("completes a rejected staff action without applying it or repeating it", async () => {
-    const body = {
-      ...(await mutationInteraction("raid")),
-      data: { custom_id: "board:v7:review", values: ["999999"] },
-    };
-    const executionContext = createExecutionContext();
-    const response = await worker.fetch(
-      await signedRequest(body),
-      testEnvironment,
-      executionContext,
-    );
-    await waitOnExecutionContext(executionContext);
-    expect(await response.json()).toMatchObject({ type: 4, data: { flags: 64 } });
-    expect(
-      await env.DB.prepare(
-        "SELECT discord_mutation_status AS status FROM event_receipts WHERE platform = 0 AND delivery_id = ?",
-      )
-        .bind(body.id)
-        .first(),
-    ).toEqual({ status: 1 });
-    expect(outbound).toHaveLength(0);
-    const repeatedContext = createExecutionContext();
-    const repeated = await worker.fetch(
-      await signedRequest(body),
-      testEnvironment,
-      repeatedContext,
-    );
-    await waitOnExecutionContext(repeatedContext);
-    expect(JSON.stringify(await repeated.json())).toContain("already received");
   });
 });
 
@@ -3498,382 +800,6 @@ describe("Discord staff insights workflow", () => {
   });
 });
 
-describe("Discord unified raid board", () => {
-  async function seedBoard(count = 23) {
-    const repo = new D1MvpRepository(env.DB);
-    for (let index = 1; index <= count; index++) {
-      await repo.createRequest({
-        sourcePlatform: "twitch",
-        sourceDeliveryId: `board-order-${index}`,
-        twitchUserId: `board-user-${index}`,
-        twitchLogin: `board_user_${index}`,
-        gameMode: "pve",
-        inGameName: `Player ${index}`,
-        mapId: "customs",
-        objective: `Goal ${index}`,
-        recipientLimit: 1,
-        observedAt: changedAt,
-      });
-    }
-    await repo.setCanonicalBoardMessage({
-      messageId: "canonical-board",
-      renderedVersion: 0,
-      changedAt,
-    });
-    outbound = [];
-    return repo;
-  }
-
-  async function action(
-    id: string,
-    customId: string,
-    values: string[] = [],
-    userId = config.discord.streamerUserId,
-    messageId = "canonical-board",
-    channelId = config.discord.staffChannelId,
-  ) {
-    const executionContext = createExecutionContext();
-    const response = await worker.fetch(
-      await signedRequest(
-        context({
-          id,
-          type: 3,
-          channel_id: channelId,
-          message: { id: messageId },
-          member: { user: { id: userId }, roles: [config.discord.volunteerRoleId] },
-          data: { custom_id: customId, values },
-        }),
-      ),
-      testEnvironment,
-      executionContext,
-    );
-    await waitOnExecutionContext(executionContext);
-    return response;
-  }
-
-  function pageId(snapshot: Awaited<ReturnType<D1MvpRepository["getBoardSnapshot"]>>) {
-    const target = snapshot.nextPage;
-    if (target === undefined) throw new Error("Missing next page");
-    return `board:v7:page:${snapshot.boardVersion}:next:${target.boundary.lane}:${target.boundary.key}:${target.boundary.id}:${target.pageNumber}`;
-  }
-
-  it("allows only the streamer to navigate and reorder from the canonical staff board", async () => {
-    const repo = await seedBoard();
-    const initial = await repo.getBoardSnapshot();
-    for (const customId of [
-      pageId(initial),
-      `board:v7:move:${initial.boardVersion}`,
-      `board:v7:unmove:${initial.boardVersion}`,
-    ]) {
-      const denied = await action(`denied-${customId}`, customId, ["2"], "volunteer");
-      expect(await denied.json()).toMatchObject({
-        type: 4,
-        data: { flags: 64, content: "Only the streamer can change pages or raid order." },
-      });
-    }
-    expect(outbound).toEqual([]);
-    expect((await repo.getBoardSnapshot()).boardVersion).toBe(initial.boardVersion);
-    await action(
-      "wrong-board",
-      pageId(initial),
-      [],
-      config.discord.streamerUserId,
-      "obsolete-board",
-    );
-    await action(
-      "wrong-channel",
-      pageId(initial),
-      [],
-      config.discord.streamerUserId,
-      "canonical-board",
-      config.discord.requestChannelId,
-    );
-    expect((await repo.getBoardSnapshot()).pageNumber).toBe(1);
-    expect(outbound).toEqual([]);
-    const next = await action("next-page", pageId(initial));
-    expect(await next.json()).toMatchObject({ type: 4, data: { flags: 64 } });
-    expect((await repo.getBoardSnapshot()).pageNumber).toBe(2);
-    const writes = outbound.filter(
-      (call) => call.method === "PATCH" && call.url.endsWith("/canonical-board"),
-    );
-    expect(writes).toHaveLength(1);
-    expect(JSON.stringify(writes[0]?.body)).toContain("Page 2");
-    expect(writes[0]?.body.allowed_mentions).toEqual({ parse: [] });
-  });
-
-  it("deduplicates moves, rejects stale pages, and reverses placement with page-one resets", async () => {
-    const repo = await seedBoard();
-    const first = await repo.getBoardSnapshot();
-    await action("browse", pageId(first));
-    let snapshot = await repo.getBoardSnapshot();
-    const customId = `board:v7:move:${snapshot.boardVersion}`;
-    const pinResponse = await action("move-raid", customId, ["12"]);
-    expect(await pinResponse.json()).toMatchObject({
-      type: 4,
-      data: { flags: 64, content: "Raid pinned to the top." },
-    });
-    const boardWrite = outbound.findLast(
-      (call) => call.method === "PATCH" && call.url.endsWith("/canonical-board"),
-    );
-    expect(JSON.stringify(boardWrite?.body)).toContain(" · Pinned");
-    expect(JSON.stringify(boardWrite?.body)).toContain("Unpin · Streamer only");
-    expect(boardWrite?.body).toMatchObject({
-      components: expect.arrayContaining([
-        expect.objectContaining({
-          components: [
-            expect.objectContaining({
-              placeholder: "Pin to top · Streamer only",
-              options: expect.not.arrayContaining([expect.objectContaining({ value: "12" })]),
-            }),
-          ],
-        }),
-      ]),
-    });
-    snapshot = await repo.getBoardSnapshot();
-    expect(snapshot.pageNumber).toBe(1);
-    expect(snapshot.raids[0]?.id).toBe(12);
-    outbound = [];
-    expect(JSON.stringify(await (await action("move-raid", customId, ["12"])).json())).toContain(
-      "already received",
-    );
-    await action("stale-page", pageId(first));
-    expect((await repo.getBoardSnapshot()).boardVersion).toBe(snapshot.boardVersion);
-    expect(outbound).toEqual([]);
-    const unpinResponse = await action("reverse-move", `board:v7:unmove:${snapshot.boardVersion}`, [
-      "12",
-    ]);
-    expect(await unpinResponse.json()).toMatchObject({
-      type: 4,
-      data: { flags: 64, content: "Raid unpinned." },
-    });
-    expect((await repo.getRaid(12))?.manualOrder).toBe(0);
-    expect((await repo.getBoardSnapshot()).raids.map((raid) => raid.id)).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
-    ]);
-  });
-
-  it("keeps Discord and Twitch queue replies aligned across modes after pinning and unpinning", async () => {
-    const repo = new D1MvpRepository(env.DB);
-    await repo.upsertUserMapping({
-      twitchLogin: "viewer",
-      twitchUserId: "queue-viewer",
-      discordUserId: "requester",
-      observedAt: changedAt,
-    });
-    await env.DB.prepare(
-      "UPDATE user_mappings SET twitch_link_verified_at=1 WHERE twitch_login='viewer'",
-    ).run();
-    const requests = [
-      ["other_pve", "other-pve", "pve", "woods"],
-      ["viewer", "queue-viewer", "pve", "customs"],
-      ["viewer", "queue-viewer", "pvp", "shoreline"],
-      ["other_pvp", "other-pvp", "pvp", "customs"],
-    ] as const;
-    for (const [index, [twitchLogin, twitchUserId, gameMode, mapId]] of requests.entries()) {
-      await repo.createRequest({
-        sourcePlatform: "twitch",
-        sourceDeliveryId: `mixed-queue-${index}`,
-        twitchLogin,
-        twitchUserId,
-        gameMode,
-        mapId,
-        inGameName: "Test PMC",
-        objective: "Queue ordering test",
-        recipientLimit: 1,
-        observedAt: changedAt,
-      });
-    }
-    await repo.setCanonicalBoardMessage({
-      messageId: "canonical-board",
-      renderedVersion: 0,
-      changedAt,
-    });
-    const twitchFetch = vi
-      .spyOn(globalThis, "fetch")
-      .mockImplementation(() =>
-        Promise.resolve(Response.json({ data: [{ message_id: "queue-reply", is_sent: true }] })),
-      );
-    let replyCount = 0;
-    for (const [step, placementAction, groupId, expected] of [
-      [
-        "initial",
-        undefined,
-        undefined,
-        "PvE · Customs: 2nd in the PvE queue, 1 raid ahead. Also queued: PvP · Shoreline.",
-      ],
-      [
-        "pin-caller",
-        "move",
-        "3",
-        "PvP · Shoreline: 1st in the PvP queue, no raids ahead. Also queued: PvE · Customs.",
-      ],
-      [
-        "pin-other",
-        "move",
-        "4",
-        "PvP · Shoreline: 2nd in the PvP queue, 1 raid ahead. Also queued: PvE · Customs.",
-      ],
-      [
-        "unpin-caller",
-        "unmove",
-        "3",
-        "PvE · Customs: 2nd in the PvE queue, 2 raids ahead. Also queued: PvP · Shoreline.",
-      ],
-      [
-        "unpin-other",
-        "unmove",
-        "4",
-        "PvE · Customs: 2nd in the PvE queue, 1 raid ahead. Also queued: PvP · Shoreline.",
-      ],
-    ] as const) {
-      if (placementAction !== undefined) {
-        const snapshot = await repo.getBoardSnapshot();
-        await action(step, `board:v7:${placementAction}:${snapshot.boardVersion}`, [groupId]);
-      }
-      const discordContext = createExecutionContext();
-      const discord = await worker.fetch(
-        await signedRequest(
-          context({ id: `discord-${step}`, type: 2, data: { type: 1, name: "queue" } }),
-        ),
-        testEnvironment,
-        discordContext,
-      );
-      await waitOnExecutionContext(discordContext);
-      expect(await discord.json()).toMatchObject({
-        type: 4,
-        data: { flags: 64, content: expected },
-      });
-      const deliveryId = `twitch-${step}`;
-      const observedAt = new Date().toISOString();
-      const body = JSON.stringify({
-        subscription: { type: "channel.chat.message" },
-        event: {
-          broadcaster_user_id: config.twitch.broadcasterUserId,
-          broadcaster_user_login: "test_broadcaster",
-          chatter_user_id: "queue-viewer",
-          chatter_user_login: "viewer",
-          message_id: `chat-${step}`,
-          message: { text: "!queue" },
-        },
-      });
-      const signature = await createTwitchEventSubSignature(
-        "test-eventsub-secret-is-long-enough",
-        deliveryId,
-        observedAt,
-        body,
-      );
-      const twitchContext = createExecutionContext();
-      const twitch = await worker.fetch(
-        new Request("https://example.com/webhooks/twitch/eventsub", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "Twitch-Eventsub-Message-Id": deliveryId,
-            "Twitch-Eventsub-Message-Timestamp": observedAt,
-            "Twitch-Eventsub-Message-Signature": signature,
-            "Twitch-Eventsub-Message-Type": "notification",
-            "Twitch-Eventsub-Subscription-Type": "channel.chat.message",
-          },
-          body,
-        }),
-        testEnvironment,
-        twitchContext,
-      );
-      expect(twitch.status).toBe(204);
-      await waitOnExecutionContext(twitchContext);
-      replyCount++;
-      expect(twitchFetch).toHaveBeenCalledTimes(replyCount);
-      const sent = twitchFetch.mock.calls.at(-1)?.[1]?.body;
-      if (typeof sent !== "string") throw new Error("Missing Twitch queue reply");
-      expect(JSON.parse(sent)).toMatchObject({ message: expected });
-    }
-  });
-
-  it("permits only one guarded move when current controls overlap", async () => {
-    const repo = await seedBoard();
-    const version = (await repo.getBoardSnapshot()).boardVersion;
-    await Promise.all([
-      action("race-move-2", `board:v7:move:${version}`, ["2"]),
-      action("race-move-3", `board:v7:move:${version}`, ["3"]),
-    ]);
-    const moved = await env.DB.prepare("SELECT id FROM raid_groups WHERE manual_order > 0").all<{
-      id: number;
-    }>();
-    expect(moved.results).toHaveLength(1);
-    expect((await repo.getBoardSnapshot()).raids[0]?.id).toBe(moved.results[0]?.id);
-    expect(
-      await env.DB.prepare(
-        "SELECT count(*) AS count FROM raid_group_members WHERE state=0",
-      ).first(),
-    ).toEqual({ count: 23 });
-  });
-
-  it("keeps one active run when moving overlaps a volunteer start", async () => {
-    const repo = await seedBoard(3);
-    await repo.reviewRaid({ groupId: 2, changedAt });
-    await repo.setRaidStaffMessage(2, "details-two", changedAt);
-    const version = (await repo.getBoardSnapshot()).boardVersion;
-    await Promise.all([
-      action("move-versus-start", `board:v7:move:${version}`, ["2"]),
-      action("start-versus-move", "raid:v4:call:2", [], "volunteer", "details-two"),
-    ]);
-    expect(await repo.getRaid(2)).toMatchObject({
-      state: "active",
-      manualOrder: 0,
-      leaderDiscordUserId: "volunteer",
-      members: [{ requestId: 2 }],
-    });
-    expect((await repo.getBoardSnapshot()).pageNumber).toBe(1);
-    const calls = outbound.filter(
-      (call) =>
-        call.method === "POST" &&
-        call.url.includes(`/channels/${config.discord.requestChannelId}/messages`),
-    );
-    expect(calls).toHaveLength(1);
-  });
-
-  it("converges to page one when navigation overlaps request intake and refresh", async () => {
-    await seedVerifiedViewer();
-    const repo = await seedBoard();
-    const customId = pageId(await repo.getBoardSnapshot());
-    const intakeContext = createExecutionContext();
-    const intake = await signedRequest(requestModal("request-versus-page"));
-    await Promise.all([
-      action("page-versus-intake", customId),
-      worker.fetch(intake, testEnvironment, intakeContext),
-    ]);
-    await waitOnExecutionContext(intakeContext);
-    expect((await repo.getBoardSnapshot()).pageNumber).toBe(1);
-    expect((await repo.getBoardSnapshot()).raidCount).toBe(24);
-    const current = await repo.getBoardSnapshot();
-    await action("next-before-refresh", pageId(current));
-    expect((await repo.getBoardSnapshot()).pageNumber).toBe(2);
-    await refreshBoard("reset-every-refresh");
-    expect((await repo.getBoardSnapshot()).pageNumber).toBe(1);
-    const lastWrite = outbound.findLast(
-      (call) => call.method === "PATCH" && call.url.endsWith("/canonical-board"),
-    );
-    expect(JSON.stringify(lastWrite?.body)).toContain("Page 1");
-  });
-
-  it("rolls back placement when the dirty-version write fails", async () => {
-    const repo = await seedBoard(3);
-    const snapshot = await repo.getBoardSnapshot();
-    await env.DB.prepare(`CREATE TRIGGER reject_order_dirty BEFORE UPDATE OF board_dirty_version ON community_state
-      BEGIN SELECT RAISE(ABORT, 'injected board failure'); END`).run();
-    try {
-      await expect(
-        action("failing-order", `board:v7:move:${snapshot.boardVersion}`, ["2"]),
-      ).rejects.toThrow();
-      expect((await repo.getRaid(2))?.manualOrder).toBe(0);
-      expect((await repo.getBoardSnapshot()).boardVersion).toBe(snapshot.boardVersion);
-      expect(outbound).toEqual([]);
-    } finally {
-      await env.DB.prepare("DROP TRIGGER reject_order_dirty").run();
-    }
-  });
-});
-
 async function activityInteraction(
   id: string,
   customId?: string,
@@ -4054,7 +980,6 @@ it("privately explains the four-person limit when the streamer tries to take a f
           streamer: true,
           revision: 0,
           now: changedAt.getTime(),
-          recipientLimit: 4,
         }),
       ).toBe(true);
   }
@@ -4075,7 +1000,6 @@ it("privately explains the four-person limit when the streamer tries to take a f
 it("activity list takes silently and allows only the leader to manage without an override", async () => {
   await createRepositoryRequest(new D1MvpRepository(env.DB), 1);
   await env.DB.exec("UPDATE user_mappings SET in_game_name='UpdatedPMC'");
-  expect((await new D1MvpRepository(env.DB).getRaid(1))?.members[0]?.inGameName).toBe("UpdatedPMC");
   await env.DB.prepare(
     "UPDATE user_mappings SET discord_user_id='12345678',twitch_link_verified_at=1",
   ).run();
@@ -4131,6 +1055,7 @@ it("activity list sends one volunteer Ping per Manage panel and never renews act
   await env.DB.prepare(
     "UPDATE user_mappings SET discord_user_id='12345678',twitch_link_verified_at=1",
   ).run();
+  await env.DB.exec("UPDATE help_requests SET map_id='the-lab'");
   await activityInteraction("open");
   const boardId =
     (await env.DB.prepare(
@@ -4153,6 +1078,9 @@ it("activity list sends one volunteer Ping per Manage panel and never renews act
   expect(calls()).toHaveLength(1);
   expect(calls()[0]?.body).toMatchObject({ allowed_mentions: { parse: [], users: ["12345678"] } });
   expect(calls()[0]?.body.content).toContain("<@volunteer>");
+  expect(calls()[0]?.body.content).toContain(
+    "PvE · The Lab. Bring: Each player: TerraGroup Labs access keycard.",
+  );
   const second = await (await activityInteraction("reopen", manage, "volunteer", boardId)).json();
   await activityInteraction("second", activityButton(second, "Ping"));
   expect(calls()).toHaveLength(2);
@@ -4214,7 +1142,6 @@ it("refreshes remaining bookings at cancellation confirmation and forgets the fi
       gameMode: "pve",
       mapId,
       objective: "Help",
-      recipientLimit: 4,
       observedAt: new Date(changedAt.getTime() - 3_000_000),
     });
   await activityInteraction("open");
@@ -4264,7 +1191,7 @@ it("refreshes remaining bookings at cancellation confirmation and forgets the fi
   expect(await lastActive()).toBeNull();
 });
 
-it("keeps /cancel private and deletes the final review even when the board edit fails", async () => {
+it("keeps /cancel private and checks the owner", async () => {
   const repo = new D1MvpRepository(env.DB);
   await createRepositoryRequest(repo, 1);
   await env.DB.prepare(
@@ -4296,26 +1223,9 @@ it("keeps /cancel private and deletes the final review even when the board edit 
   const button = activityButton(confirm, "Confirm");
   await withdraw("wrong", button, "other");
   expect(await env.DB.prepare("SELECT state FROM help_requests").first("state")).toBe(1);
-  await repo.reviewRaid({ groupId: 1, changedAt });
-  await repo.setRaidStaffMessage(1, "review", changedAt);
-  await repo.setCanonicalBoardMessage({ messageId: "canonical", renderedVersion: 0, changedAt });
-  messagePatchStatuses.set("canonical", 503);
   const updated = await withdraw("reopen");
   await withdraw("confirm", activityButton(updated, "Confirm"));
   expect(await env.DB.prepare("SELECT state FROM help_requests").first("state")).toBe(3);
-  expect(outbound.some((c) => c.method === "PATCH" && c.url.endsWith("/canonical"))).toBe(true);
-  expect(outbound.some((c) => c.method === "DELETE" && c.url.endsWith("/review"))).toBe(true);
-  messagePatchStatuses.delete("canonical");
-  outbound.length = 0;
-  for (const minutes of [1, 2])
-    await worker.scheduled(
-      { scheduledTime: changedAt.getTime() + minutes * 60000 },
-      testEnvironment,
-    );
-  expect(outbound.filter((c) => c.method === "PATCH" && c.url.endsWith("/canonical"))).toHaveLength(
-    1,
-  );
-  expect(outbound.some((c) => c.method === "POST")).toBe(false);
 });
 
 it.each(["new", "retired", "conflict", "occupied"])(
@@ -4550,7 +1460,6 @@ it.each([200, 429, 503])(
         mapId: "customs",
         objective: "Help",
         inGameName: "Player",
-        recipientLimit: 4,
         observedAt: changedAt,
       });
     }
@@ -4589,7 +1498,7 @@ it.each([200, 429, 503])(
         outbound.findLast((c) => c.method === "PATCH" && c.url.endsWith(`/${id}`))?.body ?? {},
       );
     expect(edited("message-1")).toContain("Manage");
-    expect(edited("message-2")).toContain("All requesters are currently occupied or reserved.");
+    expect(edited("message-2")).toContain("No requesters are currently available.");
     expect(edits).toBe(status === 200 ? 1 : 2);
   },
 );
@@ -4651,7 +1560,6 @@ it.each(["Cancel request", "Complete", "Release"])(
         mapId,
         objective: "Help",
         inGameName: "Player",
-        recipientLimit: 4,
         observedAt: changedAt,
       });
     }
@@ -4695,66 +1603,6 @@ it.each(["Cancel request", "Complete", "Release"])(
   },
 );
 
-it.each([200, 500])(
-  "hides activity on review and refreshes siblings without waiting for cron (post %i)",
-  async (status) => {
-    const repo = new D1MvpRepository(env.DB);
-    for (const gameMode of ["pve", "pvp-seasonal", "pvp"] as const)
-      await repo.createRequest({
-        sourcePlatform: "twitch",
-        sourceDeliveryId: gameMode,
-        twitchUserId: "owner",
-        twitchLogin: "viewer",
-        gameMode,
-        mapId: "customs",
-        objective: "Help",
-        recipientLimit: 4,
-        observedAt: changedAt,
-      });
-    await activityInteraction("open");
-    createResponseStatus = status;
-    const actor = config.discord.streamerUserId;
-    const execution = createExecutionContext();
-    await worker.fetch(
-      await signedRequest(
-        context({
-          id: "review",
-          type: 3,
-          channel_id: config.discord.staffChannelId,
-          member: { user: { id: actor, username: "Streamer" }, roles: [] },
-          data: { custom_id: "board:v7:review", values: ["1"] },
-        }),
-      ),
-      testEnvironment,
-      execution,
-    );
-    await waitOnExecutionContext(execution);
-    const edits = () =>
-      outbound.filter((c) => c.method === "PATCH" && c.url.includes("/messages/message-"));
-    if (status === 500) {
-      expect((await repo.getRaid(1))?.staffMessageId).toBeUndefined();
-      expect(edits()).toHaveLength(1);
-      expect(JSON.stringify(edits())).not.toContain("Take");
-      return;
-    }
-    expect(edits()).toHaveLength(3);
-    expect(JSON.stringify(edits())).not.toContain("Take");
-    const message = (await repo.getRaid(1))?.staffMessageId;
-    expect(message).toBeTruthy();
-    expect(outbound.some((c) => c.method === "DELETE" && c.url.endsWith(`/${message}`))).toBe(
-      false,
-    );
-    const closed = await activityInteraction("close", "raid:v4:cancel:1", actor, message);
-    expect(await closed.json()).toMatchObject({ type: 5 });
-    expect((await repo.getRaid(1))?.staffMessageId).toBeUndefined();
-    expect(edits()).toHaveLength(5);
-    for (const id of [2, 3])
-      expect(
-        JSON.stringify(edits().findLast((c) => c.url.endsWith(`/message-${id}`))?.body),
-      ).toContain("Take");
-  },
-);
-
 it("drains a Seasonal refresh that was already publishing when PvE was taken", async () => {
   const repo = new D1MvpRepository(env.DB);
   await createRepositoryRequest(repo, 1);
@@ -4767,7 +1615,6 @@ it("drains a Seasonal refresh that was already publishing when PvE was taken", a
     mapId: "woods",
     objective: "Help",
     inGameName: "Player",
-    recipientLimit: 4,
     observedAt: changedAt,
   });
   await activityInteraction("open");
@@ -4806,9 +1653,7 @@ it("drains a Seasonal refresh that was already publishing when PvE was taken", a
   await refreshing;
   const edits = outbound.filter((c) => c.method === "PATCH" && c.url.endsWith("/message-2"));
   expect(edits).toHaveLength(2);
-  expect(JSON.stringify(edits.at(-1)?.body)).toContain(
-    "All requesters are currently occupied or reserved.",
-  );
+  expect(JSON.stringify(edits.at(-1)?.body)).toContain("No requesters are currently available.");
 });
 
 it.each([403, 429, 503])(
@@ -4864,7 +1709,6 @@ it("activity list streamer Ping skips a revoked Twitch contact on a Discord book
     "UPDATE user_mappings SET discord_user_id='viewer',twitch_link_verified_at=1",
   ).run();
   await env.DB.prepare("UPDATE user_mappings SET discord_user_id=NULL").run();
-  expect((await repo.getRaid(1))?.members[0]?.skipTwitchCall).toBe(true);
   await activityInteraction("open");
   const board =
     (await env.DB.prepare(
@@ -4926,9 +1770,7 @@ it("distinguishes idle requests and displays their age only on the private staff
   await env.DB.exec("DELETE FROM recent_activity");
   await activityInteraction("idle");
   expect(JSON.stringify(outbound)).toContain("2 open sherpa requests · 0 ready to take");
-  expect(JSON.stringify(outbound)).toContain(
-    "No activity detected from available requesters in the last hour.",
-  );
+  expect(JSON.stringify(outbound)).toContain("No requesters are currently available.");
   const volunteer = await staffRequests("read", undefined, "volunteer");
   expect(volunteer).toMatchObject({
     type: 4,
@@ -4951,7 +1793,7 @@ it("pages by creation and id, confirms silent removal, and backs up from an empt
   for (let i = 1; i <= 11; i++) await createRepositoryRequest(repo, i);
   await env.DB.exec("UPDATE help_requests SET created_at=10000");
   const first = await staffRequests("first");
-  expect(JSON.stringify(first)).toContain("11 open sherpa requests · 0 reserved or in progress");
+  expect(JSON.stringify(first)).toContain("11 open sherpa requests");
   expect(JSON.stringify(first)).toContain("Last active <t:");
   expect(JSON.stringify(first).match(/"label":"Remove"/g)).toHaveLength(10);
   const page = await staffRequests("second", activityButton(first, "Next"));
@@ -4981,24 +1823,28 @@ it("pages by creation and id, confirms silent removal, and backs up from an empt
   expect(outbound).toEqual([]);
 });
 
-it("rejects a stale confirmation and lets the streamer review and remove a newly reserved request", async () => {
+it("rejects a stale confirmation and lets the streamer review and remove a newly assigned request", async () => {
   await createRepositoryRequest(new D1MvpRepository(env.DB), 1);
   const first = await staffRequests("first");
   const confirmation = await staffRequests("confirm", activityButton(first, "Remove"));
-  await env.DB.exec("UPDATE raid_groups SET automatic_fill=0");
+  await new D1MvpRepository(env.DB).changeAssignment({
+    action: "take",
+    requestId: 1,
+    revision: 0,
+    actor: "sherpa",
+    streamer: true,
+    now: Date.now(),
+  });
   const stale = await staffRequests("stale", activityButton(confirmation, "Remove"));
   expect(JSON.stringify(stale)).toContain("changed");
   const page = await staffRequests("review");
-  expect(JSON.stringify(page)).toContain("1 open sherpa request · 1 reserved or in progress");
+  expect(JSON.stringify(page)).toContain("1 open sherpa request");
   expect(JSON.stringify(page)).toContain("Pull goal");
-  expect(JSON.stringify(page)).toContain("Reserved");
+  expect(JSON.stringify(page)).toContain("With <@sherpa>");
   const again = await staffRequests("again", activityButton(page, "Remove"));
-  expect(JSON.stringify(again)).toContain("Reserved");
+  expect(JSON.stringify(again)).toContain("With <@sherpa>");
   const result = await staffRequests("cancel-reserved", activityButton(again, "Remove"));
-  expect(JSON.stringify(result)).toContain("0 open sherpa requests · 0 reserved or in progress");
-  expect(await env.DB.prepare("SELECT state,current_member_count FROM raid_groups").raw()).toEqual([
-    [3, 0],
-  ]);
+  expect(JSON.stringify(result)).toContain("0 open sherpa requests");
 });
 
 it("removes individual assignments without credit and releases the viewer's other request", async () => {
@@ -5013,7 +1859,6 @@ it("removes individual assignments without credit and releases the viewer's othe
     inGameName: "PMC",
     mapId: "woods",
     objective: "Sibling",
-    recipientLimit: 4,
     observedAt: new Date(changedAt.getTime() + 2),
   });
   expect(
@@ -5023,13 +1868,12 @@ it("removes individual assignments without credit and releases the viewer's othe
       streamer: true,
       requestId,
       revision: 0,
-      recipientLimit: 4,
       now: changedAt.getTime(),
     }),
   ).toBe(true);
   const volunteer = JSON.stringify(await staffRequests("restricted", undefined, "volunteer"));
   expect(volunteer).toContain("With <@guide>");
-  expect(volunteer).toContain("Busy elsewhere");
+  expect(volunteer).not.toContain("Busy elsewhere");
   expect(volunteer).not.toContain("Remove");
   const page = await staffRequests("assigned");
   const confirm = await staffRequests("confirm-assigned", activityButton(page, "Remove"));
@@ -5037,7 +1881,7 @@ it("removes individual assignments without credit and releases the viewer's othe
   const button = activityButton(confirm, "Remove");
   await staffRequests("forged", button, "volunteer");
   const result = await staffRequests("unassign", button);
-  expect(JSON.stringify(result)).toContain("1 open sherpa request · 0 reserved or in progress");
+  expect(JSON.stringify(result)).toContain("1 open sherpa request");
   expect(JSON.stringify(result)).toContain("Sibling");
   expect(
     await env.DB.prepare(
@@ -5051,51 +1895,11 @@ it("removes individual assignments without credit and releases the viewer's othe
   ).toBe(0);
 });
 
-it("updates an active raid on streamer removal and deletes its details after the final member leaves", async () => {
-  const repo = new D1MvpRepository(env.DB);
-  await createRepositoryRequest(repo, 1);
-  await createRepositoryRequest(repo, 2);
-  const group = { groupId: 1, changedAt };
-  await repo.reviewRaid(group);
-  await repo.setRaidStaffMessage(1, "raid-details", changedAt);
-  const reserved = await staffRequests("reviewed");
-  expect(JSON.stringify(reserved)).toContain("In review");
-  const pending = await staffRequests("pending", activityButton(reserved, "Remove"));
-  await repo.startRaid({
-    ...group,
-    leaderDiscordUserId: "staff",
-    leaderType: "streamer",
-    requestTwitchCall: false,
-  });
-  const stale = await staffRequests("changed", activityButton(pending, "Remove"));
-  expect(JSON.stringify(stale)).toContain("Nothing was removed");
-  expect(JSON.stringify(stale)).toContain("In raid");
-  const remove = async (id: string, page: unknown) => {
-    const ask = await staffRequests(`ask${id}`, activityButton(page, "Remove"));
-    return staffRequests(`remove${id}`, activityButton(ask, "Remove"));
-  };
-  const remaining = await remove("first", stale);
-  expect(JSON.stringify(remaining)).toContain("1 open sherpa request · 1 reserved or in progress");
-  expect((await repo.getRaid(1))?.members.map((m) => m.requestId)).toEqual([2]);
-  expect(outbound.some((c) => c.method === "PATCH" && c.url.endsWith("/raid-details"))).toBe(true);
-  await remove("last", remaining);
-  expect(outbound.some((c) => c.method === "DELETE" && c.url.endsWith("/raid-details"))).toBe(true);
-  expect(await env.DB.prepare("SELECT state,current_member_count FROM raid_groups").raw()).toEqual([
-    [3, 0],
-  ]);
-  expect(
-    await env.DB.prepare("SELECT helped_requests FROM staff_statistics_summary").first(
-      "helped_requests",
-    ),
-  ).toBe(0);
-});
-
 it("rejects incomplete or malformed private review controls before a removal", async () => {
   await createRepositoryRequest(new D1MvpRepository(env.DB), 1);
   for (const control of [
     "requests:2:remove:0:0:1:",
     "requests:2:remove::0:1:0",
-    "requests:2:remove:0:0:1:0",
     "requests:2:remove:0:0:1:0:6",
     "requests:2:ask:0:0:1:0:0",
     "requests:2:next",

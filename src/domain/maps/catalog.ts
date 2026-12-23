@@ -10,7 +10,6 @@ export interface TarkovMapDefinition {
   id: string;
   name: string;
   aliases: readonly string[];
-  sherpaPartyCapacity: number;
   readonly raidPreparationReminder?: string;
   sourceLocationIds: readonly string[];
   sourceNormalizedNames: readonly string[];
@@ -31,7 +30,6 @@ export const TARKOV_MAPS = [
     id: "factory",
     name: "Factory",
     aliases: ["factory", "fac", "night factory", "factory night"],
-    sherpaPartyCapacity: 5,
     sourceLocationIds: ["55f2d3fd4bdc2d5f408b4567", "59fc81d786f774390775787e"],
     sourceNormalizedNames: ["factory", "night-factory"],
   },
@@ -39,7 +37,6 @@ export const TARKOV_MAPS = [
     id: "customs",
     name: "Customs",
     aliases: ["customs", "custom", "big red"],
-    sherpaPartyCapacity: 5,
     sourceLocationIds: ["56f40101d2720b2a4d8b45d6"],
     sourceNormalizedNames: ["customs"],
   },
@@ -47,7 +44,6 @@ export const TARKOV_MAPS = [
     id: "woods",
     name: "Woods",
     aliases: ["woods", "wood"],
-    sherpaPartyCapacity: 5,
     sourceLocationIds: ["5704e3c2d2720bac5b8b4567"],
     sourceNormalizedNames: ["woods"],
   },
@@ -55,7 +51,6 @@ export const TARKOV_MAPS = [
     id: "lighthouse",
     name: "Lighthouse",
     aliases: ["lighthouse", "light house", "lh"],
-    sherpaPartyCapacity: 5,
     sourceLocationIds: ["5704e4dad2720bb55b8b4567"],
     sourceNormalizedNames: ["lighthouse"],
   },
@@ -63,7 +58,6 @@ export const TARKOV_MAPS = [
     id: "shoreline",
     name: "Shoreline",
     aliases: ["shoreline", "shore", "resort"],
-    sherpaPartyCapacity: 5,
     sourceLocationIds: ["5704e554d2720bac5b8b456e"],
     sourceNormalizedNames: ["shoreline"],
   },
@@ -71,7 +65,6 @@ export const TARKOV_MAPS = [
     id: "reserve",
     name: "Reserve",
     aliases: ["reserve", "rezerv", "military base"],
-    sherpaPartyCapacity: 5,
     sourceLocationIds: ["5704e5fad2720bc05b8b4567"],
     sourceNormalizedNames: ["reserve"],
   },
@@ -79,7 +72,6 @@ export const TARKOV_MAPS = [
     id: "interchange",
     name: "Interchange",
     aliases: ["interchange", "inter", "mall"],
-    sherpaPartyCapacity: 5,
     sourceLocationIds: ["5714dbc024597771384a510d"],
     sourceNormalizedNames: ["interchange"],
   },
@@ -87,7 +79,6 @@ export const TARKOV_MAPS = [
     id: "streets-of-tarkov",
     name: "Streets of Tarkov",
     aliases: ["streets of tarkov", "streets", "sot"],
-    sherpaPartyCapacity: 5,
     sourceLocationIds: ["5714dc692459777137212e12"],
     sourceNormalizedNames: ["streets-of-tarkov"],
   },
@@ -95,7 +86,6 @@ export const TARKOV_MAPS = [
     id: "the-lab",
     name: "The Lab",
     aliases: ["the lab", "lab", "labs", "dark lab", "lab dark"],
-    sherpaPartyCapacity: 5,
     raidPreparationReminder: "Each player: TerraGroup Labs access keycard.",
     sourceLocationIds: ["5b0fc42d86f7744a585f9105", "6a294a5b5eb5f9a1700417b7"],
     sourceNormalizedNames: ["the-lab", "the-lab-dark"],
@@ -104,7 +94,6 @@ export const TARKOV_MAPS = [
     id: "ground-zero",
     name: "Ground Zero",
     aliases: ["ground zero", "groundzero", "gz", "ground zero 21+"],
-    sherpaPartyCapacity: 5,
     sourceLocationIds: [
       "653e6760052c01c1c805532f",
       "65b8d6f5cdde2479cb2a3125",
@@ -116,7 +105,6 @@ export const TARKOV_MAPS = [
     id: "terminal",
     name: "Terminal",
     aliases: ["terminal", "term"],
-    sherpaPartyCapacity: 5,
     raidPreparationReminder:
       "Each player: Reprogrammed RFID keycard with Mr. Kerman's hash codes + Secure container Alpha-1 with TerraGroup evidence, RFID keycard with unknown name, Reprogrammed RFID keycard with Prapor's hash codes, or Prapor's letter for the port checkpoint. Enter through Shoreline from 21:00 to 06:00.",
     sourceLocationIds: ["65cc8f81a9aac3e77d0cfd3e"],
@@ -126,7 +114,6 @@ export const TARKOV_MAPS = [
     id: "the-labyrinth",
     name: "The Labyrinth",
     aliases: ["the labyrinth", "labyrinth", "maze"],
-    sherpaPartyCapacity: 5,
     raidPreparationReminder:
       "Each player: Labrys access keycard. Party: one Knossos LLC facility key.",
     sourceLocationIds: ["6733700029c367a3d40b02af"],
@@ -136,7 +123,6 @@ export const TARKOV_MAPS = [
     id: "icebreaker",
     name: "Icebreaker",
     aliases: ["icebreaker", "ice breaker", "boreas"],
-    sherpaPartyCapacity: 3,
     raidPreparationReminder: "Each player: Sudak-Tudak kit and current Euro exit fee.",
     sourceLocationIds: ["69af492a4819ea4ba10a69c5"],
     sourceNormalizedNames: ["icebreaker"],

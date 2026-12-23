@@ -29,7 +29,7 @@
     },
     {
       "name": "queue",
-      "description": "See the queue and your next help request.",
+      "description": "See your open requests and assigned sherpa.",
       "type": 1
     }
   ],
@@ -46,11 +46,6 @@
     }
   ],
   "discordStaff": [
-    {
-      "name": "board",
-      "description": "Open the sherpa staff board.",
-      "type": 1
-    },
     {
       "name": "activity",
       "description": "Open the staff activity lists by game mode.",

@@ -48,9 +48,6 @@ if (health.status !== "ok" || health.configuration !== "ready") {
   throw new Error("Worker health did not report ready configuration");
 }
 if (status.authorization?.ok !== true) throw new Error("Twitch authorization is not healthy");
-if (status.database?.hasLegacyUnassignedRequests !== false) {
-  throw new Error("D1 still contains legacy unassigned requests");
-}
 if (!Number.isInteger(status.database?.stableIdentityRepairCount)) {
   throw new TypeError("D1 did not report the stable identity repair count");
 }

@@ -1,5 +1,12 @@
 # Audit Safety Specification
 
+## Individual requests (issue #67)
+
+Remove group actions and delivery. Keep staff authorization, identity checks, delivery receipts and privacy rules for individual requests.
+
+This rule replaces all earlier requirements below for group raids, board controls and queue positions. Unrelated requirements still apply.
+
+
 ## Purpose
 
 Define safe staff actions, bounded database work, valid platform output, and Discord attachment rules.

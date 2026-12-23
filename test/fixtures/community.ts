@@ -16,7 +16,4 @@ export const testCommunityConfig = {
     volunteerRoleId: "200000000000005",
     streamerUserId: "200000000000006",
   },
-  policies: {
-    recipientLimit: 4,
-  },
 } satisfies CommunityConfig;

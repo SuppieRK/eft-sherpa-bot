@@ -15,7 +15,6 @@ function book(id: string, mapId = "woods", gameMode: "pve" | "pvp" = "pve", owne
     inGameName: "PMC",
     mapId,
     objective: "Extract",
-    recipientLimit: 4,
     observedAt: new Date(now),
   });
 }
@@ -41,7 +40,6 @@ it("adds and subtracts each contribution exactly once, including hidden siblings
     streamer: true,
     revision: 0,
     now,
-    recipientLimit: 4,
   };
   expect(await repo.changeAssignment({ ...args, action: "take" })).toBe(true);
   expect(await counts()).toEqual([
@@ -49,9 +47,7 @@ it("adds and subtracts each contribution exactly once, including hidden siblings
     [1, 1, 0, 1],
     [2, 1, 0, 1],
   ]);
-  expect(
-    await repo.changeAssignment({ ...args, action: "release", mapId: "woods", revision: 1 }),
-  ).toBe(true);
+  expect(await repo.changeAssignment({ ...args, action: "release", revision: 1 })).toBe(true);
   expect(await counts()).toEqual([
     [0, 0, 0, 0],
     [1, 1, 1, 0],
@@ -78,7 +74,6 @@ it("retains Manage after retirement and stops counting an unreachable viewer aft
     streamer: true,
     revision: 0,
     now,
-    recipientLimit: 4,
   };
   expect(await repo.changeAssignment({ ...args, action: "take" })).toBe(true);
   await db.exec(
@@ -87,9 +82,7 @@ it("retains Manage after retirement and stops counting an unreachable viewer aft
   expect(await db.prepare("SELECT board_visible,protected FROM help_requests").raw()).toEqual([
     [1, 1],
   ]);
-  expect(
-    await repo.changeAssignment({ ...args, action: "release", mapId: "woods", revision: 1 }),
-  ).toBe(true);
+  expect(await repo.changeAssignment({ ...args, action: "release", revision: 1 })).toBe(true);
   expect((await counts())[2]).toEqual([2, 1, 0, 0]);
 });
 
@@ -108,54 +101,11 @@ it("keeps a retired account reachable through verified Discord until reset", asy
   expect((await counts())[2]).toEqual([2, 1, 0, 0]);
 });
 
-it("keeps reservations request-specific, including while inactive, then protects siblings during review", async () => {
-  await book("one");
-  await book("two", "customs", "pvp");
-  await db.prepare("DELETE FROM recent_activity").run();
-  await db.prepare("UPDATE raid_groups SET automatic_fill=0 WHERE id=1").run();
-  expect(await counts()).toEqual([
-    [0, 0, 0, 0],
-    [1, 1, 0, 0],
-    [2, 1, 0, 1],
-  ]);
-  await db.prepare("UPDATE raid_groups SET staff_message_id='review' WHERE id=1").run();
-  expect(await counts()).toEqual([
-    [0, 0, 0, 0],
-    [1, 1, 0, 1],
-    [2, 1, 0, 1],
-  ]);
-  await book("three", "customs");
-  expect(await counts()).toEqual([
-    [0, 0, 0, 0],
-    [1, 1, 0, 1],
-    [2, 2, 0, 2],
-  ]);
-  await db
-    .prepare("UPDATE raid_groups SET staff_message_id=NULL,updated_at=? WHERE id=1")
-    .bind(now)
-    .run();
-  expect(await counts()).toEqual([
-    [0, 0, 0, 0],
-    [1, 1, 1, 0],
-    [2, 2, 1, 1],
-  ]);
-  await db
-    .prepare("UPDATE raid_groups SET automatic_fill=1,updated_at=? WHERE id=1")
-    .bind(now)
-    .run();
-  expect(await counts()).toEqual([
-    [0, 0, 0, 0],
-    [1, 1, 1, 0],
-    [2, 2, 2, 0],
-  ]);
-});
-
 it("aborts a guarded removal when its counter write fails and rolls back a later batch failure", async () => {
   const requestId = (await book("rollback")).request.id;
   const before = await counts();
   const remove = () =>
     repo.removeOpenRequest({
-      status: 0,
       requestId,
       mode: 2,
       streamer: true,
@@ -179,9 +129,8 @@ it("aborts a guarded removal when its counter write fails and rolls back a later
     ]),
   ).rejects.toThrow("invalid mode counts");
   expect(await counts()).toEqual(before);
-  expect(await db.prepare("SELECT state FROM raid_group_members").first("state")).toBe(0);
   expect(await db.prepare("SELECT count(*) n FROM recent_activity").first("n")).toBe(1);
-  expect(await remove()).toBeDefined();
+  expect(await remove()).toBe(true);
   expect(await counts()).toEqual([
     [0, 0, 0, 0],
     [1, 0, 0, 0],
@@ -197,10 +146,9 @@ it("resolves concurrent Take and Remove exactly once, including a stale revision
     streamer: true,
     actor: "streamer",
     revision: 0,
-    recipientLimit: 4,
     now,
   };
-  const remove = async () => Boolean(await repo.removeOpenRequest({ ...args, status: 0 }));
+  const remove = async () => Boolean(await repo.removeOpenRequest({ ...args }));
   const [taken, removed] = await Promise.all([
     repo.changeAssignment({ ...args, action: "take" }),
     remove(),
@@ -208,9 +156,7 @@ it("resolves concurrent Take and Remove exactly once, including a stale revision
   expect([taken, removed].sort((a, b) => Number(a) - Number(b))).toEqual([false, true]);
   if (taken) {
     expect((await counts())[2]).toEqual([2, 1, 0, 1]);
-    expect(
-      await repo.changeAssignment({ ...args, action: "release", mapId: "woods", revision: 1 }),
-    ).toBe(true);
+    expect(await repo.changeAssignment({ ...args, action: "release", revision: 1 })).toBe(true);
     expect(await remove()).toBe(false);
   }
   expect((await counts())[2]).toEqual(taken ? [2, 1, 1, 0] : [2, 0, 0, 0]);
@@ -250,7 +196,6 @@ it("compares mixed operations to a fresh count from bookings, live assignments a
           mode: id === 0 ? 1 : 2,
           streamer: true,
           now,
-          status: 0,
         });
       else
         await repo.changeAssignment({
@@ -259,8 +204,6 @@ it("compares mixed operations to a fresh count from bookings, live assignments a
           revision: row.rev,
           actor: "staff",
           streamer: true,
-          recipientLimit: 4,
-          mapId: map,
           now,
         });
     }
@@ -280,10 +223,6 @@ it("compares mixed operations to a fresh count from bookings, live assignments a
 
 it("uses the partial indexes for tied timestamps, later dates and the expiration batch", async () => {
   for (const [range, index] of [
-    [
-      "SELECT id FROM raid_groups WHERE game_mode=2 AND map_id='customs' AND state=0 AND automatic_fill=1 AND leader_discord_user_id IS NULL AND current_member_count<requester_capacity ORDER BY sort_key LIMIT 1",
-      "unreserved_raid",
-    ],
     [
       "SELECT id FROM help_requests WHERE game_mode=2 AND state IN (0,1) AND created_at=1 AND id>10 ORDER BY created_at,id LIMIT 11",
       "reviewable_requests",
@@ -344,115 +283,31 @@ it("keeps all mode totals even before a board has been published", async () => {
   expect(await counts()).toEqual(before);
 });
 
-it("keeps a busy viewer out of a leader's automatic follow-up at booking and release", async () => {
-  const requestId = (await book("take")).request.id;
-  const input = { requestId, actor: "staff", streamer: true, revision: 0, now, recipientLimit: 4 };
-  expect(await repo.changeAssignment({ ...input, action: "take" })).toBe(true);
-  await book("other", "customs", "pve", "other");
-  await book("follow-up", "woods", "pve", "another");
-  await db.exec(
-    "UPDATE raid_groups SET leader_discord_user_id='other-staff',leader_type=1 WHERE state=0",
-  );
-  await book("new", "customs");
-  expect(
-    await repo.changeAssignment({ ...input, action: "release", mapId: "woods", revision: 1 }),
-  ).toBe(true);
+it("allows only one assignment when the same viewer is taken in two modes", async () => {
+  const one = await book("one");
+  const two = await book("two", "customs", "pvp");
+  const take = (requestId: number, actor: string) =>
+    repo.changeAssignment({ requestId, actor, action: "take", revision: 0, streamer: true, now });
+  const claims = await Promise.all([take(one.request.id, "a"), take(two.request.id, "b")]);
+  expect(claims.filter(Boolean)).toHaveLength(1);
   expect(
     await db
-      .prepare(
-        "SELECT r.map_id,g.leader_discord_user_id,r.board_visible FROM help_requests r JOIN raid_group_members m ON m.request_id=r.id AND m.state=0 JOIN raid_groups g ON g.id=m.group_id WHERE r.twitch_user_id='viewer' ORDER BY r.id",
-      )
+      .prepare("SELECT count(taken_by_discord_user_id),count(board_visible) FROM help_requests")
       .raw(),
-  ).toEqual([
-    ["woods", null, 1],
-    ["customs", null, 1],
+  ).toEqual([[1, 1]]);
+});
+it("credits a completion only if it wins against streamer removal", async () => {
+  const requestId = (await book("race")).request.id;
+  const args = { requestId, actor: "sherpa", streamer: true, now, revision: 1 };
+  await repo.changeAssignment({ ...args, action: "take", revision: 0 });
+  const [removed, completed] = await Promise.all([
+    repo.removeOpenRequest({ ...args, mode: 2 }),
+    repo.changeAssignment({ ...args, action: "complete" }),
   ]);
-});
-
-it("offers only free requesters in single and batched pull selectors without changing the source", async () => {
-  await book("destination", "woods", "pve", "destination");
-  await repo.reviewRaid({ groupId: 1, changedAt: new Date(now) });
-  await repo.setRaidStaffMessage(1, "review", new Date(now));
-  const busy = (await book("source")).request.id;
-  const requestId = (await book("taken", "customs")).request.id;
-  const input = { requestId, actor: "staff", streamer: true, revision: 0, now, recipientLimit: 4 };
-  expect(await repo.changeAssignment({ ...input, action: "take" })).toBe(true);
-  const free = (await book("free", "woods", "pve", "free")).request.id;
-  const single = await repo.getPullRequesterCandidates(1);
-  const batch = await repo.getPullRequesterCandidatesForRaids([1]);
-  expect(single?.source.members.map((m) => m.requestId)).toEqual([free]);
-  expect(batch.get(1)?.members.map((m) => m.requestId)).toEqual([free]);
-  expect((await repo.getRaid(2))?.members.map((m) => m.requestId)).toEqual([busy, free]);
-  expect(
-    await repo.changeAssignment({ ...input, action: "release", mapId: "customs", revision: 1 }),
-  ).toBe(true);
-  expect(
-    (await repo.getPullRequesterCandidates(1))?.source.members.map((m) => m.requestId),
-  ).toEqual([busy, free]);
-});
-
-it("reopens a frozen mixed raid and regroups the busy member past another leader's follow-up", async () => {
-  const requestId = (await book("take")).request.id;
-  await book("other-mode", "customs", "pvp");
-  await book("free", "customs", "pvp", "free");
-  await db.exec("UPDATE raid_groups SET automatic_fill=0 WHERE id=2");
-  await book("follow-up", "customs", "pvp", "another");
-  await db.exec(
-    "UPDATE raid_groups SET leader_discord_user_id='other-staff',leader_type=1 WHERE id=3",
-  );
-  expect(
-    await repo.changeAssignment({
-      requestId,
-      actor: "staff",
-      streamer: true,
-      revision: 0,
-      now,
-      recipientLimit: 4,
-      action: "take",
-    }),
-  ).toBe(true);
-  const reviewed = await repo.reviewRaid({ groupId: 2, changedAt: new Date(now) });
-  expect(reviewed.members.map((m) => m.requestId)).toEqual([3]);
-  expect((await repo.getRaid(4))?.members.map((m) => m.requestId)).toEqual([2]);
-});
-
-it("postpones a raid and restores its members' other eligible bookings", async () => {
-  await book("one");
-  await book("sibling", "customs", "pvp");
-  const group = { groupId: 1, changedAt: new Date(now) };
-  await repo.reviewRaid(group);
-  await repo.setRaidStaffMessage(1, "review", group.changedAt);
-  await repo.startRaid({
-    ...group,
-    leaderDiscordUserId: "staff",
-    leaderType: "streamer",
-    requestTwitchCall: true,
-    canOverrideReservedLeader: true,
-  });
-  await repo.postponeRaid({ ...group, actionKey: "later" });
-  expect((await counts())[1]).toEqual([1, 1, 1, 0]);
-});
-
-it("restores only the siblings of completed members after a conventional raid", async () => {
-  await book("one");
-  await book("two", "woods", "pve", "other");
-  await book("three", "factory", "pvp");
-  const group = { groupId: 1, changedAt: new Date(now) };
-  await repo.reviewRaid(group);
-  await repo.setRaidStaffMessage(1, "review", group.changedAt);
-  expect((await counts())[1]).toEqual([1, 1, 0, 1]);
-  await repo.startRaid({
-    ...group,
-    leaderDiscordUserId: "staff",
-    leaderType: "streamer",
-    requestTwitchCall: false,
-  });
-  expect((await counts())[2]).toEqual([2, 2, 0, 2]);
-  await repo.completeRaid({ ...group, actionKey: "finished" });
-  expect(await counts()).toEqual([
-    [0, 0, 0, 0],
-    [1, 1, 1, 0],
-    [2, 0, 0, 0],
-  ]);
-  expect(await db.prepare("SELECT user_id FROM recent_activity").raw()).toEqual([["viewer"]]);
+  expect([removed, completed].filter(Boolean)).toHaveLength(1);
+  const stats = await repo.getStaffStatistics();
+  expect(stats.openRequests).toBe(0);
+  expect(stats.canceledRequests).toBe(Number(removed));
+  expect(stats.helpedRequests).toBe(Number(completed));
+  expect(stats.leaders).toHaveLength(Number(completed));
 });
