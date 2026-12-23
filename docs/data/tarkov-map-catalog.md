@@ -12,15 +12,11 @@ party capacities.
 The catalog combines day, night, level-gated, tutorial, and dark variants into one map choice. It
 keeps each source variant. Tests use these variants to find omitted locations after an update.
 
-`sherpaPartyCapacity` is the maximum party size, including the streamer or volunteer leader. Each
-supported map has a party capacity of five except Icebreaker. Icebreaker has a party capacity of
-three. The catalog stores these reviewed values directly.
-
 To update the catalog:
 
 1. Save a fresh response and calculate its SHA-256.
 2. Review added, removed, or renamed locations.
-3. Review changes to the party limits.
+3. Check preparation reminders for restricted maps.
 4. Update the source location IDs and variants.
 5. Increase the catalog version and update this record.
 6. Run `npm run verify` before release.

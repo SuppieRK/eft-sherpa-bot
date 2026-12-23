@@ -10,38 +10,32 @@ async function authoritativeStatistics() {
     `SELECT count(*) AS submittedRequests,
             coalesce(sum(state = 2), 0) AS helpedRequests,
             coalesce(sum(state IN (0, 1)), 0) AS openRequests,
-            coalesce(sum(state = 3), 0) AS canceledRequests,
-            (SELECT count(*) FROM raid_groups WHERE state = 2 AND outcome = 0)
-              AS successfulRaids
+            coalesce(sum(state = 3), 0) AS canceledRequests
      FROM help_requests`,
   ).first<{
     submittedRequests: number;
     helpedRequests: number;
     openRequests: number;
     canceledRequests: number;
-    successfulRaids: number;
   }>();
   const leaders = await env.DB.prepare(
     `SELECT raid.leader_discord_user_id AS discordUserId,
-            count(member.id) AS helpedRequests,
-            count(DISTINCT raid.id) AS successfulRaids
+            count(member.id) AS helpedRequests
      FROM raid_groups AS raid
      JOIN raid_group_members AS member ON member.group_id = raid.id AND member.state = 1
      WHERE raid.state = 2 AND raid.outcome = 0
        AND raid.leader_discord_user_id IS NOT NULL
      GROUP BY raid.leader_discord_user_id
-     ORDER BY helpedRequests DESC, successfulRaids DESC, discordUserId ASC`,
-  ).all<{ discordUserId: string; helpedRequests: number; successfulRaids: number }>();
+     ORDER BY helpedRequests DESC, discordUserId ASC`,
+  ).all<{ discordUserId: string; helpedRequests: number }>();
   return {
     submittedRequests: Number(summary?.submittedRequests ?? 0),
     helpedRequests: Number(summary?.helpedRequests ?? 0),
     openRequests: Number(summary?.openRequests ?? 0),
     canceledRequests: Number(summary?.canceledRequests ?? 0),
-    successfulRaids: Number(summary?.successfulRaids ?? 0),
     leaders: leaders.results.slice(0, 10).map((leader) => ({
       discordUserId: leader.discordUserId,
       helpedRequests: Number(leader.helpedRequests),
-      successfulRaids: Number(leader.successfulRaids),
     })),
     omittedLeaderCount: Math.max(0, leaders.results.length - 10),
   };
@@ -140,7 +134,6 @@ describe("staff statistics repository", () => {
       helpedRequests: 0,
       openRequests: 0,
       canceledRequests: 0,
-      successfulRaids: 0,
       leaders: [],
       omittedLeaderCount: 0,
     });
@@ -181,8 +174,7 @@ describe("staff statistics repository", () => {
       helpedRequests: 2,
       openRequests: 2,
       canceledRequests: 1,
-      successfulRaids: 3,
-      leaders: [{ discordUserId: "leader-a", helpedRequests: 2, successfulRaids: 1 }],
+      leaders: [{ discordUserId: "leader-a", helpedRequests: 2 }],
       omittedLeaderCount: 0,
     });
   });

@@ -117,7 +117,6 @@ describe("Twitch private-pilot commands", () => {
           inGameName: "PMC",
           mapId: map.id,
           objective: "Task",
-          recipientLimit: 4,
           observedAt: new Date(),
         });
       }
@@ -133,7 +132,7 @@ describe("Twitch private-pilot commands", () => {
     await waitOnExecutionContext(context);
     expect(sent).toHaveLength(1);
     expect(sent[0]?.length).toBeLessThanOrEqual(500);
-    expect(sent[0]).toContain("1st in the PvE queue");
+    expect(sent[0]).toContain("Open request:");
     expect(sent[0]).toMatch(/\d+ more/);
   });
 
@@ -255,10 +254,10 @@ describe("Twitch private-pilot commands", () => {
     expect(
       await env.DB.prepare(
         `SELECT request.game_mode AS gameMode, request.map_id AS mapId, request.objective,
-              request.state, member.state AS memberState
-       FROM help_requests AS request JOIN raid_group_members AS member ON member.request_id = request.id`,
+              request.state
+       FROM help_requests AS request`,
       ).first(),
-    ).toEqual({ gameMode, mapId: "customs", objective, state: 1, memberState: 0 });
+    ).toEqual({ gameMode, mapId: "customs", objective, state: 1 });
   });
 
   it.each(["hello", "!queue", "!request pve woods help"])(
@@ -342,10 +341,10 @@ describe("Twitch private-pilot commands", () => {
       await waitOnExecutionContext(context);
     }
     expect(twitchFetch).toHaveBeenCalledTimes(2);
-    expect(requestBody(twitchFetch.mock.calls[0]?.[1]?.body)).toContain("queued for PvE · Customs");
+    expect(requestBody(twitchFetch.mock.calls[0]?.[1]?.body)).toContain("open for PvE · Customs");
     expect(requestBody(twitchFetch.mock.calls[0]?.[1]?.body)).toContain("/link-twitch");
     expect(requestBody(twitchFetch.mock.calls[1]?.[1]?.body)).toContain(
-      "already have an open request for PvE · Customs. No new request was created. Your original goal and place are unchanged.",
+      "already have an open request for PvE · Customs. No new request was created. Your original goal is unchanged.",
     );
     expect(
       await env.DB.prepare(
@@ -372,7 +371,6 @@ describe("Twitch private-pilot commands", () => {
       gameMode: "pve",
       mapId: "woods",
       objective: "Help",
-      recipientLimit: 4,
       observedAt: new Date(),
     });
     const input = {
@@ -383,13 +381,12 @@ describe("Twitch private-pilot commands", () => {
       changedAt: new Date(),
     };
     expect((await repo.completeMissingInGameNameAndGet(input)).outcome).toBe("updated");
-    expect((await repo.getRaid(1))?.members[0]?.inGameName).toBe("Actual PMC");
     expect(
       (await repo.completeMissingInGameNameAndGet({ ...input, inGameName: "Other" })).outcome,
     ).toBe("stale");
   });
 
-  it("uses the saved EFT name for Twitch bookings and raid details", async () => {
+  it("uses the saved EFT name for Twitch bookings", async () => {
     const repo = new D1MvpRepository(env.DB);
     await repo.upsertUserMapping({
       twitchLogin: "viewer",
@@ -408,7 +405,6 @@ describe("Twitch private-pilot commands", () => {
     expect(
       await env.DB.prepare("SELECT in_game_name FROM help_requests").first("in_game_name"),
     ).toBe("Real PMC");
-    expect((await repo.getRaid(1))?.members[0]?.inGameName).toBe("Real PMC");
   });
 
   it.each([false, true])(
@@ -426,7 +422,6 @@ describe("Twitch private-pilot commands", () => {
         objective: "private goal",
         inGameName: "PMC",
         observedAt: new Date(),
-        recipientLimit: 4,
       });
       if (relinked) {
         await env.DB.exec("UPDATE user_mappings SET discord_user_id='other'");
@@ -470,8 +465,8 @@ describe("Twitch private-pilot commands", () => {
     }
     const reply = requestBody(twitchFetch.mock.calls[1]?.[1]?.body);
     expect(reply).toContain("Woods");
-    expect(reply).toContain("1st in the PvE queue");
-    expect(reply).toContain("no raids ahead");
+    expect(reply).toContain("Open request:");
+    expect(reply).not.toContain("ahead");
     expect(reply).not.toContain("C1");
   });
 
@@ -515,7 +510,7 @@ describe("Twitch private-pilot commands", () => {
     );
     await waitOnExecutionContext(duplicateContext);
 
-    expect(requestBody(twitchFetch.mock.calls[1]?.[1]?.body)).toContain("1st in the PvE queue");
+    expect(requestBody(twitchFetch.mock.calls[1]?.[1]?.body)).toContain("Open request:");
     expect(requestBody(twitchFetch.mock.calls[2]?.[1]?.body)).toContain(
       "already have an open request for PvE · Customs",
     );
@@ -542,7 +537,6 @@ describe("Twitch private-pilot commands", () => {
         objective: "Old goal",
         inGameName: "Old PMC",
         observedAt: new Date(1000),
-        recipientLimit: 4,
       });
       await env.DB.exec("UPDATE user_mappings SET twitch_link_verified_at=1000");
       await env.DB.exec(
@@ -576,9 +570,6 @@ describe("Twitch private-pilot commands", () => {
         twitchUserId: "twitch-viewer",
         twitchIdentityObserved: true,
       });
-      expect((await repo.getRaid(1))?.members.map((m) => m.twitchLogin)).toEqual(
-        command === "!queue" ? ["renamed"] : ["renamed", "viewer"],
-      );
       expect(
         calls.mock.calls.find(
           ([url]) => typeof url === "string" && url.endsWith("/messages/old"),
@@ -599,7 +590,6 @@ describe("Twitch private-pilot commands", () => {
       objective: "Keep",
       inGameName: "Manual PMC",
       observedAt: new Date(1000),
-      recipientLimit: 4,
     });
     await repo.observeTwitchIdentity({
       twitchLogin: "viewer",
@@ -645,11 +635,6 @@ describe("Twitch private-pilot commands", () => {
         "SELECT open_count,available_count,version>rendered FROM activity_board_messages WHERE game_mode=1",
       ).raw(),
     ).toEqual([[1, 1, 1]]);
-    expect((await repo.getRaid(1))?.members[0]).toMatchObject({
-      twitchLogin: "Retired account",
-      discordUserId: "manual-discord",
-      skipTwitchCall: true,
-    });
   });
 
   it("replies without displacing a third owner when the former login is occupied", async () => {
@@ -709,7 +694,6 @@ describe("Twitch private-pilot commands", () => {
         mapId: "woods",
         objective: "Delayed",
         observedAt: new Date(2000),
-        recipientLimit: 4,
       }),
     ).rejects.toThrow("identity_changed");
     expect(
@@ -735,7 +719,6 @@ describe("Twitch private-pilot commands", () => {
       mapId: "customs",
       objective: "Old goal",
       observedAt: new Date(Date.now() - 10000),
-      recipientLimit: 4,
     });
     vi.spyOn(globalThis, "fetch").mockImplementation((url) =>
       Promise.resolve(
@@ -775,13 +758,9 @@ describe("Twitch private-pilot commands", () => {
         mapId: "woods",
         objective: "Delayed",
         observedAt: new Date(1000),
-        recipientLimit: 4,
       }),
     ).rejects.toMatchObject({ name: "StableTwitchIdentityConflictError" });
     expect(await counts()).toEqual([[2, 1]]);
-    const members = (await repo.getRaid(1))?.members;
-    expect(members?.[0]).toMatchObject({ skipTwitchCall: true, twitchLogin: "Retired account" });
-    expect(members?.[1]?.twitchLogin).toBe("viewer");
     const directory = await repo.getUserDirectoryPage({ direction: "first" });
     const former = directory.entries.find((entry) => entry.twitchUserId === "former");
     expect(await repo.findUserMappingByTwitchLogin(former?.twitchLogin ?? "")).toEqual(former);
@@ -812,7 +791,7 @@ describe("Twitch private-pilot commands", () => {
     ).resolves.toEqual({ twitchUserId: "old-twitch-id" });
   });
 
-  it("recovers a duplicate request that committed before materialization", async () => {
+  it("keeps a legacy waiting request open on duplicate delivery", async () => {
     const requestId = await seedLegacyWaitingRequest({
       deliveryId: "recover-waiting",
       twitchUserId: "twitch-viewer",
@@ -833,10 +812,10 @@ describe("Twitch private-pilot commands", () => {
 
     await expect(
       env.DB.prepare(`SELECT state FROM help_requests WHERE id = ?`).bind(requestId).first(),
-    ).resolves.toEqual({ state: 1 });
+    ).resolves.toEqual({ state: 0 });
     await expect(
       env.DB.prepare(`SELECT count(*) AS count FROM raid_group_members`).first(),
-    ).resolves.toEqual({ count: 1 });
+    ).resolves.toEqual({ count: 0 });
   });
 
   it("does not materialize unrelated waiting work for an already planned duplicate", async () => {
@@ -850,7 +829,6 @@ describe("Twitch private-pilot commands", () => {
       inGameName: "viewer",
       mapId: "customs",
       objective: "Pocket watch",
-      recipientLimit: 3,
       observedAt: new Date("2096-08-15T20:00:00.000Z"),
     });
     const unrelatedRequestId = await seedLegacyWaitingRequest({
@@ -963,26 +941,26 @@ describe("Twitch private-pilot commands", () => {
 
     expect(responses.map(({ status }) => status)).toEqual(Array.from({ length: 10 }, () => 204));
     expect(outbound.filter((url) => url.includes("api.twitch.tv"))).toHaveLength(1);
-    expect(outbound.filter((url) => url.includes("discord.test"))).toHaveLength(2);
+    expect(outbound.filter((url) => url.includes("discord.test"))).toHaveLength(1);
     expect(outbound.filter((url) => url.endsWith("/pve-activity"))).toHaveLength(1);
-    expect(outbound.filter((url) => url.endsWith("/canonical-board"))).toHaveLength(1);
+    expect(outbound.filter((url) => url.endsWith("/canonical-board"))).toHaveLength(0);
     await expect(
       env.DB.prepare(`SELECT count(*) AS count FROM help_requests`).first(),
     ).resolves.toEqual({ count: 1 });
     await expect(
       env.DB.prepare(`SELECT count(*) AS count FROM raid_group_members`).first(),
-    ).resolves.toEqual({ count: 1 });
+    ).resolves.toEqual({ count: 0 });
     await expect(
       env.DB.prepare(`SELECT reply_attempts AS attempts FROM event_receipts`).first(),
     ).resolves.toEqual({ attempts: 1 });
   });
 
   it.each([
-    { mapId: "customs", requesterCount: 12, requesterCapacity: 4 },
-    { mapId: "icebreaker", requesterCount: 6, requesterCapacity: 2 },
+    { mapId: "customs", requesterCount: 12 },
+    { mapId: "icebreaker", requesterCount: 6 },
   ])(
-    "groups $requesterCount concurrent $mapId requesters without empty or over-capacity raids",
-    async ({ mapId, requesterCount, requesterCapacity }) => {
+    "saves $requesterCount concurrent $mapId requests without grouping",
+    async ({ mapId, requesterCount }) => {
       vi.spyOn(globalThis, "fetch").mockResolvedValue(
         Response.json({ data: [{ message_id: "sent-message", is_sent: true }] }),
       );
@@ -1009,17 +987,7 @@ describe("Twitch private-pilot commands", () => {
       ).resolves.toEqual({ count: requesterCount });
       await expect(
         env.DB.prepare(`SELECT count(*) AS count FROM raid_group_members WHERE state = 0`).first(),
-      ).resolves.toEqual({ count: requesterCount });
-      const raids = await env.DB.prepare(
-        `SELECT current_member_count AS memberCount, requester_capacity AS capacity
-         FROM raid_groups ORDER BY sort_key`,
-      ).all<{ memberCount: number; capacity: number }>();
-      expect(raids.results).toEqual(
-        Array.from({ length: requesterCount / requesterCapacity }, () => ({
-          memberCount: requesterCapacity,
-          capacity: requesterCapacity,
-        })),
-      );
+      ).resolves.toEqual({ count: 0 });
     },
   );
 
@@ -1046,7 +1014,7 @@ describe("Twitch private-pilot commands", () => {
     ).resolves.toEqual({ count: 1 });
     await expect(
       env.DB.prepare(`SELECT count(*) AS count FROM raid_group_members WHERE state = 0`).first(),
-    ).resolves.toEqual({ count: 1 });
+    ).resolves.toEqual({ count: 0 });
     expect(twitchFetch).toHaveBeenCalledTimes(6);
   });
 

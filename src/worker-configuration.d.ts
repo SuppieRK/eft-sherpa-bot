@@ -15,7 +15,6 @@ interface __BaseEnv_Env {
   DISCORD_STAFF_CHANNEL_ID: "200000000000004";
   DISCORD_VOLUNTEER_ROLE_ID: "200000000000005";
   DISCORD_STREAMER_USER_ID: "200000000000006";
-  RECIPIENT_LIMIT: "4";
   DISCORD_API_BASE_URL: "https://discord.com/api/v10";
   TWITCH_API_BASE_URL: "https://api.twitch.tv/helix";
   TWITCH_AUTH_BASE_URL: "https://id.twitch.tv/oauth2";
@@ -47,7 +46,6 @@ declare namespace NodeJS {
         | "DISCORD_STAFF_CHANNEL_ID"
         | "DISCORD_VOLUNTEER_ROLE_ID"
         | "DISCORD_STREAMER_USER_ID"
-        | "RECIPIENT_LIMIT"
         | "DISCORD_API_BASE_URL"
         | "TWITCH_API_BASE_URL"
         | "TWITCH_AUTH_BASE_URL"

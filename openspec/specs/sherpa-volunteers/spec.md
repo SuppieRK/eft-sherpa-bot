@@ -1,5 +1,12 @@
 # Sherpa Volunteers Specification
 
+## Individual requests (issue #67)
+
+Sherpas select Take on an individual request. Only its owner and the streamer can manage it. Ping includes the mode, map and preparation reminder.
+
+This rule replaces all earlier requirements below for group raids, board controls and queue positions. Unrelated requirements still apply.
+
+
 ## Purpose
 
 Define Discord role authorization and independent volunteer raid leadership.

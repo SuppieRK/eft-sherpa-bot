@@ -1,5 +1,7 @@
 # Recover a deployment
 
+**Warning** After **Release old raid memberships**, use a forward fix. An older Worker can create groups again. It cannot restore released memberships. If the step fails, check the deployed revision and the authenticated Worker endpoint. Run the deployment again after you correct the cause. The release operation is atomic and skips installations with no unfinished groups or waiting requests.
+
 ## Restore Worker code
 
 Use this procedure when a new Worker version fails but D1 remains healthy.

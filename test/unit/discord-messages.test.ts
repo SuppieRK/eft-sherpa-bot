@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { BOARD_DRAIN_LEASE_MS } from "../../src/infrastructure/cloudflare/d1-mvp-repository";
+import { ACTIVITY_LEASE_MS } from "../../src/infrastructure/discord/activity-board";
 import type { CloudflareEnvironment } from "../../src/infrastructure/cloudflare/environment";
 import {
   createDiscordMessage,
@@ -25,6 +25,6 @@ describe("Discord REST requests", () => {
 
     expect(requestSignal).toBeInstanceOf(AbortSignal);
     expect(requestSignal?.aborted).toBe(false);
-    expect(DISCORD_REQUEST_TIMEOUT_MS).toBeLessThan(BOARD_DRAIN_LEASE_MS);
+    expect(DISCORD_REQUEST_TIMEOUT_MS).toBeLessThan(ACTIVITY_LEASE_MS);
   });
 });

@@ -157,4 +157,5 @@ export function parseTwitchChatMessageEvent(payload: unknown): TwitchChatMessage
 export function parseEventSubChallenge(payload: unknown): string | undefined {
   return isRecord(payload) ? requiredString(payload, "challenge") : undefined;
 }
+
 import { createLastValueAsyncCache, sharedTextEncoder } from "../crypto-key-cache";

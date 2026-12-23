@@ -41,33 +41,23 @@ Use only maintainer-owned test accounts and the disposable test D1 database.
 1. Run `/request` in Discord for PvP Seasonal, PvP, and PvE.
 2. Confirm that Discord requires the mode selector.
 3. Run `/queue` in Discord.
-4. Confirm that the response shows the mode and mode position.
+4. Confirm that the response shows the open modes, maps and any assigned sherpa.
 5. Run `/link-twitch` in Discord.
 6. Run `!request seasonal [map] [goal]` in Twitch.
 7. Run `!request pvp [map] [goal]` in Twitch.
 8. Run `!request pve [map] [goal]` in Twitch.
 9. Run `!queue` in Twitch.
-10. Run `/board` in the Discord staff channel.
-11. Confirm that each non-empty mode has a visible raid.
-12. Select **Review a raid** for one streamer-led raid.
-13. Confirm that the raid stays planned, no leader is assigned, and no requester receives a call.
-14. Run `/stats` as the streamer and as a volunteer sherpa. Confirm that each response is visible only to its caller.
-15. Run `/users` as the streamer and as a volunteer sherpa. Test the first, middle, and last pages.
-16. Add a missing Escape from Tarkov name. Test a confirmed streamer reset and use `/link-twitch` to connect both accounts again.
-17. Run `/stats` and `/users` as a user without a staff role. Confirm that the bot does not show statistics or user details.
-18. Select **Call and start raid**.
-19. Confirm that the caller becomes the leader.
-20. Confirm that the Discord call shows the mode and map.
-21. Confirm that the Twitch call shows the mode and map.
-22. Record one raid result.
-23. Confirm that the raid state changes correctly.
-24. Change a test Twitch login while you keep the same Twitch user ID.
-25. Run `!queue` and confirm that the existing request remains visible.
-26. Send the exact same Twitch delivery twice and confirm that the bot sends one reply.
-27. Refresh the board after several quick test requests. Confirm that the final board contains the newest queue state.
+10. Run `/stats` as the streamer and as a volunteer sherpa. Confirm that each response is visible only to its caller.
+11. Run `/users` as the streamer and as a volunteer sherpa. Test the first, middle, and last pages.
+12. Add a missing Escape from Tarkov name. Test a confirmed streamer reset and use `/link-twitch` to connect both accounts again.
+13. Run `/stats` and `/users` as a user without a staff role. Confirm that the bot does not show statistics or user details.
+14. Change a test Twitch login while you keep the same Twitch user ID.
+15. Run `!queue` and confirm that the existing request remains visible.
+16. Send the exact same Twitch delivery twice and confirm that the bot sends one reply.
+17. Check that Discord removed `/board`. Confirm that old buttons cannot change a request.
 
 Do not publish the release if one step fails.
 
 ## Verify the activity board
 
-Use test accounts and a private staff channel. Verify both redirects from `/request`. Submit a booking, then run `/activity` as a volunteer. Check all three mode messages. Check that the first button for each map is next to the requester below the heading. Check both page directions with eleven visible requests. Select **Take** and check both queue replies. Check that other requests from this viewer disappear from all three lists. Check **Ping**, **Release**, and a confirmed **Complete**. Check cancellation with a separate request in the request channel. Verify that a requester cannot open the staff list. Confirm that Discord chat and Twitch chat each renew activity after the next check.
+Use test accounts and a private staff channel. Verify both redirects from `/request`. Submit a booking, then run `/activity` as a volunteer. Check all three mode messages. Check that the first button for each map is next to the requester below the heading. Check both page directions with eleven visible requests. Select **Take** and check both queue replies. Check that other requests from this viewer disappear from all three lists. Check **Ping** on a map with a preparation reminder, **Release**, and a confirmed **Complete**. Check cancellation with a separate request in the request channel. Verify that a requester cannot open the staff list. Confirm that Discord chat and Twitch chat each renew activity after the next check.

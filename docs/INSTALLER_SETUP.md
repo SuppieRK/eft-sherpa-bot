@@ -144,7 +144,6 @@ Enable Discord Developer Mode before you copy a server, channel, role, or user I
 | Name | GitHub type | Enter this value | Get it here | Format/check |
 |---|---|---|---|---|
 | `COMMUNITY_ID` | `Variable` | `butcoffee` | Use this exact fixed value | Lowercase text |
-| `RECIPIENT_LIMIT` | `Variable` | `4` | Use this exact fixed value | Positive integer; the raid leader uses a separate seat |
 
 The legacy word `SPIKE` remains in one secret name. It does not enable a spike command.
 
@@ -160,7 +159,11 @@ Use [Streamer setup](STREAMER_SETUP.md) to run the configuration check and deplo
 2. Apply the pending migrations in order before you deploy the new Worker. Migration 0017 counts every open request by mode. It stops if the totals do not match. Migration 0018 replaces the page index, adds an index for raids without a leader and adds a view for all open requests. Migration 0019 indexes login history and updates activity times on assigned rows. It excludes retired accounts without a Discord contact from the ready count. It keeps the limit of one open request per login, mode and map. If a migration fails, stop the deployment and check the migration history.
 3. Check that the request, raid and account counts did not change. Check that the sum of `activity_board_messages.open_count` equals the number of requests in state 0 or 1. Run `PRAGMA foreign_key_check`. It must return no rows.
 4. Deploy the same revision and register the Discord commands again. Check `/activity` and `/requests` in the staff channel. No new setting is necessary. A previous activity time can be unavailable if the old Worker deleted it.
-5. Before any login is retired, you can return to the 0018 Worker and keep the new indexes. After a retirement, use a forward fix. Older Workers can send calls to retired names. The 0017 Worker hides reserved requests. If you must return to 0016, pause writes and use the saved pre-0017 bookmark with the matching Worker and command list. Check the counts again before you resume service.
+## Release old group bookings
+
+**Warning** Save a D1 recovery bookmark and the deployed revision first. Do not return to a Worker that creates groups after the release.
+
+The normal workflow runs **Release old raid memberships** after Worker readiness. No new migration, setting or secret is necessary. For a manual deployment, run `node scripts/deployment/retire-raid-board.mjs` with the same `WORKER_BASE_URL` and `SPIKE_DIAGNOSTICS_TOKEN` after the new Worker is ready. Register commands again. Check that the open request count, individual assignments and helped totals match the values before deployment. Check all three activity messages after the next sweep. See [Recovery](RECOVERY.md) if the step fails.
 
 ## Account links and staff activity
 
@@ -182,5 +185,3 @@ Migration 0016 extends the activity window to 60 minutes. It checks the latest 1
 For a manual upgrade, set `triggers.crons` to `["* * * * *"]` in your local Wrangler configuration. After deployment, check that the Worker has one trigger that runs every minute.
 
 Every minute the Worker discovers text, announcement, voice and stage channels and accessible active threads. It checks up to 18 channels per run and rotates through larger lists. It reads up to 100 recent messages per channel. It can miss older messages in busy channels. It stores only the latest activity time and source ID for open requesters. Messages from bots and webhooks do not count.
-
-**Warning** An older Worker cannot manage individual assignments. Before rollback, pause new bookings, release each assignment, and stop the activity trigger. Restore the previous Worker and command list together. Keep the additive schema. A database restore can remove later bookings.

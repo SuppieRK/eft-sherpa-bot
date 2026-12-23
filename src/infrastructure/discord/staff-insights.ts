@@ -105,11 +105,10 @@ export function renderStaffStatistics(statistics: StaffStatistics): StaffInsight
     `- Helped: ${statistics.helpedRequests}`,
     `- Open: ${statistics.openRequests}`,
     `- Canceled: ${statistics.canceledRequests}`,
-    `- Successful raids: ${statistics.successfulRaids}`,
   ].join("\n");
   const leaders = statistics.leaders.map(
     (leader, index) =>
-      `${index + 1}. <@${leader.discordUserId}> — ${leader.helpedRequests} requests (${leader.successfulRaids} raids)`,
+      `${index + 1}. <@${leader.discordUserId}> — ${leader.helpedRequests} requests`,
   );
   if (statistics.omittedLeaderCount > 0) {
     leaders.push(`- ${statistics.omittedLeaderCount} more leaders`);
@@ -119,8 +118,8 @@ export function renderStaffStatistics(statistics: StaffStatistics): StaffInsight
       {
         title: "All-time sherpa statistics",
         fields: [
-          { name: "Requests and raids", value: totals },
-          { name: "Leaders", value: leaders.join("\n") || "No helped raids yet." },
+          { name: "Requests", value: totals },
+          { name: "Leaders", value: leaders.join("\n") || "No requests completed yet." },
         ],
       },
     ],

@@ -1,5 +1,12 @@
 # Fixed MVP Configuration Specification
 
+## Individual requests (issue #67)
+
+Remove `RECIPIENT_LIMIT` and map party sizes from the configuration contract. Keep a fixed maximum of four individual assignments per sherpa across modes.
+
+This rule replaces all earlier requirements below for group raids, board controls and queue positions. Unrelated requirements still apply.
+
+
 ## Purpose
 
 Define the committed community policy, bounded operations, and local performance-evidence contract.

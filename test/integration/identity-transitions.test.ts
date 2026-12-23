@@ -25,7 +25,6 @@ async function seedIdentity(targetDetails: boolean) {
     gameMode: "pve",
     mapId: "customs",
     objective: "Existing task",
-    recipientLimit: 4,
     observedAt: originalTime,
   });
   await env.DB.prepare(`INSERT INTO user_mappings
@@ -64,7 +63,6 @@ function observe(
     gameMode: "pve",
     mapId: "woods",
     objective: "New task",
-    recipientLimit: 4,
     observedAt: time,
   });
 }
@@ -152,7 +150,6 @@ it("merges identity without duplicating an already active mode and map", async (
     gameMode: "pve",
     mapId: "customs",
     objective: "Existing task",
-    recipientLimit: 4,
     observedAt,
   });
   expect(result.outcome).toBe("already_active");
@@ -165,13 +162,13 @@ it("merges identity without duplicating an already active mode and map", async (
   });
   await expect(
     env.DB.prepare("SELECT count(*) AS count FROM raid_group_members WHERE state = 0").first(),
-  ).resolves.toEqual({ count: 1 });
+  ).resolves.toEqual({ count: 0 });
 });
 
-it("rolls back the identity merge when request assignment fails", async () => {
+it("rolls back the identity merge when request storage fails", async () => {
   const { repository } = await seedIdentity(false);
   const before = await env.DB.prepare("SELECT * FROM user_mappings ORDER BY twitch_login").all();
-  await env.DB.prepare(`CREATE TRIGGER test_identity_assignment_failure BEFORE INSERT ON raid_group_members
+  await env.DB.prepare(`CREATE TRIGGER test_identity_assignment_failure BEFORE INSERT ON help_requests
     BEGIN SELECT RAISE(ABORT, 'test assignment failure'); END`).run();
   try {
     await expect(observe(repository, "request")).rejects.toThrow("test assignment failure");

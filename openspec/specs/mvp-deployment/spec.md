@@ -1,5 +1,12 @@
 # MVP Deployment Specification
 
+## Individual requests (issue #67)
+
+After Worker readiness, release old memberships with one authenticated application operation. Do not add a migration. Retry safely after failure. Remove legacy repair and board retries. Preserve receipt maintenance and activity leases. Benchmark retained operations against their existing limits.
+
+This rule replaces all earlier requirements below for group raids, board controls and queue positions. Unrelated requirements still apply.
+
+
 ## Purpose
 
 Define the private Worker deployment, pilot acceptance gate, operator setup, rollback, and quality controls.

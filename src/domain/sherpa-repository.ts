@@ -1,4 +1,4 @@
-export type RequestState = "waiting" | "planned" | "completed" | "canceled";
+export type RequestState = "open" | "completed" | "canceled";
 type Platform = "discord" | "twitch";
 
 interface HelpRequestRecord {
@@ -21,7 +21,6 @@ export interface CreateHelpRequest {
   mapId: string;
   objective: string;
   notes?: string;
-  recipientLimit: number;
   observedAt: Date;
   canReplaceDiscordLink?: boolean;
   verifiedTwitchId?: string;
@@ -36,7 +35,6 @@ export type CreateHelpRequestOutcome =
       request: HelpRequestRecord;
       createdAt: number;
       unverifiedDiscordBooking?: boolean;
-      protectedPlan: boolean;
     };
 
 export interface UserMapping {

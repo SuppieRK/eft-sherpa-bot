@@ -109,7 +109,7 @@ export function createDiscordMessage(
   });
 }
 
-export function updateDiscordMessage(
+function updateDiscordMessage(
   environment: CloudflareEnvironment,
   channelId: string,
   messageId: string,

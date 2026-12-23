@@ -6,7 +6,6 @@ import {
 import { formatModeMap, parseGameMode } from "./domain/game-mode";
 import { resolveTarkovMap } from "./domain/maps/catalog";
 import { DiscordIdentityConflictError, isTwitchIdentityConflict } from "./domain/sherpa-repository";
-import { isStaffBoardMember } from "./domain/staff-board";
 import { twitchName } from "./domain/user-identity";
 import { recordActivity, sweepActivity } from "./infrastructure/cloudflare/activity";
 import {
@@ -16,6 +15,7 @@ import {
 import { logDiagnostic } from "./infrastructure/cloudflare/diagnostics";
 import type { CloudflareEnvironment } from "./infrastructure/cloudflare/environment";
 import { requireEnvironmentValue } from "./infrastructure/cloudflare/environment";
+import { retireRaidBoard } from "./infrastructure/cloudflare/retire-raid-board";
 import {
   observeWorkerRequest,
   type TrackedExecutionContext,
@@ -53,7 +53,6 @@ import {
   discordReceipt,
   executeDiscordMutation,
 } from "./infrastructure/discord/mutation-lifecycle";
-import { synchronizeCanonicalBoard } from "./infrastructure/discord/raid-messages";
 import {
   buildDiscordRequestModal,
   buildDiscordRequestReply,
@@ -64,15 +63,6 @@ import {
   validateDiscordRequestModal,
 } from "./infrastructure/discord/request-form";
 import { reviewRequests } from "./infrastructure/discord/request-management";
-import {
-  DISCORD_STAFF_BOARD_COMMAND,
-  parseRaidMessageAction,
-  parseStaffBoardAction,
-} from "./infrastructure/discord/staff-board";
-import {
-  handleDiscordStaffBoardComponent,
-  openDiscordStaffBoard,
-} from "./infrastructure/discord/staff-board-handler";
 import {
   buildEftNameModal,
   DISCORD_STAFF_STATS_COMMAND,
@@ -135,7 +125,7 @@ function hasStaffAccess(
 ): boolean {
   return (
     interaction.channelId === communityConfig.discord.staffChannelId &&
-    isStaffBoardMember({
+    isStaffMember({
       discordUserId: interaction.discordUserId,
       discordRoleIds: interaction.discordRoleIds,
       streamerDiscordUserId: communityConfig.discord.streamerUserId,
@@ -240,9 +230,6 @@ async function handleDiscordApplicationCommand(
     interaction.commandName === DISCORD_STAFF_USERS_COMMAND
   ) {
     return handleStaffInsightsCommand(interaction, dependencies);
-  }
-  if (interaction.commandName === DISCORD_STAFF_BOARD_COMMAND) {
-    return openDiscordStaffBoard(interaction, dependencies);
   }
   if (interaction.commandName === "requests") {
     if (!hasStaffAccess(interaction, dependencies.communityConfig)) return staffDenied();
@@ -424,12 +411,8 @@ async function handleDiscordMessageComponent(
   if (directoryAction !== undefined) {
     return handleUserDirectoryComponent(interaction, directoryAction, dependencies);
   }
-  const isBoardControl =
-    parseStaffBoardAction(interaction.customId) !== undefined ||
-    parseRaidMessageAction(interaction.customId) !== undefined;
-  if (isBoardControl) {
-    return handleDiscordStaffBoardComponent(interaction, dependencies);
-  }
+  if (/^(board|raid):/.test(interaction.customId))
+    return discordEphemeralMessage("The raid board was retired. Use /activity.");
   if (interaction.customId.startsWith("users:")) {
     return discordEphemeralMessage("Open `/users` again and use a current control.");
   }
@@ -504,24 +487,12 @@ async function handleDiscordRequestModal(
     mapId: validation.value.mapId,
     objective: validation.value.objective,
     ...(validation.value.notes === undefined ? {} : { notes: validation.value.notes }),
-    recipientLimit: communityConfig.policies.recipientLimit,
     observedAt: changedAt,
   });
   if (created.queueChanged || created.outcome === "already_active") {
     context.waitUntilTask("discord.activity", (background) =>
       publishActivity(background, communityConfig),
     );
-  }
-  if (created.queueChanged) {
-    context.waitUntilTask("discord.board_drain", async (backgroundEnvironment) => {
-      await synchronizeCanonicalBoard({
-        environment: backgroundEnvironment,
-        communityConfig,
-        changedAt,
-        createIfMissing: false,
-        context,
-      });
-    });
   }
   const mapName = resolveTarkovMap(validation.value.mapId)?.name ?? validation.value.mapId;
   return discordEphemeralMessage(
@@ -537,6 +508,8 @@ async function handleDiscordModalSubmit(
   if (userAction?.action === "add_eft") {
     return handleUserDirectoryEftModal(interaction, userAction, dependencies);
   }
+  if (/^(board|raid):/.test(interaction.customId))
+    return discordEphemeralMessage("The raid board was retired. Use /activity.");
   if (interaction.customId.startsWith("users:")) {
     return discordEphemeralMessage("Open `/users` again and use a current control.");
   }
@@ -602,8 +575,7 @@ async function buildTwitchPublicReply(
   deliveryId: string,
   observedAt: Date,
   repository: D1MvpRepository,
-  communityConfig: CommunityConfig,
-): Promise<{ replyText: string; boardChanged: boolean }> {
+): Promise<{ replyText: string; activityChanged: boolean }> {
   if (command.name === "request") {
     const result = await repository.createRequest({
       sourcePlatform: "twitch",
@@ -613,7 +585,6 @@ async function buildTwitchPublicReply(
       gameMode: command.gameMode,
       mapId: command.map.id,
       objective: command.goal,
-      recipientLimit: communityConfig.policies.recipientLimit,
       observedAt,
     });
     const raidName = formatModeMap(command.gameMode, command.map.name);
@@ -621,17 +592,17 @@ async function buildTwitchPublicReply(
       return {
         replyText:
           "No new request was created. Use /link-twitch on the original Discord account. If you already linked another account, ask the streamer for help.",
-        boardChanged: false,
+        activityChanged: false,
       };
     return {
       replyText:
         (result.outcome === "already_active"
-          ? `You already have an open request for ${raidName}. No new request was created. Your original goal and place are unchanged. Use !queue to check it.`
-          : `You are queued for ${raidName}. Use !queue to check it.`) +
+          ? `You already have an open request for ${raidName}. No new request was created. Your original goal is unchanged. Use !queue to check it.`
+          : `Your request is open for ${raidName}. Use !queue to check it.`) +
         (result.request.needsDiscordLink
           ? " Use /link-twitch in Discord so sherpas can reach you."
           : ""),
-      boardChanged: result.queueChanged,
+      activityChanged: result.queueChanged,
     };
   }
   await repository.observeTwitchIdentity({
@@ -644,7 +615,7 @@ async function buildTwitchPublicReply(
       await repository.getQueueFacts({ platform: "twitch", userId: twitchUserId }),
       "twitch",
     ),
-    boardChanged: false,
+    activityChanged: false,
   };
 }
 
@@ -810,9 +781,8 @@ async function buildClaimedTwitchCommandResult(input: {
   deliveryId: string;
   observedAt: Date;
   repository: D1MvpRepository;
-  communityConfig: CommunityConfig;
   claimToken: string;
-}): Promise<{ replyText: string; boardChanged: boolean }> {
+}): Promise<{ replyText: string; activityChanged: boolean }> {
   try {
     return await buildTwitchPublicReply(
       input.command,
@@ -821,14 +791,13 @@ async function buildClaimedTwitchCommandResult(input: {
       input.deliveryId,
       input.observedAt,
       input.repository,
-      input.communityConfig,
     );
   } catch (error) {
     if (isTwitchIdentityConflict(error)) {
       return {
         replyText:
           "I could not verify that Twitch login. Your accounts were kept separate. Ask the streamer to check the conflicting profiles.",
-        boardChanged: false,
+        activityChanged: false,
       };
     }
     await input.repository.releaseTwitchCommand(input.deliveryId, input.claimToken);
@@ -923,10 +892,9 @@ async function handleTwitchEventSub(
     deliveryId: verification.headers.messageId,
     observedAt,
     repository,
-    communityConfig,
     claimToken: commandClaim.claimToken,
   });
-  if (!commandResult.boardChanged)
+  if (!commandResult.activityChanged)
     context.waitUntilTask("twitch.activity", ({ DB }) =>
       recordActivity(DB, 1, new Map([[event.chatterUserId, observedAt.getTime()]])),
     );
@@ -948,19 +916,10 @@ async function handleTwitchEventSub(
       delivery,
     });
   });
-  if (commandResult.boardChanged || recycledLogin) {
+  if (commandResult.activityChanged || recycledLogin) {
     context.waitUntilTask("twitch.activity_board", (background) =>
       publishActivity(background, communityConfig),
     );
-    context.waitUntilTask("twitch.board_drain", async (backgroundEnvironment) => {
-      await synchronizeCanonicalBoard({
-        environment: backgroundEnvironment,
-        communityConfig,
-        changedAt: observedAt,
-        createIfMissing: false,
-        context,
-      });
-    });
   }
   return new Response(null, { status: 204 });
 }
@@ -978,7 +937,8 @@ function hasDiagnosticsAccess(request: Request, environment: CloudflareEnvironme
   return mismatch === 0;
 }
 
-type WorkerRoute = "health" | "twitch" | "discord" | "status" | "legacy_repair";
+// DELETE_AFTER_RETIREMENT (#67) — remove the temporary retire route.
+type WorkerRoute = "health" | "twitch" | "discord" | "status" | "retire";
 
 function workerRoute(request: Request, url: URL): WorkerRoute | undefined {
   if (request.method === "GET" && url.pathname === "/health") return "health";
@@ -987,32 +947,10 @@ function workerRoute(request: Request, url: URL): WorkerRoute | undefined {
     return "discord";
   }
   if (request.method === "GET" && url.pathname === "/internal/status") return "status";
-  if (request.method === "POST" && url.pathname === "/internal/repair-unassigned-requests") {
-    return "legacy_repair";
+  if (request.method === "POST" && url.pathname === "/internal/retire-raid-board") {
+    return "retire";
   }
   return undefined;
-}
-
-async function handleLegacyRepair(
-  environment: CloudflareEnvironment,
-  communityConfig: CommunityConfig,
-  context: TrackedExecutionContext,
-): Promise<Response> {
-  const repository = new D1MvpRepository(environment.DB);
-  const result = await repository.repairLegacyUnassignedRequests({
-    recipientLimit: communityConfig.policies.recipientLimit,
-    changedAt: new Date(),
-  });
-  if (result.repaired > 0 && !result.hasMore) {
-    await synchronizeCanonicalBoard({
-      environment,
-      communityConfig,
-      changedAt: new Date(),
-      createIfMissing: false,
-      context,
-    });
-  }
-  return Response.json(result);
 }
 
 async function handleInternalStatus(
@@ -1060,8 +998,8 @@ async function handleConfiguredWorkerRequest(input: {
   if (!hasDiagnosticsAccess(input.request, input.environment)) {
     return new Response("Not found", { status: 404 });
   }
-  return input.route === "legacy_repair"
-    ? handleLegacyRepair(input.environment, input.communityConfig, input.context)
+  return input.route === "retire"
+    ? Response.json({ released: await retireRaidBoard(input.environment.DB, Date.now()) })
     : handleInternalStatus(input.environment, input.communityConfig);
 }
 
@@ -1077,18 +1015,9 @@ async function handleWorkerRequest(input: {
   if (input.request.method === "GET" && new URL(input.request.url).pathname.startsWith("/oauth/")) {
     const response = await authorize(input.request, input.environment, communityConfig);
     if (response.status === 200)
-      input.context.waitUntilTask("discord.account_link", async (environment) => {
-        await Promise.all([
-          publishActivity(environment, communityConfig),
-          synchronizeCanonicalBoard({
-            environment,
-            communityConfig,
-            context: input.context,
-            changedAt: new Date(),
-            createIfMissing: false,
-          }),
-        ]);
-      });
+      input.context.waitUntilTask("discord.account_link", (environment) =>
+        publishActivity(environment, communityConfig),
+      );
     return response;
   }
   const route = workerRoute(input.request, new URL(input.request.url));
@@ -1120,15 +1049,7 @@ export function createWorker(communityConfigOverride?: CommunityConfig) {
     ) {
       const config = communityConfigOverride ?? communityConfigFromEnvironment(environment);
       await sweepActivity(environment, scheduledTime, config.discord.guildId);
-      await Promise.all([
-        publishActivity(environment, config),
-        synchronizeCanonicalBoard({
-          environment,
-          communityConfig: config,
-          changedAt: new Date(scheduledTime),
-          createIfMissing: false,
-        }).catch(() => logDiagnostic("warn", "discord_board_retry_failed", {})),
-      ]);
+      await publishActivity(environment, config);
     },
     async fetch(
       request: Request,
@@ -1148,3 +1069,15 @@ export function createWorker(communityConfigOverride?: CommunityConfig) {
 }
 
 export default createWorker();
+
+function isStaffMember(input: {
+  discordUserId: string;
+  discordRoleIds: readonly string[];
+  streamerDiscordUserId: string;
+  volunteerRoleId: string;
+}): boolean {
+  return (
+    input.discordUserId === input.streamerDiscordUserId ||
+    input.discordRoleIds.includes(input.volunteerRoleId)
+  );
+}

@@ -29,28 +29,28 @@ An empty priority section leaves those three places unused.
 Eight ordinary raids therefore produce seven visible raids, although the board can display ten raids in total.
 Each section promotes one raid from each non-empty game mode before the remaining FIFO raids.
 The board has no navigation. The review selector contains only visible planned raids.
-Sources: [board renderer](../../src/infrastructure/discord/staff-board.ts), `renderStaffBoard`; [board specification](../../openspec/specs/raid-run-planning/spec.md), "Requirement: Split canonical board windows" and "Requirement: Manual raid review and start".
+Sources: [board renderer](https://github.com/SuppieRK/eft-sherpa-bot/blob/ea4128c8bc070b4965d907f93b76e4341ba9e0fb/src/infrastructure/discord/staff-board.ts), `renderStaffBoard`; [board specification](../../openspec/specs/raid-run-planning/spec.md), "Requirement: Split canonical board windows" and "Requirement: Manual raid review and start".
 
 Priority is a stored property of both requests and raid groups.
 Automatic grouping requires matching priority, game mode, and map.
 Whole-raid postponement transfers the raid and its current requests to priority.
 It resets the raid to planned, resets calls, and keeps the leader reservation.
 The stored open-raid order is unique within each priority value.
-Sources: [repository](../../src/infrastructure/cloudflare/d1-mvp-repository.ts), `createRequest` and `postponeRaid`; [baseline migration](../../migrations/0001_mvp_baseline.sql); [membership constraints](../../migrations/0002_add_game_modes.sql).
+Sources: [repository](https://github.com/SuppieRK/eft-sherpa-bot/blob/ea4128c8bc070b4965d907f93b76e4341ba9e0fb/src/infrastructure/cloudflare/d1-mvp-repository.ts), `createRequest` and `postponeRaid`; [baseline migration](../../migrations/0001_mvp_baseline.sql); [membership constraints](../../migrations/0002_add_game_modes.sql).
 
 `getQueueFacts` currently uses two different orders.
 It selects the caller's request by priority, then request ID.
 It counts the request position by request ID within the selected game mode.
 It counts raids ahead from the global mode-presence order of raid groups.
 Changing only a raid's `sort_key` would leave the request position and selected next request inconsistent.
-Sources: [queue query](../../src/infrastructure/cloudflare/d1-mvp-repository.ts), `getQueueFacts`; [viewer response](../../src/presentation/public-responses.ts), `renderQueueFacts`; [command specification](../../openspec/specs/cross-platform-commands/spec.md), "Requirement: Queue reports personal mode position".
+Sources: [queue query](https://github.com/SuppieRK/eft-sherpa-bot/blob/ea4128c8bc070b4965d907f93b76e4341ba9e0fb/src/infrastructure/cloudflare/d1-mvp-repository.ts), `getQueueFacts`; [viewer response](https://github.com/SuppieRK/eft-sherpa-bot/blob/ea4128c8bc070b4965d907f93b76e4341ba9e0fb/src/presentation/public-responses.ts), `renderQueueFacts`; [command specification](../../openspec/specs/cross-platform-commands/spec.md), "Requirement: Queue reports personal mode position".
 
 Attempt recording changes more than the visible label.
 Starting a raid sets attempt one. An unsuccessful result increments the count.
 The attempt limit controls whether the unsuccessful result remains available.
 The active renderer offers postponement on every attempt.
 The operation guide describes postponement on the last attempt.
-Sources: [repository](../../src/infrastructure/cloudflare/d1-mvp-repository.ts), `startRaid` and `recordRaidResult`; [active controls](../../src/infrastructure/discord/staff-board.ts), `activeRaidControls`; [operation guide](../BOT_OPERATION.md).
+Sources: [repository](https://github.com/SuppieRK/eft-sherpa-bot/blob/ea4128c8bc070b4965d907f93b76e4341ba9e0fb/src/infrastructure/cloudflare/d1-mvp-repository.ts), `startRaid` and `recordRaidResult`; [active controls](https://github.com/SuppieRK/eft-sherpa-bot/blob/ea4128c8bc070b4965d907f93b76e4341ba9e0fb/src/infrastructure/discord/staff-board.ts), `activeRaidControls`; [operation guide](../BOT_OPERATION.md).
 
 ## Approach comparison
 
@@ -102,7 +102,7 @@ Preserve the member order inside each raid.
 For raids ahead, use the same service order across modes.
 Keep the existing bounded response limits unless the product requirement changes them.
 This preserves the difference between a personal position within one mode and raids ahead across modes.
-Sources: [queue facts](../../src/domain/queue-queries.ts), [command specification](../../openspec/specs/cross-platform-commands/spec.md).
+Sources: [queue facts](https://github.com/SuppieRK/eft-sherpa-bot/blob/ea4128c8bc070b4965d907f93b76e4341ba9e0fb/src/domain/queue-queries.ts), [command specification](../../openspec/specs/cross-platform-commands/spec.md).
 
 Example: planned raids initially appear as `A, B, C`.
 After the streamer pins `C`, they appear as `C, A, B`.
@@ -116,7 +116,7 @@ Confirmed authority: only the configured streamer changes order.
 Existing staff access also includes volunteer sherpas.
 Do not assume that access to review and lead a raid also grants authority to change the streamer's order.
 Volunteers retain their existing review and raid controls, without ordering authority.
-Source: [staff access](../../src/domain/staff-board.ts), `isStaffBoardMember`.
+Source: [staff access](https://github.com/SuppieRK/eft-sherpa-bot/blob/ea4128c8bc070b4965d907f93b76e4341ba9e0fb/src/domain/staff-board.ts), `isStaffBoardMember`.
 
 ### Shared board pages
 
@@ -151,14 +151,14 @@ The accepted Twitch login limit is 25 characters. A login can contain underscore
 Markdown escaping changes 25 underscores to 50 characters.
 Each requester tag therefore needs at most 51 characters, including `@`.
 Four requester tags and three ` · ` separators need `4 × 51 + 3 × 3 = 213` characters.
-Sources: [login validation](../../src/domain/user-identity.ts), [board row and escaping](../../src/infrastructure/discord/staff-board.ts), [capacity constraints](../../migrations/0001_mvp_baseline.sql).
+Sources: [login validation](https://github.com/SuppieRK/eft-sherpa-bot/blob/ea4128c8bc070b4965d907f93b76e4341ba9e0fb/src/domain/user-identity.ts), [board row and escaping](https://github.com/SuppieRK/eft-sherpa-bot/blob/ea4128c8bc070b4965d907f93b76e4341ba9e0fb/src/infrastructure/discord/staff-board.ts), [capacity constraints](../../migrations/0001_mvp_baseline.sql).
 
 The longest current mode and map label is `PvP Seasonal · Streets of Tarkov`, with 31 characters.
 Reserve 20 digits for a global raid ordinal and 20 digits for each Discord ID.
 The raid field name needs at most 54 characters.
 The reserved-leader mention needs 40 characters.
 The detail URL needs 91 characters. Its complete Markdown link and separator need 110 characters.
-Sources: [mode labels](../../src/domain/game-mode.ts), [map labels](../../src/domain/maps/catalog.ts), [board row](../../src/infrastructure/discord/staff-board.ts), `boardRaidField`.
+Sources: [mode labels](https://github.com/SuppieRK/eft-sherpa-bot/blob/ea4128c8bc070b4965d907f93b76e4341ba9e0fb/src/domain/game-mode.ts), [map labels](https://github.com/SuppieRK/eft-sherpa-bot/blob/ea4128c8bc070b4965d907f93b76e4341ba9e0fb/src/domain/maps/catalog.ts), [board row](https://github.com/SuppieRK/eft-sherpa-bot/blob/ea4128c8bc070b4965d907f93b76e4341ba9e0fb/src/infrastructure/discord/staff-board.ts), `boardRaidField`.
 
 The field value is `Requesters: {tags}\nPlanned · Reserved leader: <@{id}>{details link}`.
 Its bound is `12 + 213 + 1 + 7 + 3 + 40 + 110 = 386` characters.
@@ -209,7 +209,7 @@ The page-one reset policy removes the need to preserve a page through data updat
 Avoid adding SQL reads or writes solely to retain that discarded state.
 Navigation must remain bounded and must not load every raid before rendering one page.
 Keep displayed numbering consistent with service order.
-Sources: [snapshot and dirty versions](../../src/infrastructure/cloudflare/d1-mvp-repository.ts), `getBoardSnapshot` and `boardDirtyStatement`; [canonical drain](../../src/infrastructure/discord/raid-messages.ts); [board synchronization specification](../../openspec/specs/raid-run-planning/spec.md).
+Sources: [snapshot and dirty versions](https://github.com/SuppieRK/eft-sherpa-bot/blob/ea4128c8bc070b4965d907f93b76e4341ba9e0fb/src/infrastructure/cloudflare/d1-mvp-repository.ts), `getBoardSnapshot` and `boardDirtyStatement`; [canonical drain](https://github.com/SuppieRK/eft-sherpa-bot/blob/ea4128c8bc070b4965d907f93b76e4341ba9e0fb/src/infrastructure/discord/raid-messages.ts); [board synchronization specification](../../openspec/specs/raid-run-planning/spec.md).
 
 One possible control layout uses four action rows.
 Use one row for the three navigation buttons, then one select each for review, pinning, and unpinning.
@@ -234,7 +234,7 @@ Separate stable grouping placement from manual service placement only if preserv
 Keep automatic filling until staff select **Review a raid**.
 Moving a raid or removing its manual placement must not freeze its membership.
 The storage design must preserve that behavior and the existing review freeze.
-Source: [repository](../../src/infrastructure/cloudflare/d1-mvp-repository.ts), request creation, follow-up planning, and pull planning.
+Source: [repository](https://github.com/SuppieRK/eft-sherpa-bot/blob/ea4128c8bc070b4965d907f93b76e4341ba9e0fb/src/infrastructure/cloudflare/d1-mvp-repository.ts), request creation, follow-up planning, and pull planning.
 
 Repeated pins can delay other viewers. Show the actual order and keep waiting timestamps available.
 Do not add an automatic fairness policy without a current requirement.
@@ -262,18 +262,18 @@ The user has established that recording attempts is unused.
 
 Attempt removal also reaches environment validation, generated Worker bindings, deployment configuration checks, and installer documentation.
 This requires a focused contract update if implementation is later approved.
-Sources: [community configuration](../../src/config/community.ts), [Worker bindings](../../src/worker-configuration.d.ts), [installer documentation](../INSTALLER_SETUP.md), [deployment configuration workflow](../../.github/workflows/check-production-configuration.yml).
+Sources: [community configuration](https://github.com/SuppieRK/eft-sherpa-bot/blob/ea4128c8bc070b4965d907f93b76e4341ba9e0fb/src/config/community.ts), [Worker bindings](https://github.com/SuppieRK/eft-sherpa-bot/blob/ea4128c8bc070b4965d907f93b76e4341ba9e0fb/src/worker-configuration.d.ts), [installer documentation](../INSTALLER_SETUP.md), [deployment configuration workflow](../../.github/workflows/check-production-configuration.yml).
 
 Retain raid start identity, call status, and terminal outcomes.
 Statistics count requests, helped raids, and leader credit. They do not count unsuccessful attempts.
 Removing attempt recording therefore need not remove statistics or historical completion records.
-Sources: [statistics model](../../src/domain/staff-statistics.ts), [statistics migration](../../migrations/0004_add_staff_statistics_rollups.sql).
+Sources: [statistics model](https://github.com/SuppieRK/eft-sherpa-bot/blob/ea4128c8bc070b4965d907f93b76e4341ba9e0fb/src/domain/staff-statistics.ts), [statistics migration](../../migrations/0004_add_staff_statistics_rollups.sql).
 
 Raid attempts and technical retries are different items.
 Retain delivery deduplication, receipt retry counts, leases, board drains, and recovery.
 Retain the existing protection against sending a raid call twice.
 An ordering action must never resend a call.
-Sources: [baseline receipt schema](../../migrations/0001_mvp_baseline.sql), [mutation lifecycle](../../src/infrastructure/discord/mutation-lifecycle.ts), [call and board specification](../../openspec/specs/raid-run-planning/spec.md), [inbound-delivery specification](../../openspec/specs/cross-platform-commands/spec.md).
+Sources: [baseline receipt schema](../../migrations/0001_mvp_baseline.sql), [mutation lifecycle](https://github.com/SuppieRK/eft-sherpa-bot/blob/ea4128c8bc070b4965d907f93b76e4341ba9e0fb/src/infrastructure/discord/mutation-lifecycle.ts), [call and board specification](../../openspec/specs/raid-run-planning/spec.md), [inbound-delivery specification](../../openspec/specs/cross-platform-commands/spec.md).
 
 Confirmed postponement: move the remaining group to the end of the unified list in planned state.
 Clear manual placement. Do not recreate priority status.
@@ -309,7 +309,7 @@ Proposed transition requirements:
 
 These requirements reuse existing transition protections.
 They do not require a new event store or a generic ordering framework.
-Sources: [mutation lifecycle](../../src/infrastructure/discord/mutation-lifecycle.ts), [board synchronization](../../src/infrastructure/discord/raid-messages.ts), [ordering and lease specification](../../openspec/specs/raid-run-planning/spec.md).
+Sources: [mutation lifecycle](https://github.com/SuppieRK/eft-sherpa-bot/blob/ea4128c8bc070b4965d907f93b76e4341ba9e0fb/src/infrastructure/discord/mutation-lifecycle.ts), [board synchronization](https://github.com/SuppieRK/eft-sherpa-bot/blob/ea4128c8bc070b4965d907f93b76e4341ba9e0fb/src/infrastructure/discord/raid-messages.ts), [ordering and lease specification](../../openspec/specs/raid-run-planning/spec.md).
 
 ## Existing data and rollout
 
@@ -360,7 +360,7 @@ Source: [Cloudflare D1 cost definitions](https://developers.cloudflare.com/d1/pl
 `batch()` sends several statements through one binding call.
 It reduces database round trips and supplies a transaction for the statements.
 It does not reduce the number of statements or the rows that those statements read and write.
-Sources: [D1 batch contract](https://developers.cloudflare.com/d1/worker-api/d1-database/#batch), [repository instrumentation](../../src/infrastructure/cloudflare/d1-metrics.ts).
+Sources: [D1 batch contract](https://developers.cloudflare.com/d1/worker-api/d1-database/#batch), [repository instrumentation](https://github.com/SuppieRK/eft-sherpa-bot/blob/ea4128c8bc070b4965d907f93b76e4341ba9e0fb/src/infrastructure/cloudflare/d1-metrics.ts).
 
 ### Paging with minimal coordination state
 
@@ -374,7 +374,7 @@ Compare two engineering options against the confirmed page-one reset policy.
 The current lease can start work only when a board version is dirty or its message is missing.
 A clean, read-only navigation action therefore cannot use the existing drain without a coordination change.
 Keep one canonical writer rather than add a second synchronization mechanism.
-Sources: [lease implementation](../../src/infrastructure/cloudflare/d1-mvp-repository.ts), `acquireBoardDrainLease`; [leased rendering](../../src/infrastructure/discord/raid-messages.ts), `synchronizeCanonicalBoard`.
+Sources: [lease implementation](https://github.com/SuppieRK/eft-sherpa-bot/blob/ea4128c8bc070b4965d907f93b76e4341ba9e0fb/src/infrastructure/cloudflare/d1-mvp-repository.ts), `acquireBoardDrainLease`; [leased rendering](https://github.com/SuppieRK/eft-sherpa-bot/blob/ea4128c8bc070b4965d907f93b76e4341ba9e0fb/src/infrastructure/discord/raid-messages.ts), `synchronizeCanonicalBoard`.
 
 Record the navigation target, expected revision, and dirty version in one conditional state update.
 Reject an old navigation revision without changing the state.
@@ -389,7 +389,7 @@ Hydrate only the ten selected raids and their current memberships.
 Reuse existing board totals if a total-page label is needed.
 Do not count the complete backlog separately on each navigation action.
 Candidate limits bound returned records; verify actual indexed reads with the benchmark.
-Source: [Cloudflare index guidance](https://developers.cloudflare.com/d1/best-practices/use-indexes/), [current snapshot hydration](../../src/infrastructure/cloudflare/d1-mvp-repository.ts), `getBoardSnapshot`.
+Source: [Cloudflare index guidance](https://developers.cloudflare.com/d1/best-practices/use-indexes/), [current snapshot hydration](https://github.com/SuppieRK/eft-sherpa-bot/blob/ea4128c8bc070b4965d907f93b76e4341ba9e0fb/src/infrastructure/cloudflare/d1-mvp-repository.ts), `getBoardSnapshot`.
 
 The current normal snapshot uses two binding calls and three statements.
 It batches board state and candidates, then hydrates the visible IDs.
@@ -400,7 +400,7 @@ Refresh already uses a smaller path than general raid mutations.
 It marks the board dirty and schedules leased rendering before the general receipt workflow.
 Navigation should not automatically copy the heavier raid receipt workflow.
 Use the expected revision and existing lease protections to make repeat navigation safe.
-Sources: [Refresh handler](../../src/infrastructure/discord/staff-board-handler.ts), `handle`; [dirty-state implementation](../../src/infrastructure/cloudflare/d1-mvp-repository.ts), `boardDirtyStatement`.
+Sources: [Refresh handler](https://github.com/SuppieRK/eft-sherpa-bot/blob/ea4128c8bc070b4965d907f93b76e4341ba9e0fb/src/infrastructure/discord/staff-board-handler.ts), `handle`; [dirty-state implementation](https://github.com/SuppieRK/eft-sherpa-bot/blob/ea4128c8bc070b4965d907f93b76e4341ba9e0fb/src/infrastructure/cloudflare/d1-mvp-repository.ts), `boardDirtyStatement`.
 
 ### Manual placement and viewer queries
 
@@ -423,7 +423,7 @@ Do not add a separate maximum-rank read if one guarded update can obtain that va
 Reject stale placement selections and reuse mutation idempotency protections.
 Use a conditional dirty update when no domain row changed.
 An already-cleared placement must not trigger another complete board render.
-Sources: [conditional dirty writes](../../src/infrastructure/cloudflare/d1-mvp-repository.ts), `boardDirtyStatement`; [mutation lifecycle](../../src/infrastructure/discord/mutation-lifecycle.ts).
+Sources: [conditional dirty writes](https://github.com/SuppieRK/eft-sherpa-bot/blob/ea4128c8bc070b4965d907f93b76e4341ba9e0fb/src/infrastructure/cloudflare/d1-mvp-repository.ts), `boardDirtyStatement`; [mutation lifecycle](https://github.com/SuppieRK/eft-sherpa-bot/blob/ea4128c8bc070b4965d907f93b76e4341ba9e0fb/src/infrastructure/discord/mutation-lifecycle.ts).
 
 Viewer counts must also remain bounded.
 An unrestricted count of all earlier raids or requests can read the whole backlog.
@@ -433,7 +433,7 @@ Use indexed effective-order prefixes and existing current-member counts where ap
 Include only the selected raid's preceding members for its internal position.
 Do not materialize every viewer's updated position after pinning.
 Calculate the current position when the viewer requests it.
-Sources: [queue limits](../../src/domain/queue-queries.ts), [current bounded queue query](../../src/infrastructure/cloudflare/d1-mvp-repository.ts), `getQueueFacts`.
+Sources: [queue limits](https://github.com/SuppieRK/eft-sherpa-bot/blob/ea4128c8bc070b4965d907f93b76e4341ba9e0fb/src/domain/queue-queries.ts), [current bounded queue query](https://github.com/SuppieRK/eft-sherpa-bot/blob/ea4128c8bc070b4965d907f93b76e4341ba9e0fb/src/infrastructure/cloudflare/d1-mvp-repository.ts), `getQueueFacts`.
 
 ### Existing cost evidence and future validation
 

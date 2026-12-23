@@ -118,8 +118,8 @@ const secretStepIndex = deploymentSteps.findIndex((step) => step.name === "Uploa
 const discordStepIndex = deploymentSteps.findIndex(
   (step) => step.name === "Configure Discord commands and endpoint",
 );
-const repairStepIndex = deploymentSteps.findIndex(
-  (step) => step.name === "Repair legacy unassigned requests",
+const retireStepIndex = deploymentSteps.findIndex(
+  (step) => step.name === "Release old raid memberships",
 );
 if (
   readinessStepIndex <= secretStepIndex ||
@@ -131,12 +131,12 @@ if (
   );
 }
 if (
-  repairStepIndex <= readinessStepIndex ||
-  repairStepIndex >= discordStepIndex ||
-  deploymentSteps[repairStepIndex]?.run !== "node scripts/deployment/repair-legacy-requests.mjs"
+  retireStepIndex <= readinessStepIndex ||
+  retireStepIndex >= discordStepIndex ||
+  deploymentSteps[retireStepIndex]?.run !== "node scripts/deployment/retire-raid-board.mjs"
 ) {
   failures.push(
-    `${workflowDirectory}/deploy-production.yml: legacy request repair must pass after Worker readiness and before platform configuration`,
+    `${workflowDirectory}/deploy-production.yml: raid retirement must pass after Worker readiness and before platform configuration`,
   );
 }
 

@@ -1,5 +1,12 @@
 # Cross-Platform Commands Specification
 
+## Individual requests (issue #67)
+
+Keep `/queue` and `!queue`. Show the assignment first, then open mode and map pairs by booking time and ID. Never promise a position, ETA or raid order. Only Discord can show the assigned Discord ID. On Twitch use a verified login when available.
+
+This rule replaces all earlier requirements below for group raids, board controls and queue positions. Unrelated requirements still apply.
+
+
 ## Purpose
 
 Define the shared viewer commands, Discord identity association, response formatting, and inbound-delivery safety.

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { workerOrigin } from "./community-config.mjs";
 import { checkedJson } from "./deployment/fetch-json.mjs";
 import { WORKER_SECRET_NAMES, workerSecrets } from "./deployment/render-worker-secrets.mjs";
-import { repairLegacyRequests } from "./deployment/repair-legacy-requests.mjs";
+import { retireRaidBoard } from "./deployment/retire-raid-board.mjs";
 import { waitForWorker } from "./deployment/wait-for-worker.mjs";
 import { ensureTwitchSubscription } from "./twitch/create-chat-subscription.mjs";
 
@@ -22,7 +22,6 @@ const environment = {
   DISCORD_STAFF_CHANNEL_ID: "200000000000004",
   DISCORD_VOLUNTEER_ROLE_ID: "200000000000005",
   DISCORD_STREAMER_USER_ID: "200000000000006",
-  RECIPIENT_LIMIT: "3",
 };
 const callback = "https://worker.example/webhooks/twitch/eventsub";
 
@@ -96,33 +95,28 @@ await assert.rejects(
 );
 
 {
-  const replies = [
-    { repaired: 80, hasMore: true },
-    { repaired: 3, hasMore: false },
-  ];
   const requests = [];
-  const result = await repairLegacyRequests({
+  const result = await retireRaidBoard({
     workerBaseUrl: "https://worker.example",
     diagnosticsToken: "diagnostics-token",
     fetcher: (url, init) => {
       requests.push({ url: new URL(url).href, init });
-      return Response.json(replies.shift());
+      return Response.json({ released: true });
     },
   });
-  assert.deepEqual(result, { batches: 2, repaired: 83 });
-  assert.equal(requests.length, 2);
+  assert.equal(result, true);
+  assert.equal(requests[0].url, "https://worker.example/internal/retire-raid-board");
   assert.equal(requests[0].init.method, "POST");
   assert.equal(requests[0].init.headers.Authorization, "Bearer diagnostics-token");
 }
 
 await assert.rejects(
-  repairLegacyRequests({
+  retireRaidBoard({
     workerBaseUrl: "https://worker.example",
     diagnosticsToken: "diagnostics-token",
-    maxBatches: 2,
     fetcher: () => Response.json({ repaired: 80, hasMore: true }),
   }),
-  /still has work after 2 batches/,
+  /Unexpected retirement response/,
 );
 
 {

@@ -25,7 +25,6 @@ describe("fixed MVP community configuration", () => {
       DISCORD_STAFF_CHANNEL_ID: testCommunityConfig.discord.staffChannelId,
       DISCORD_VOLUNTEER_ROLE_ID: testCommunityConfig.discord.volunteerRoleId,
       DISCORD_STREAMER_USER_ID: testCommunityConfig.discord.streamerUserId,
-      RECIPIENT_LIMIT: String(testCommunityConfig.policies.recipientLimit),
     });
 
     expect(loaded).toEqual(testCommunityConfig);
@@ -35,33 +34,27 @@ describe("fixed MVP community configuration", () => {
   it("reports missing and malformed deployment values", () => {
     const loaded = communityConfigFromEnvironment({
       COMMUNITY_ID: "butcoffee",
-      RECIPIENT_LIMIT: "three",
     });
 
     expect(validateCommunityConfig(loaded)).toEqual(
       expect.arrayContaining([
         "twitch.broadcasterUserId must be a configured numeric platform ID",
         "discord.publicKey must be a configured 64-character hexadecimal key",
-        "policies.recipientLimit must be a positive integer",
       ]),
     );
   });
 
-  it("rejects invalid policies and a shared Twitch bot identity", () => {
+  it("rejects a shared Twitch bot identity", () => {
     const invalid = {
       ...testCommunityConfig,
       twitch: {
         ...testCommunityConfig.twitch,
         botUserId: testCommunityConfig.twitch.broadcasterUserId,
       },
-      policies: { ...testCommunityConfig.policies, recipientLimit: 0 },
     };
 
     expect(validateCommunityConfig(invalid)).toEqual(
-      expect.arrayContaining([
-        "the Twitch broadcaster and bot IDs must be different",
-        "policies.recipientLimit must be a positive integer",
-      ]),
+      expect.arrayContaining(["the Twitch broadcaster and bot IDs must be different"]),
     );
   });
 });

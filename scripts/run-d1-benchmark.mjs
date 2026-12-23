@@ -184,7 +184,7 @@ function markdown(report) {
     "",
     "## Seed Shape",
     "",
-    "Each scale contains a deterministic skewed mix of PvP Seasonal, PvP, and PvE requests. It also contains the stated number of user mappings, corresponding mode-safe raid memberships, capacity-aware raids distributed across the supported map catalog, the same number of recent delivery receipts, and one canonical community record. Scenario fixtures are restored outside the measured window.",
+    "Each scale contains a deterministic skewed mix of PvP Seasonal, PvP, and PvE requests. It also contains the stated number of user mappings, the same number of recent delivery receipts, and one canonical community record. Scenario fixtures are restored outside the measured window.",
     "",
     "| Active requests | Local D1 bytes |",
     "|---:|---:|",
@@ -196,7 +196,7 @@ function markdown(report) {
   }
   lines.push(
     "",
-    "Focused adversarial scenarios add 600 expired receipts, concurrent board and delivery bursts, expired Discord claims, all 39 mode/map legacy-repair demand buckets, 10,000 live follow-up relationships, and up to 100,000 removed membership rows outside the measured window. User-facing and authenticated operator paths use only local Miniflare/workerd D1.",
+    "Focused scenarios add 600 expired receipts and concurrent deliveries outside the seed. Platform calls use local mocks.",
     "",
     "## Cost Invariants",
     "",
@@ -208,14 +208,12 @@ function markdown(report) {
     "- Discord Queue must read fewer than 200 D1 rows at every scale and percentile.",
     "- Twitch Queue must read fewer than 220 D1 rows at every scale and percentile.",
     "- Discord Stats must use a constant statement count and write zero rows.",
-    "- Rollup-maintaining request and raid-result mutations must keep constant writes and no more than 32 rows of cross-scale read growth.",
+    "- Request submissions must keep constant writes and no more than 32 rows of cross-scale read growth.",
     "- Discord Users page reads must be scale-independent and write zero rows.",
     "- Discord Users missing-detail completion must use bounded reads and writes.",
-    "- Queue and board Refresh operations must perform no request-assignment writes.",
+    "- Queue operations must perform no request-assignment writes.",
     "- Invalid Twitch request guidance must perform no D1 work, even when receipt cleanup is due.",
     "- One due valid-command receipt-cleanup operation must remove exactly 100 expired receipts.",
-    "- Removed membership history must not increase open-board D1 rows read with history size.",
-    "- Maximum-bucket legacy repair must remain below 50 D1 statements per invocation.",
     "- Closing one follow-up source must not read unrelated follow-up relationships.",
     "",
   );
@@ -305,10 +303,7 @@ for (const operationId of new Set(combined.results.map((result) => result.id))) 
     const statsReads = new Set(operationResults.map((result) => result.aggregate.rowsRead.median));
     if (statsReads.size !== 1) fail(`${operationId} row reads changed with scale`);
   }
-  if (
-    operationId === "discord.request.submit.created" ||
-    operationId === "discord.raid.result.helped"
-  ) {
+  if (operationId === "discord.request.submit.created") {
     const mutationReads = operationResults.map((result) => result.aggregate.rowsRead.median);
     if (Math.max(...mutationReads) - Math.min(...mutationReads) > 32) {
       fail(
@@ -336,33 +331,8 @@ for (const operationId of new Set(combined.results.map((result) => result.id))) 
   ) {
     fail(`${operationId} must keep D1 reads and writes bounded`);
   }
-  if (operationId === "discord.board.refresh.removed-history") {
-    const historyReadOverhead = new Set(
-      operationResults.map((result) => {
-        const regular = combined.results.find(
-          (candidate) =>
-            candidate.id === "discord.board.refresh" && candidate.scale === result.scale,
-        );
-        if (regular === undefined) fail("the regular board Refresh benchmark is missing");
-        return result.aggregate.rowsRead.median - regular.aggregate.rowsRead.median;
-      }),
-    );
-    if (historyReadOverhead.size !== 1 || Math.max(...historyReadOverhead) > 20) {
-      fail(`${operationId} added row reads changed with history size`);
-    }
-  }
-  if (operationId === "discord.board.refresh") {
-    // The active-raid fixture also refreshes its pull selector: one source lookup and one hydration.
-    if (
-      operationResults.some(
-        (result) => result.aggregate.statements.max > 8 || result.aggregate.rowsRead.max > 250,
-      )
-    ) {
-      fail(`${operationId} exceeded its eight-statement or 250-row-read limit`);
-    }
-  }
   if (
-    (operationId.includes(".queue.") || operationId === "discord.board.refresh") &&
+    operationId.includes(".queue.") &&
     operationResults.some((result) =>
       Object.keys(result.statementGroups ?? {}).some((group) => group.startsWith("assignment.")),
     )

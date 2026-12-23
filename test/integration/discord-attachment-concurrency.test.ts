@@ -29,7 +29,6 @@ it("allows only one competing public attachment and preserves the losing caller'
         mapId: "woods",
         objective: "Extract",
         inGameName: "PMC",
-        recipientLimit: 4,
         twitchLogin: "target",
         discordUserId: `${caller}-discord`,
         observedAt: at,

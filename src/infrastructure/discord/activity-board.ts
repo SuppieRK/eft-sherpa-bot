@@ -57,13 +57,11 @@ export function openRequests(count: number) {
 }
 
 function activityTitle(board: Board, empty: boolean) {
-  const { game_mode: mode, available_count, open_count, protected_count } = board;
+  const { game_mode: mode, available_count, open_count } = board;
   let title = `## ${modeTitle(mode)}\n${openRequests(open_count)} · ${available_count} ready to take (requester active in the last hour)`;
   if (empty) {
     if (!open_count) title += "\nNo open requests.";
-    else if (protected_count === open_count)
-      title += "\nAll requesters are currently occupied or reserved.";
-    else title += "\nNo activity detected from available requesters in the last hour.";
+    else title += "\nNo requesters are currently available.";
   }
   return title;
 }
@@ -119,7 +117,6 @@ function render(board: Board, rows: ActivityRow[], previousPage: boolean, nextPa
 interface Board {
   available_count: number;
   open_count: number;
-  protected_count: number;
   game_mode: number;
   version: number;
   message_id: string | null;
@@ -129,12 +126,12 @@ interface Board {
   direction: number;
 }
 
-export function requestDetails(ids: string, review = false) {
+export function requestDetails(ids: string) {
   return `SELECT r.id,r.map_id,r.created_at,r.objective,coalesce(t.twitch_login,d.twitch_login,r.twitch_login) twitch_login,
-    coalesce(r.action_revision,0) revision,r.taken_by_discord_user_id leader,${review ? "r.status," : ""}
+    coalesce(r.action_revision,0) revision,r.taken_by_discord_user_id leader,
     iif(r.source_platform=0,r.discord_user_id,t.discord_user_id) contact,
     nullif(max(coalesce(discord.last_active_at,0),coalesce(twitch.last_active_at,0)),0) active
-    FROM (${ids}) p CROSS JOIN ${review ? "open_request_review" : "help_requests"} r ON r.id=p.id
+    FROM (${ids}) p CROSS JOIN help_requests r ON r.id=p.id
     LEFT JOIN user_mappings t ON r.source_platform=1 AND t.twitch_user_id=r.twitch_user_id AND t.twitch_link_verified_at IS NOT NULL
     LEFT JOIN user_mappings d ON r.source_platform=0 AND d.discord_user_id=r.discord_user_id AND d.twitch_link_verified_at IS NOT NULL
     LEFT JOIN recent_activity discord ON discord.platform=0 AND discord.user_id=iif(r.source_platform=0,r.discord_user_id,t.discord_user_id)
@@ -311,7 +308,7 @@ export async function publishActivity(
   const db = environment.DB;
   const channel = config.discord.staffChannelId;
   const token = crypto.randomUUID();
-  const leaseUntil = Date.now() + 30000;
+  const leaseUntil = Date.now() + ACTIVITY_LEASE_MS;
   const { results } = await db
     .prepare(`UPDATE activity_board_messages SET lease_token=?,lease_until=?
     WHERE rendered<version AND (lease_until IS NULL OR lease_until<=?) RETURNING *`)
@@ -407,3 +404,5 @@ export async function navigateActivity(
   ]);
   return changed?.meta.changes === 1;
 }
+
+export const ACTIVITY_LEASE_MS = 30000;

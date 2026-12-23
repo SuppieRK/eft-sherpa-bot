@@ -70,13 +70,6 @@ describe("Tarkov map catalog", () => {
     expect(new Set(aliases).size).toBe(aliases.length);
   });
 
-  it("uses five-person parties except for three-person Icebreaker parties", () => {
-    for (const map of TARKOV_MAPS) {
-      expect(Number.isInteger(map.sherpaPartyCapacity)).toBe(true);
-      expect(map.sherpaPartyCapacity).toBe(map.id === "icebreaker" ? 3 : 5);
-    }
-  });
-
   it("defines exact preparation reminders only for restricted maps", () => {
     expect(
       Object.fromEntries(

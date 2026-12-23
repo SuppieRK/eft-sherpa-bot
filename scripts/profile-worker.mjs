@@ -65,7 +65,6 @@ async function prepare() {
       DISCORD_STAFF_CHANNEL_ID: "200000000000004",
       DISCORD_VOLUNTEER_ROLE_ID: "200000000000005",
       DISCORD_STREAMER_USER_ID: "200000000000006",
-      RECIPIENT_LIMIT: "4",
       SPIKE_DIAGNOSTICS_TOKEN: encodeHex(crypto.getRandomValues(new Uint8Array(32))),
       DISCORD_API_BASE_URL: `http://127.0.0.1:${MOCK_API_PORT}/discord`,
       DISCORD_BOT_TOKEN: "profile-discord-token",
@@ -177,9 +176,9 @@ function discordPingRequest(baseUrl, fixture, index) {
   });
 }
 
-function discordBoardRequest(baseUrl, fixture, index) {
+function discordActivityRequest(baseUrl, fixture, index) {
   return signedDiscordRequest(baseUrl, fixture, {
-    id: `profile-discord-board-${index}`,
+    id: `profile-discord-activity-${index}`,
     application_id: fixture.applicationId,
     guild_id: "200000000000002",
     channel_id: "200000000000004",
@@ -190,7 +189,7 @@ function discordBoardRequest(baseUrl, fixture, index) {
       user: { id: "200000000000006", username: "Profile Streamer" },
       roles: [],
     },
-    data: { type: 1, name: "board" },
+    data: { type: 1, name: "activity" },
   });
 }
 
@@ -315,7 +314,7 @@ async function replay() {
             `invalid-${index}`,
           ),
         () => twitchCommandRequest(baseUrl, fixture, index, "!queue", "queue"),
-        () => discordBoardRequest(baseUrl, fixture, index),
+        () => discordActivityRequest(baseUrl, fixture, index),
       ];
       for (const send of requests) {
         // The replay preserves the user workflow and keeps D1 transitions deterministic.

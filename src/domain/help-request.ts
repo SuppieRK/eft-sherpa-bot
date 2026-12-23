@@ -35,8 +35,7 @@ export type RequestFormValidation =
   { valid: true; value: ValidatedRequestForm } | { valid: false; issues: RequestFormIssue[] };
 
 const requestTransitions: Readonly<Record<RequestState, readonly RequestState[]>> = {
-  waiting: ["planned", "canceled"],
-  planned: ["completed", "canceled"],
+  open: ["completed", "canceled"],
   completed: [],
   canceled: [],
 };

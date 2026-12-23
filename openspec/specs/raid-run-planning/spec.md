@@ -1,5 +1,12 @@
 # Raid Run Planning Specification
 
+## Individual requests (issue #67)
+
+Retire `/board`, grouping, group calls, reviews, ordering, results and every group action. Old controls have no effect. Use `/activity` to manage individual bookings and `/requests` to review all open bookings privately. Follow [the activity design](../../../docs/activity-board.md).
+
+This rule replaces all earlier requirements below for group raids, board controls and queue positions. Unrelated requirements still apply.
+
+
 ## Purpose
 
 Define automatic grouping, stable service order, staff-board operation, completion, and requester transitions.
