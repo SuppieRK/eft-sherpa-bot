@@ -43,7 +43,7 @@ it.each(["planned", "pinned", "frozen", "reserved", "review", "active"])(
       .run();
     await db
       .prepare(
-        "UPDATE activity_board_messages SET version=2,rendered=2,message_id='staff' WHERE game_mode=2",
+        "UPDATE activity_board_messages SET version=2,rendered=2,message_id='staff',lease_token='in-flight',lease_until=10001000 WHERE game_mode=2",
       )
       .run();
     await db
@@ -54,7 +54,16 @@ it.each(["planned", "pinned", "frozen", "reserved", "review", "active"])(
     await expect(retireRaidBoard(db, 10000000)).rejects.toThrow("interrupted");
     expect(await db.prepare("SELECT state FROM raid_group_members").first("state")).toBe(0);
     await db.prepare("DROP TRIGGER blocked").run();
+    const assignment = () =>
+      db.prepare("SELECT action_revision FROM help_requests WHERE id=3").first();
+    const before = await assignment();
     await retireRaidBoard(db, 10000000);
+    expect(await assignment()).toEqual(before);
+    expect(
+      await db
+        .prepare("SELECT lease_token,lease_until FROM activity_board_messages WHERE game_mode=2")
+        .raw(),
+    ).toEqual([["in-flight", 10001000]]);
     expect(await retireRaidBoard(db, 10000000)).toBe(false);
     expect(await db.prepare("SELECT state FROM raid_group_members").first("state")).toBe(2);
     expect(

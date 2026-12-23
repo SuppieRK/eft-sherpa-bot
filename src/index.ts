@@ -508,8 +508,6 @@ async function handleDiscordModalSubmit(
   if (userAction?.action === "add_eft") {
     return handleUserDirectoryEftModal(interaction, userAction, dependencies);
   }
-  if (/^(board|raid):/.test(interaction.customId))
-    return discordEphemeralMessage("The raid board was retired. Use /activity.");
   if (interaction.customId.startsWith("users:")) {
     return discordEphemeralMessage("Open `/users` again and use a current control.");
   }

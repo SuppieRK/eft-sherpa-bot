@@ -532,11 +532,13 @@ export class D1MvpRepository
                 credited_leader_count AS creditedLeaderCount
          FROM staff_statistics_summary WHERE singleton = 1`,
       ),
+      // DELETE_AFTER_RETIREMENT (#67) — use the existing covering index
+      // for ties until the request-only index replaces it.
       this.database.prepare(
         `SELECT discord_user_id AS discordUserId,
                 helped_requests AS helpedRequests
          FROM staff_leader_statistics
-         ORDER BY helped_requests DESC
+         ORDER BY helped_requests DESC, successful_raids DESC, discord_user_id ASC
          LIMIT 10`,
       ),
     ]);

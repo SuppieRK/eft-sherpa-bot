@@ -86,7 +86,7 @@ it.each([403, 429])(
   },
 );
 
-it("lets exactly one leader Take, even after expiry, and prevents intake replay from refilling the empty raid", async () => {
+it("lets exactly one leader Take, even after expiry, and keeps the assignment on intake replay", async () => {
   await book("viewer");
   const input = {
     requestId: 1,
@@ -137,7 +137,7 @@ it("seeks by open owner and request ID even with retained booking history", asyn
   }
 });
 
-it("releases without changing age or activity, fences old controls and rolls back a failed regroup", async () => {
+it("releases without changing age or activity, fences old controls and rolls back a failed release", async () => {
   await book("viewer");
   const input = {
     requestId: 1,
@@ -205,7 +205,7 @@ it("limits each sherpa to four active requesters across modes even when two Take
       observedAt: new Date(now),
     });
   }
-  const input = { actor: "leader", streamer: false, now, recipientLimit: 4, revision: 0 } as const;
+  const input = { actor: "leader", streamer: false, now, revision: 0 } as const;
   const take = (requestId: number, actor = "leader") =>
     repo.changeAssignment({ ...input, action: "take", requestId, actor });
   for (const id of [1, 2, 3]) expect(await take(id)).toBe(true);
@@ -346,7 +346,7 @@ it("allows only the verified requester to withdraw a booking", async () => {
   ).toEqual({ canceled_requests: 1, helped_requests: 0 });
 });
 
-it("isolates a busy person across modes and moves only that person during mixed review", async () => {
+it("isolates a busy person across modes and keeps another viewer visible", async () => {
   await book("viewer");
   await repo.createRequest({
     sourcePlatform: "twitch",
@@ -435,7 +435,7 @@ it("shows the assigned leader and other bookings only to an authenticated owner"
   );
 });
 
-it("combines only verified observations, removes a revoked contact from a conventional call and fences old actions", async () => {
+it("combines only verified observations, revokes contact and fences old actions", async () => {
   await book("viewer");
   await db.prepare("DELETE FROM recent_activity").run();
   await db.prepare("UPDATE user_mappings SET discord_user_id='discord'").run();

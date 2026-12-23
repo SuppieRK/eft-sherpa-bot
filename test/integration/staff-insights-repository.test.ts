@@ -190,12 +190,19 @@ describe("staff statistics repository", () => {
       });
     }
 
+    // Tie across the tenth-place boundary with an individual completion.
+    const extra = await insertRequest(13, 1);
+    await env.DB.prepare(
+      "UPDATE help_requests SET taken_by_discord_user_id='leader-00',state=2 WHERE id=?",
+    )
+      .bind(extra)
+      .run();
     const statistics = await new D1MvpRepository(env.DB).getStaffStatistics();
     expect(statistics.leaders.map((leader) => leader.discordUserId)).toEqual(
       Array.from({ length: 10 }, (_, index) => `leader-${String(index + 1).padStart(2, "0")}`),
     );
     expect(statistics.leaders.every((leader) => leader.helpedRequests === 1)).toBe(true);
-    expect(statistics.omittedLeaderCount).toBe(2);
+    expect(statistics.omittedLeaderCount).toBe(3);
   });
 
   it("keeps rollups equal to source data across terminal corrections and deletions", async () => {

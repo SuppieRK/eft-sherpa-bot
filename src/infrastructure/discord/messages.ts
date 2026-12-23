@@ -128,7 +128,6 @@ export async function editDiscordMessageWithRetry(
   messageId: string,
   payload: unknown,
   deadline: number,
-  stillCurrent?: () => Promise<boolean>,
 ) {
   // One retry for a transient failure. Discord may rate limit two successive edits.
   // oxlint-disable no-await-in-loop -- Honour Discord's delay before retrying this one message.
@@ -138,7 +137,6 @@ export async function editDiscordMessageWithRetry(
       return;
     } catch (error) {
       await waitForEditRetry(error, attempt, deadline);
-      if (stillCurrent && !(await stillCurrent())) return;
     }
   }
   // oxlint-enable no-await-in-loop

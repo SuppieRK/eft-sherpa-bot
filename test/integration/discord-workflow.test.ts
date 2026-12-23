@@ -14,13 +14,7 @@ let privateKey: CryptoKey;
 let config: CommunityConfig;
 let worker: ReturnType<typeof createWorker>;
 let messageSequence = 0;
-let deleteResponseStatus = 204;
-let createResponseStatus = 200;
 let messagePatchStatuses = new Map<string, number>();
-let createBarrierTarget = 0;
-let createBarrierResolvers: Array<() => void> = [];
-let raidCallGate: Promise<void> | undefined;
-let recordRaidCallStart: ((platform: "discord" | "twitch") => void) | undefined;
 let outbound: Array<{ method: string; url: string; body: Record<string, unknown> }> = [];
 
 const discordFetcher = {
@@ -34,34 +28,12 @@ const discordFetcher = {
         : {};
     outbound.push({ method: request.method, url: request.url, body });
     if (request.method === "DELETE") {
-      return new Response(null, { status: deleteResponseStatus });
+      return new Response(null, { status: 204 });
     }
     const existingId = /\/messages\/([^/]+)$/.exec(new URL(request.url).pathname)?.[1];
     if (request.method === "PATCH" && existingId !== undefined) {
       const status = messagePatchStatuses.get(existingId) ?? 200;
       if (status !== 200) return new Response(null, { status });
-    }
-    if (request.method === "POST" && createResponseStatus !== 200) {
-      return new Response(null, { status: createResponseStatus });
-    }
-    if (
-      request.method === "POST" &&
-      request.url.includes(`/channels/${config.discord.requestChannelId}/messages`) &&
-      raidCallGate !== undefined
-    ) {
-      recordRaidCallStart?.("discord");
-      await raidCallGate;
-    }
-    if (request.method === "POST" && createBarrierTarget > 0) {
-      await new Promise<void>((resolve) => {
-        createBarrierResolvers.push(resolve);
-        if (createBarrierResolvers.length === createBarrierTarget) {
-          const resolvers = createBarrierResolvers;
-          createBarrierTarget = 0;
-          createBarrierResolvers = [];
-          for (const release of resolvers) release();
-        }
-      });
     }
     const id = existingId ?? `message-${++messageSequence}`;
     return Response.json({ id });
@@ -194,13 +166,7 @@ beforeEach(() => {
   vi.restoreAllMocks();
   outbound = [];
   messageSequence = 0;
-  deleteResponseStatus = 204;
-  createResponseStatus = 200;
   messagePatchStatuses = new Map();
-  createBarrierTarget = 0;
-  createBarrierResolvers = [];
-  raidCallGate = undefined;
-  recordRaidCallStart = undefined;
 });
 
 async function seedVerifiedViewer() {

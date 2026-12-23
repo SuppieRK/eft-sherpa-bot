@@ -155,13 +155,19 @@ export async function seedExpiredReceiptBacklog(count: number): Promise<void> {
   }
 }
 
-export async function prepareStatisticsSeed(seed: SeedState) {
+export async function prepareStatisticsSeed(seed: SeedState, streamer: string) {
+  // Retain a large open set and scale closed history with the fixture.
   await env.DB.prepare(
-    `UPDATE help_requests SET taken_by_discord_user_id=printf('bench-leader-%02d',id%12),state=2 WHERE id>? AND state=1`,
+    `UPDATE help_requests SET
+      taken_by_discord_user_id=CASE WHEN id%4=0 THEN NULL WHEN id%5=0 THEN ?
+        ELSE printf('bench-leader-%02d',id%13) END,
+      state=iif(id%4=0,3,2)
+      WHERE id<=? AND state=1`,
   )
-    .bind(seed.scale - 12)
+    .bind(streamer, seed.scale / 2)
     .run();
 }
+
 export async function prepareUserDirectorySeed(): Promise<void> {
   await env.DB.prepare(
     `UPDATE user_mappings

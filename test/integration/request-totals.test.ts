@@ -130,7 +130,7 @@ it("aborts a guarded removal when its counter write fails and rolls back a later
   ).rejects.toThrow("invalid mode counts");
   expect(await counts()).toEqual(before);
   expect(await db.prepare("SELECT count(*) n FROM recent_activity").first("n")).toBe(1);
-  expect(await remove()).toBeDefined();
+  expect(await remove()).toBe(true);
   expect(await counts()).toEqual([
     [0, 0, 0, 0],
     [1, 0, 0, 0],
@@ -281,4 +281,33 @@ it("keeps all mode totals even before a board has been published", async () => {
     db.prepare("DELETE FROM activity_board_messages WHERE game_mode=2").run(),
   ).rejects.toThrow("permanent mode counts");
   expect(await counts()).toEqual(before);
+});
+
+it("allows only one assignment when the same viewer is taken in two modes", async () => {
+  const one = await book("one");
+  const two = await book("two", "customs", "pvp");
+  const take = (requestId: number, actor: string) =>
+    repo.changeAssignment({ requestId, actor, action: "take", revision: 0, streamer: true, now });
+  const claims = await Promise.all([take(one.request.id, "a"), take(two.request.id, "b")]);
+  expect(claims.filter(Boolean)).toHaveLength(1);
+  expect(
+    await db
+      .prepare("SELECT count(taken_by_discord_user_id),count(board_visible) FROM help_requests")
+      .raw(),
+  ).toEqual([[1, 1]]);
+});
+it("credits a completion only if it wins against streamer removal", async () => {
+  const requestId = (await book("race")).request.id;
+  const args = { requestId, actor: "sherpa", streamer: true, now, revision: 1 };
+  await repo.changeAssignment({ ...args, action: "take", revision: 0 });
+  const [removed, completed] = await Promise.all([
+    repo.removeOpenRequest({ ...args, mode: 2 }),
+    repo.changeAssignment({ ...args, action: "complete" }),
+  ]);
+  expect([removed, completed].filter(Boolean)).toHaveLength(1);
+  const stats = await repo.getStaffStatistics();
+  expect(stats.openRequests).toBe(0);
+  expect(stats.canceledRequests).toBe(Number(removed));
+  expect(stats.helpedRequests).toBe(Number(completed));
+  expect(stats.leaders.length).toBe(Number(completed));
 });

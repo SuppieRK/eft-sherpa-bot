@@ -397,7 +397,7 @@ function operationDefinitions(input: {
     },
     {
       id: "discord.activity.take",
-      label: "Discord Take from an automatic group",
+      label: "Discord Take and publish the updated activity list",
       async prepare(seed, sample) {
         const id = await seedOperationBookings({
           seed,
@@ -422,6 +422,11 @@ function operationDefinitions(input: {
                 .bind(id)
                 .first("leader"),
             ).toBe(streamerId);
+            expect(
+              await env.DB.prepare(
+                "SELECT version=rendered AS published FROM activity_board_messages WHERE game_mode=2",
+              ).first("published"),
+            ).toBe(1);
           },
         };
       },
@@ -430,7 +435,6 @@ function operationDefinitions(input: {
       id: "discord.cancel",
       label: "Discord /cancel confirmation for a verified owner",
       async prepare(seed, sample) {
-        // The last group can be frozen at some scales. Use a full automatic group at every scale.
         const userId = `bench-discord-${seed.scale - 3}`;
         return {
           request: await command({
@@ -684,7 +688,7 @@ function operationDefinitions(input: {
       id: "discord.stats.all-time",
       label: "Discord /stats all-time snapshot",
       async prepare(seed, sample) {
-        await prepareStatisticsSeed(seed);
+        if (sample === 0) await prepareStatisticsSeed(seed, streamerId);
         return {
           request: await command({
             id: `${OPERATION_PREFIX}stats-${sample}`,
@@ -696,6 +700,7 @@ function operationDefinitions(input: {
             expect(response.status).toBe(200);
             const body = await responseText(response);
             expect(body).toContain("All-time sherpa statistics");
+            expect(body).toContain(streamerId);
             expect(body).toContain("bench-leader");
             expect(body).toContain("more leaders");
           },

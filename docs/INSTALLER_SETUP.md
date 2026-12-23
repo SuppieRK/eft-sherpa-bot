@@ -159,6 +159,7 @@ Use [Streamer setup](STREAMER_SETUP.md) to run the configuration check and deplo
 2. Apply the pending migrations in order before you deploy the new Worker. Migration 0017 counts every open request by mode. It stops if the totals do not match. Migration 0018 replaces the page index, adds an index for raids without a leader and adds a view for all open requests. Migration 0019 indexes login history and updates activity times on assigned rows. It excludes retired accounts without a Discord contact from the ready count. It keeps the limit of one open request per login, mode and map. If a migration fails, stop the deployment and check the migration history.
 3. Check that the request, raid and account counts did not change. Check that the sum of `activity_board_messages.open_count` equals the number of requests in state 0 or 1. Run `PRAGMA foreign_key_check`. It must return no rows.
 4. Deploy the same revision and register the Discord commands again. Check `/activity` and `/requests` in the staff channel. No new setting is necessary. A previous activity time can be unavailable if the old Worker deleted it.
+
 ## Release old group bookings
 
 **Warning** Save a D1 recovery bookmark and the deployed revision first. Do not return to a Worker that creates groups after the release.
