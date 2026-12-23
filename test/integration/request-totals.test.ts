@@ -309,5 +309,5 @@ it("credits a completion only if it wins against streamer removal", async () => 
   expect(stats.openRequests).toBe(0);
   expect(stats.canceledRequests).toBe(Number(removed));
   expect(stats.helpedRequests).toBe(Number(completed));
-  expect(stats.leaders.length).toBe(Number(completed));
+  expect(stats.leaders).toHaveLength(Number(completed));
 });
