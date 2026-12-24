@@ -65,9 +65,12 @@ describe("requests, receipts and identities", () => {
     await expect(
       repo.createRequest({ ...base, sourceDeliveryId: "same-pve", gameMode: "pve" }),
     ).resolves.toMatchObject({ outcome: "created" });
+    const metrics = new D1Metrics();
+    const measured = new D1MvpRepository(instrumentD1Database(env.DB, metrics));
     await expect(
-      repo.createRequest({ ...base, sourceDeliveryId: "same-pvp", gameMode: "pvp" }),
+      measured.createRequest({ ...base, sourceDeliveryId: "same-pvp", gameMode: "pvp" }),
     ).resolves.toMatchObject({ outcome: "created" });
+    expect(metrics.snapshot()).toMatchObject({ bindingCalls: 2, statements: 5 });
     await expect(
       repo.createRequest({ ...base, sourceDeliveryId: "same-pve-again", gameMode: "pve" }),
     ).resolves.toMatchObject({ outcome: "already_active" });
@@ -522,62 +525,66 @@ describe("requests, receipts and identities", () => {
     ).resolves.toEqual({ count: 0 });
   });
 
-  it("keeps queue access and active uniqueness after a Twitch login rename", async () => {
-    const repo = repository();
-    await seedUserMapping({
-      twitchLogin: "before_rename",
-      twitchUserId: "stable-rename-id",
-      discordUserId: "rename-discord",
-      discordDisplayName: "Rename Discord",
-      inGameName: "Rename PMC",
-      observedAt: now,
-    });
-    const created = await repo.createRequest({
-      sourcePlatform: "twitch",
-      sourceDeliveryId: "before-rename-request",
-      twitchUserId: "stable-rename-id",
-      twitchLogin: "before_rename",
-      gameMode: "pve",
-      inGameName: "Rename PMC",
-      mapId: "customs",
-      objective: "Keep this request",
-      observedAt: now,
-    });
-
-    await repo.observeTwitchIdentity({
-      twitchLogin: "after_rename",
-      twitchUserId: "stable-rename-id",
-      observedAt: new Date(now.getTime() + 1),
-    });
-
-    await expect(
-      repo.getQueueFacts({ platform: "twitch", userId: "stable-rename-id" }),
-    ).resolves.toMatchObject({ caller: { mapName: "Customs", gameMode: "pve" } });
-    await expect(
-      repo.createRequest({
-        sourcePlatform: "twitch",
-        sourceDeliveryId: "after-rename-duplicate",
+  it.each(["observation", "request"])(
+    "keeps queue access and active uniqueness after a Twitch login rename via %s",
+    async (path) => {
+      const repo = repository();
+      await seedUserMapping({
+        twitchLogin: "before_rename",
         twitchUserId: "stable-rename-id",
-        twitchLogin: "after_rename",
+        discordUserId: "rename-discord",
+        discordDisplayName: "Rename Discord",
+        inGameName: "Rename PMC",
+        observedAt: now,
+      });
+      const created = await repo.createRequest({
+        sourcePlatform: "twitch",
+        sourceDeliveryId: "before-rename-request",
+        twitchUserId: "stable-rename-id",
+        twitchLogin: "before_rename",
         gameMode: "pve",
         inGameName: "Rename PMC",
         mapId: "customs",
-        objective: "Do not duplicate",
-        observedAt: new Date(now.getTime() + 2),
-      }),
-    ).resolves.toMatchObject({ outcome: "already_active", request: { id: created.request.id } });
-    const mapping = await env.DB.prepare(
-      `SELECT twitch_login AS twitchLogin, twitch_user_id AS twitchUserId,
+        objective: "Keep this request",
+        observedAt: now,
+      });
+
+      if (path === "observation")
+        await repo.observeTwitchIdentity({
+          twitchLogin: "after_rename",
+          twitchUserId: "stable-rename-id",
+          observedAt: new Date(now.getTime() + 1),
+        });
+
+      await expect(
+        repo.getQueueFacts({ platform: "twitch", userId: "stable-rename-id" }),
+      ).resolves.toMatchObject({ caller: { mapName: "Customs", gameMode: "pve" } });
+      await expect(
+        repo.createRequest({
+          sourcePlatform: "twitch",
+          sourceDeliveryId: "after-rename-duplicate",
+          twitchUserId: "stable-rename-id",
+          twitchLogin: "after_rename",
+          gameMode: "pve",
+          inGameName: "Rename PMC",
+          mapId: "customs",
+          objective: "Do not duplicate",
+          observedAt: new Date(now.getTime() + 2),
+        }),
+      ).resolves.toMatchObject({ outcome: "already_active", request: { id: created.request.id } });
+      const mapping = await env.DB.prepare(
+        `SELECT twitch_login AS twitchLogin, twitch_user_id AS twitchUserId,
               discord_user_id AS discordUserId, in_game_name AS inGameName
        FROM user_mappings WHERE twitch_user_id = 'stable-rename-id'`,
-    ).first();
-    expect(mapping).toEqual({
-      twitchLogin: "after_rename",
-      twitchUserId: "stable-rename-id",
-      discordUserId: "rename-discord",
-      inGameName: "Rename PMC",
-    });
-  });
+      ).first();
+      expect(mapping).toEqual({
+        twitchLogin: "after_rename",
+        twitchUserId: "stable-rename-id",
+        discordUserId: "rename-discord",
+        inGameName: "Rename PMC",
+      });
+    },
+  );
 
   it("merges optional identity details when the renamed login already exists", async () => {
     const repo = repository();
@@ -668,13 +675,18 @@ describe("requests, receipts and identities", () => {
     ).resolves.toEqual({ twitchUserId: "discord-stable-id" });
   });
 
-  it("updates Discord profile details once across repeated bookings", async () => {
-    const repo = repository();
+  it("updates verified Discord profiles without relinking and rejects a concurrent reset", async () => {
+    const metrics = new D1Metrics();
+    const repo = new D1MvpRepository(instrumentD1Database(env.DB, metrics));
+    await env.DB.prepare(
+      "INSERT INTO user_mappings(twitch_login,twitch_user_id,discord_user_id,created_at,updated_at,twitch_link_verified_at) VALUES('linked_viewer','t','d',1,1,1)",
+    ).run();
     const booking = {
       sourcePlatform: "discord" as const,
       sourceDeliveryId: "first",
       discordUserId: "d",
       twitchLogin: "linked_viewer",
+      verifiedTwitchId: "t",
       gameMode: "pve" as const,
       mapId: "customs",
       objective: "Task",
@@ -683,6 +695,7 @@ describe("requests, receipts and identities", () => {
       observedAt: now,
     };
     await repo.createRequest(booking);
+    expect(metrics.snapshot()).toMatchObject({ bindingCalls: 1, statements: 5 });
     const changedAt = new Date(now.getTime() + 1);
     const changed = {
       ...booking,
@@ -702,5 +715,10 @@ describe("requests, receipts and identities", () => {
         "SELECT discord_display_name,in_game_name,updated_at FROM user_mappings WHERE twitch_login='linked_viewer'",
       ).raw(),
     ).toEqual([["Second name", "Second PMC", changedAt.getTime()]]);
+    await env.DB.prepare("UPDATE user_mappings SET twitch_link_verified_at=NULL").run();
+    await expect(
+      repo.createRequest({ ...booking, sourceDeliveryId: "reset", mapId: "woods" }),
+    ).rejects.toThrow("linked to another Discord member");
+    expect(await env.DB.prepare("SELECT count(*) FROM help_requests").raw()).toEqual([[1]]);
   });
 });

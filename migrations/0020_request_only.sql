@@ -266,9 +266,9 @@ WHEN NOT EXISTS(SELECT 1 FROM help_requests WHERE state=1 AND taken_by_discord_u
   OR NOT EXISTS(SELECT 1 FROM assigned_sources WHERE platform=NEW.platform AND user_id=NEW.user_id)
 BEGIN
   UPDATE activity_board_messages SET version=version+1
-    WHERE version>0 AND (version=rendered OR lease_token IS NOT NULL) AND game_mode IN (SELECT game_mode FROM help_requests
-      WHERE board_visible=1 AND id IN (
-        SELECT request_id FROM open_request_sources WHERE platform=NEW.platform AND user_id=NEW.user_id));
+    WHERE version>0 AND (version=rendered OR lease_token IS NOT NULL) AND game_mode IN (
+      SELECT r.game_mode FROM open_request_sources s CROSS JOIN help_requests r ON r.id=s.request_id
+      WHERE s.platform=NEW.platform AND s.user_id=NEW.user_id AND r.board_visible=1);
   UPDATE help_requests SET board_visible=1
   WHERE id IN (SELECT request_id FROM open_request_sources
                WHERE platform=NEW.platform AND user_id=NEW.user_id)
@@ -287,9 +287,9 @@ WHEN NOT EXISTS(SELECT 1 FROM help_requests WHERE state=1 AND taken_by_discord_u
   OR NOT EXISTS(SELECT 1 FROM assigned_sources WHERE platform=NEW.platform AND user_id=NEW.user_id)
 BEGIN
   UPDATE activity_board_messages SET version=version+1
-    WHERE version>0 AND (version=rendered OR lease_token IS NOT NULL) AND game_mode IN (SELECT game_mode FROM help_requests
-      WHERE board_visible=1 AND id IN (
-        SELECT request_id FROM open_request_sources WHERE platform=NEW.platform AND user_id=NEW.user_id));
+    WHERE version>0 AND (version=rendered OR lease_token IS NOT NULL) AND game_mode IN (
+      SELECT r.game_mode FROM open_request_sources s CROSS JOIN help_requests r ON r.id=s.request_id
+      WHERE s.platform=NEW.platform AND s.user_id=NEW.user_id AND r.board_visible=1);
   UPDATE help_requests SET board_visible=1
   WHERE id IN (SELECT request_id FROM open_request_sources
                WHERE platform=NEW.platform AND user_id=NEW.user_id)

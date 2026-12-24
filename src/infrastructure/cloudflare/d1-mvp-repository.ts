@@ -169,6 +169,32 @@ export class D1MvpRepository
 
   private async prepareBooking(input: CreateHelpRequest, validated: ValidatedCreateRequest) {
     const { timestamp } = validated;
+    if (input.verifiedTwitchId !== undefined) {
+      // The form already resolved this profile. Recheck ownership in the batch
+      // before editing display fields. Booking must never move a verified link.
+      const { twitchLogin } = validated;
+      return {
+        twitchLogin,
+        statements: [
+          this.database
+            .prepare(`SELECT json_extract('{}',CASE WHEN EXISTS(
+            SELECT 1 FROM user_mappings WHERE twitch_login=? AND discord_user_id=? AND twitch_user_id=?
+            AND twitch_link_verified_at IS NOT NULL) THEN '$' ELSE 'discord_link_conflict' END)`)
+            .bind(twitchLogin, input.discordUserId ?? null, input.verifiedTwitchId),
+          this.database
+            .prepare(`UPDATE user_mappings
+          SET discord_display_name=coalesce(?1,discord_display_name),in_game_name=coalesce(?2,in_game_name),updated_at=max(updated_at,?3)
+          WHERE twitch_login=?4 AND ((?1 IS NOT NULL AND discord_display_name IS NOT ?1)
+            OR (?2 IS NOT NULL AND in_game_name IS NOT ?2))`)
+            .bind(
+              input.discordDisplayName ?? null,
+              input.inGameName?.trim() ?? null,
+              timestamp,
+              twitchLogin,
+            ),
+        ],
+      };
+    }
     const { twitchLogin, statements } = await this.identities.prepareRequestMapping({
       twitchLogin: validated.twitchLogin,
       ...(input.twitchUserId === undefined ? {} : { twitchUserId: input.twitchUserId }),
@@ -182,15 +208,7 @@ export class D1MvpRepository
         ? { twitchObservationTimestamp: timestamp }
         : {}),
     });
-    if (input.verifiedTwitchId !== undefined) {
-      statements.unshift(
-        this.database
-          .prepare(`SELECT json_extract('{}',CASE WHEN EXISTS(
-        SELECT 1 FROM user_mappings WHERE twitch_login=? AND discord_user_id=? AND twitch_user_id=?
-        AND twitch_link_verified_at IS NOT NULL) THEN '$' ELSE 'discord_link_conflict' END)`)
-          .bind(twitchLogin, input.discordUserId ?? null, input.verifiedTwitchId),
-      );
-    } else if (input.discordUserId !== undefined) {
+    if (input.discordUserId !== undefined) {
       statements.unshift(this.identities.discordAttachmentGuard(twitchLogin, input.discordUserId));
     }
     return { twitchLogin, statements };
@@ -303,10 +321,10 @@ export class D1MvpRepository
     const { results: bookings } = await this.database
       .prepare(`
       SELECT r.map_id AS mapId, r.taken_by_discord_user_id AS leaderDiscordUserId,
-        CASE WHEN r.taken_by_discord_user_id IS NOT NULL THEN (SELECT twitch_login FROM user_mappings WHERE discord_user_id=r.taken_by_discord_user_id AND twitch_link_verified_at IS NOT NULL) END AS leaderLogin,
+        CASE WHEN ?1=1 AND r.taken_by_discord_user_id IS NOT NULL THEN (SELECT twitch_login FROM user_mappings WHERE discord_user_id=r.taken_by_discord_user_id AND twitch_link_verified_at IS NOT NULL) END AS leaderLogin,
         CASE r.game_mode WHEN 0 THEN 'pvp-seasonal' WHEN 1 THEN 'pvp' ELSE 'pve' END AS gameMode
       FROM help_requests r
-      WHERE r.id IN (SELECT request_id FROM open_request_sources WHERE platform=? AND user_id=?)
+      WHERE r.id IN (SELECT request_id FROM open_request_sources WHERE platform=?1 AND user_id=?2)
       ORDER BY r.taken_by_discord_user_id IS NULL,r.created_at,r.id LIMIT 39`)
       .bind(PLATFORM[caller.platform], caller.userId)
       .all<QueueSelectionRow>();

@@ -94,7 +94,7 @@
     "activity:return-all": {
       "bindingCalls": 1,
       "statements": 1,
-      "rowsRead": 410,
+      "rowsRead": 370,
       "rowsWritten": 119
     },
     "activity:take-all": {

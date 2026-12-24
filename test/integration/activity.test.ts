@@ -450,6 +450,7 @@ it("shows the assigned leader and other bookings only to an authenticated owner"
       "INSERT INTO user_mappings(twitch_login,twitch_user_id,discord_user_id,twitch_link_verified_at,created_at,updated_at) VALUES('guide','guide-id','leader',1,1,1)",
     )
     .run();
+  expect(await repo.getQueueFacts({ platform: "discord", userId: "manual" })).toEqual(facts);
   expect((await repo.getQueueFacts({ platform: "twitch", userId: "viewer" })).caller).toMatchObject(
     { leaderLogin: "guide" },
   );

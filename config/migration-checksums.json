@@ -20,6 +20,6 @@
     "0017_request_management.sql": "a6acbcf9c4b75b8d8368d97e60251e6605a946213746c4e3df956b5a893d56e6",
     "0018_review_all_open_requests.sql": "bdf8fc9c7a3a1ce350165da5f8d49a994731f4d7b83ef9cfcb3a42fba4b21f66",
     "0019_index_login_history.sql": "574ff956a1420b71a12596c9de1afef0af73ba71a50de4a4b6970bc6c79a1fdb",
-    "0020_request_only.sql": "7af4766ce3bd7b56995925d826086a57902ea8ce4c9a21478de6f5fdc054c16b"
+    "0020_request_only.sql": "57d9d243d73faa44a8b183ec26c8091082e90f160586fbb18713c18e06547c70"
   }
 }

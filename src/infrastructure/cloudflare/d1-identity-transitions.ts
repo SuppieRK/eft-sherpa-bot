@@ -127,10 +127,16 @@ export class D1IdentityTransitions {
       .bind(twitchLogin, discordUserId);
   }
 
-  private mappingStatements(input: MappingInput): D1PreparedStatement[] {
+  private mappingStatements(input: MappingInput, previousLogin?: string): D1PreparedStatement[] {
     const statements: D1PreparedStatement[] = [];
     const twitchObservationTimestamp = input.twitchObservationTimestamp ?? 0;
-    if (input.twitchUserId !== undefined) {
+    // Only a rename needs to move the stable ID. A concurrent change still
+    // has to pass the unique ID constraint and the stable identity trigger.
+    if (
+      input.twitchUserId !== undefined &&
+      previousLogin !== undefined &&
+      previousLogin !== input.twitchLogin
+    ) {
       statements.push(
         this.database
           .prepare(
@@ -349,7 +355,7 @@ export class D1IdentityTransitions {
         twitchLogin: resolution.twitchLogin,
         statements: [
           ...this.reassign(observation, resolution.former, resolution.login),
-          ...this.mappingStatements(mapping),
+          ...this.mappingStatements(mapping, stable?.twitchLogin),
         ],
       };
     if (resolution.kind === "merge") {
@@ -362,7 +368,10 @@ export class D1IdentityTransitions {
         ],
       };
     }
-    return { twitchLogin: resolution.twitchLogin, statements: this.mappingStatements(mapping) };
+    return {
+      twitchLogin: resolution.twitchLogin,
+      statements: this.mappingStatements(mapping, stable?.twitchLogin),
+    };
   }
 
   async observe(input: {
@@ -380,7 +389,10 @@ export class D1IdentityTransitions {
     if (resolution.kind === "reused") {
       await this.database.batch([
         ...this.reassign(observation, resolution.former, resolution.login),
-        ...this.mappingStatements({ ...observation, twitchObservationTimestamp: timestamp }),
+        ...this.mappingStatements(
+          { ...observation, twitchObservationTimestamp: timestamp },
+          stable?.twitchLogin,
+        ),
       ]);
       return;
     }
