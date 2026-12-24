@@ -1,7 +1,7 @@
 import type { CommunityConfig } from "../../config/community";
 import { isTwitchIdentityConflict } from "../../domain/sherpa-repository";
 import { normalizeTwitchLogin } from "../../domain/user-identity";
-import { D1IdentityTransitions } from "../cloudflare/d1-identity-transitions";
+import { D1IdentityTransitions, verifiedMapping } from "../cloudflare/d1-identity-transitions";
 import type { CloudflareEnvironment } from "../cloudflare/environment";
 import { resolveReusedLogin } from "../twitch/twitch-api";
 import { discordReceipt } from "./mutation-lifecycle";
@@ -18,10 +18,10 @@ async function digest(value: string) {
 
 export function verifiedProfile(db: D1Database, actor: string) {
   return db
-    .prepare(`SELECT twitch_login,twitch_user_id,in_game_name FROM user_mappings
-    WHERE discord_user_id=? AND twitch_link_verified_at IS NOT NULL AND twitch_user_id IS NOT NULL AND twitch_login NOT GLOB 'retired-*'`)
+    .prepare(`SELECT twitch_login,in_game_name FROM user_mappings
+    WHERE discord_user_id=? AND ${verifiedMapping}`)
     .bind(actor)
-    .first<{ twitch_login: string; twitch_user_id: string; in_game_name: string | null }>();
+    .first<{ twitch_login: string; in_game_name: string | null }>();
 }
 
 export async function beginLink(env: CloudflareEnvironment, actor: string, interactionId: string) {

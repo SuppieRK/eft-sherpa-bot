@@ -79,6 +79,12 @@ it("releases all live groups once and rolls back an interruption", async () => {
   const repo = new D1MvpRepository(db);
   expect((await repo.getDiagnostics()).requestOnly).toBe(false);
   expect(await repo.getStaffStatistics()).toMatchObject({ openRequests: 10, helpedRequests: 1 });
+  // Dropping the group tables releases memberships without rewriting every group.
+  await db
+    .prepare(
+      "CREATE TRIGGER no_group_rewrite BEFORE UPDATE ON raid_groups BEGIN SELECT RAISE(ABORT,'group rewrite'); END",
+    )
+    .run();
   await migrate();
   await migrate();
   expect(await assignment()).toEqual(before);

@@ -27,6 +27,7 @@ export const USER_OPERATION_IDS = [
   "twitch.request.invalid",
   "twitch.request.invalid.expired-receipts",
   "twitch.queue.expired-receipts",
+  "scheduled.receipts",
   "twitch.request.exact-replay",
   "twitch.queue.p10",
   "twitch.queue.p50",
@@ -60,6 +61,7 @@ export const FOCUSED_D1_OPERATION_IDS = [
   "twitch.request.invalid",
   "twitch.request.invalid.expired-receipts",
   "twitch.queue.expired-receipts",
+  "scheduled.receipts",
   "twitch.request.exact-replay",
   "discord.queue.p10",
   "discord.queue.p50",
@@ -76,6 +78,7 @@ export const BENCHMARK_SCALES_BY_OPERATION: Readonly<
 > = {
   "twitch.request.invalid.expired-receipts": [1_000],
   "twitch.queue.expired-receipts": [1_000],
+  "scheduled.receipts": [1_000],
   "twitch.request.concurrent-exact-10": [1_000],
 };
 
@@ -130,7 +133,8 @@ export const OPERATION_FAMILY_BY_ID: Readonly<Record<UserOperationId, BenchmarkO
   "twitch.request.already-active": "twitch:request",
   "twitch.request.invalid": "twitch:request",
   "twitch.request.invalid.expired-receipts": "twitch:request",
-  "twitch.queue.expired-receipts": "maintenance:receipts",
+  "twitch.queue.expired-receipts": "twitch:queue",
+  "scheduled.receipts": "maintenance:receipts",
   "twitch.request.exact-replay": "twitch:request",
   "twitch.queue.p10": "twitch:queue",
   "twitch.queue.p50": "twitch:queue",

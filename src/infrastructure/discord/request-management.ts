@@ -15,7 +15,6 @@ import type {
   DiscordApplicationCommandInteraction,
   DiscordMessageComponentInteraction,
 } from "./interactions";
-import { executeDiscordMutation } from "./mutation-lifecycle";
 
 function reply(
   update: boolean,
@@ -177,19 +176,14 @@ export async function reviewRequests(
         [button("Remove", control.replace(":ask:", ":remove:"), false, 4), back],
       );
   } else {
-    const result = await executeDiscordMutation(
-      { ...dependencies, deliveryId: interaction.interactionId, eventType: "requests:remove" },
-      () =>
-        repository.removeOpenRequest({
-          mode,
-          requestId,
-          revision,
-          streamer,
-          now: changedAt.getTime(),
-        }),
-    );
-    if (result.outcome === "duplicate") return invalid();
-    if (result.value) {
+    const removed = await repository.removeOpenRequest({
+      mode,
+      requestId,
+      revision,
+      streamer,
+      now: changedAt.getTime(),
+    });
+    if (removed) {
       refreshAfterRequestChange(dependencies);
       notice = "\nRequest removed.";
     }

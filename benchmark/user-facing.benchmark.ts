@@ -45,14 +45,17 @@ interface ExternalCall {
   body: string;
 }
 
-interface PreparedOperation {
-  request: Request;
-  execute?(
-    worker: ReturnType<typeof createWorker>,
-    environment: CloudflareEnvironment,
-  ): Promise<{ response: Response; wallMs: number }>;
+type PreparedOperation = (
+  | { request: Request; execute?: never }
+  | {
+      execute(
+        worker: ReturnType<typeof createWorker>,
+        environment: CloudflareEnvironment,
+      ): Promise<{ response: Response; wallMs: number }>;
+    }
+) & {
   verify(response: Response): Promise<void> | void;
-}
+};
 
 function groupStatementUsage(
   statements: readonly Readonly<D1StatementUsage>[],
@@ -101,6 +104,8 @@ class DiscordMock implements Pick<Fetcher, "fetch"> {
     if (url.hostname !== "discord.benchmark.invalid") {
       throw new Error(`Unexpected Discord network request: ${request.url}`);
     }
+    if (url.pathname.endsWith("/threads/active")) return Response.json({ threads: [] });
+    if (url.pathname.endsWith("/channels")) return Response.json([]);
     const body =
       request.method === "POST" || request.method === "PATCH" ? await request.text() : "";
     this.calls.push({ method: request.method, url: request.url, body });
@@ -627,7 +632,6 @@ function operationDefinitions(input: {
         });
         const requests = Array.from({ length: 10 }, () => request.clone());
         return {
-          request,
           execute: (worker, environment) =>
             runConcurrentWorkerRequests(worker, environment, requests),
           async verify(response) {
@@ -724,7 +728,7 @@ function operationDefinitions(input: {
     },
     {
       id: "twitch.queue.expired-receipts",
-      label: "Twitch !queue with expired-receipt cleanup",
+      label: "Twitch !queue leaves expired receipts for cron",
       async prepare(_seed, sample) {
         await seedExpiredReceiptBacklog(600);
         return {
@@ -740,7 +744,31 @@ function operationDefinitions(input: {
               `SELECT count(*) AS count FROM event_receipts
                WHERE delivery_id LIKE 'bench-op-expired-%'`,
             ).first<{ count: number }>();
-            expect(remaining?.count).toBe(500);
+            expect(remaining?.count).toBe(600);
+          },
+        };
+      },
+    },
+    {
+      id: "scheduled.receipts",
+      label: "Scheduled cleanup with 600 expired receipts",
+      async prepare() {
+        await seedExpiredReceiptBacklog(600);
+        return {
+          async execute(worker, environment) {
+            const start = performance.now();
+            await worker.scheduled({ scheduledTime: Date.now() }, environment);
+            return {
+              response: new Response(null, { status: 204 }),
+              wallMs: performance.now() - start,
+            };
+          },
+          async verify() {
+            expect(
+              await env.DB.prepare(
+                "SELECT count(*) FROM event_receipts WHERE delivery_id LIKE 'bench-op-expired-%'",
+              ).first("count(*)"),
+            ).toBe(500);
           },
         };
       },

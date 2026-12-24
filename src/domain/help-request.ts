@@ -1,8 +1,7 @@
 import type { GameMode } from "./game-mode";
 import { resolveTarkovMap, TARKOV_MAPS } from "./maps/catalog";
-import { normalizeTwitchLogin } from "./user-identity";
 
-type RequestFormField = "twitchLogin" | "inGameName" | "map" | "objective" | "notes";
+type RequestFormField = "inGameName" | "map" | "objective" | "notes";
 
 export const REQUEST_OBJECTIVE_MAX_LENGTH = 150;
 export const REQUEST_NOTES_MAX_LENGTH = 250;
@@ -13,7 +12,6 @@ export interface RequestFormInput {
   map: string;
   objective: string;
   notes?: string;
-  twitchLogin: string;
 }
 
 interface ValidatedRequestForm {
@@ -22,7 +20,6 @@ interface ValidatedRequestForm {
   mapId: string;
   objective: string;
   notes?: string;
-  twitchLogin: string;
 }
 
 interface RequestFormIssue {
@@ -39,19 +36,11 @@ function optionalTrimmed(value: string | undefined): string | undefined {
 }
 
 export function validateRequestForm(input: RequestFormInput): RequestFormValidation {
-  const twitchLogin = normalizeTwitchLogin(input.twitchLogin);
   const inGameName = input.inGameName.trim();
   const objective = input.objective.trim();
   const notes = optionalTrimmed(input.notes);
   const map = resolveTarkovMap(input.map);
   const issues: RequestFormIssue[] = [];
-
-  if (twitchLogin === undefined) {
-    issues.push({
-      field: "twitchLogin",
-      message: "Enter your Twitch name using letters, numbers, or underscore.",
-    });
-  }
 
   if (inGameName.length === 0) {
     issues.push({ field: "inGameName", message: "Enter your in-game name." });
@@ -67,7 +56,7 @@ export function validateRequestForm(input: RequestFormInput): RequestFormValidat
   if (notes !== undefined && notes.length > REQUEST_NOTES_MAX_LENGTH) {
     issues.push({ field: "notes", message: "Keep notes to 250 characters or fewer." });
   }
-  if (issues.length > 0 || map === undefined || twitchLogin === undefined) {
+  if (issues.length > 0 || map === undefined) {
     return { valid: false, issues };
   }
 
@@ -76,7 +65,6 @@ export function validateRequestForm(input: RequestFormInput): RequestFormValidat
     value: {
       gameMode: input.gameMode,
       inGameName,
-      twitchLogin,
       mapId: map.id,
       objective,
       ...(notes === undefined ? {} : { notes }),

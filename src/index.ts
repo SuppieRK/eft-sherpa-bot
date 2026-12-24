@@ -462,25 +462,18 @@ async function handleDiscordRequestModal(
     }
     return new Response("Unsupported modal", { status: 400 });
   }
-  const profile = await verifiedProfile(dependencies.environment.DB, interaction.discordUserId);
-  if (!profile) return discordEphemeralMessage("Connect Twitch with /request before booking.");
-  const validation = validateDiscordRequestModal(
-    interaction.values,
-    gameMode,
-    profile.twitch_login,
-  );
+  const validation = validateDiscordRequestModal(interaction.values, gameMode);
   if (!validation.valid) {
     return discordEphemeralMessage(buildDiscordRequestValidationReply(validation));
   }
   const created = await repository.createRequest({
     sourcePlatform: "discord",
-    verifiedTwitchId: profile.twitch_user_id,
+    verified: true,
     sourceDeliveryId: interaction.interactionId,
     discordUserId: interaction.discordUserId,
     ...(interaction.discordDisplayName === undefined
       ? {}
       : { discordDisplayName: interaction.discordDisplayName }),
-    twitchLogin: validation.value.twitchLogin,
     gameMode: validation.value.gameMode,
     inGameName: validation.value.inGameName,
     mapId: validation.value.mapId,
@@ -488,6 +481,7 @@ async function handleDiscordRequestModal(
     ...(validation.value.notes === undefined ? {} : { notes: validation.value.notes }),
     observedAt: changedAt,
   });
+  if (!created) return discordEphemeralMessage("Connect Twitch with /request before booking.");
   if (created.outcome !== "duplicate_delivery") {
     context.waitUntilTask("discord.activity", (background) =>
       publishActivity(background, communityConfig),
@@ -901,9 +895,6 @@ async function handleTwitchEventSub(
     replyText: commandResult.replyText,
     ...(replyToMessage ? { replyToMessageId: event.messageId } : {}),
   });
-  context.waitUntilTask("twitch.receipt_cleanup", async (backgroundEnvironment) => {
-    await new D1MvpRepository(backgroundEnvironment.DB).maintainExpiredReceipts(observedAt);
-  });
   context.waitUntilTask("twitch.reply_delivery", async (backgroundEnvironment) => {
     await deliverTwitchReply({
       environment: backgroundEnvironment,
@@ -1041,6 +1032,9 @@ export function createWorker(communityConfigOverride?: CommunityConfig) {
       environment: CloudflareEnvironment,
     ) {
       const config = communityConfigOverride ?? communityConfigFromEnvironment(environment);
+      await new D1MvpRepository(environment.DB)
+        .maintainExpiredReceipts(new Date(scheduledTime))
+        .catch(() => logDiagnostic("warn", "receipt_cleanup_failed"));
       await sweepActivity(environment, scheduledTime, config.discord.guildId);
       await publishActivity(environment, config);
     },

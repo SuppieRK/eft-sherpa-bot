@@ -5,6 +5,9 @@ import {
 } from "../../domain/sherpa-repository";
 import { isRetiredLogin, normalizeTwitchLogin, retiredLogin } from "../../domain/user-identity";
 
+export const verifiedMapping =
+  "twitch_link_verified_at IS NOT NULL AND twitch_user_id IS NOT NULL AND twitch_login NOT GLOB 'retired-*'";
+
 export interface UserMappingRow {
   twitchLogin: string;
   twitchUserId: string | null;
@@ -382,6 +385,12 @@ export class D1IdentityTransitions {
     const twitchLogin = normalizeTwitchLogin(input.twitchLogin);
     if (twitchLogin === undefined) throw new RepositoryInvariantError("Enter a valid Twitch name.");
     const timestamp = input.observedAt.getTime();
+    // An unchanged login matches one row on both unique keys, so it needs no lookup.
+    const refresh = this.database
+      .prepare(`UPDATE user_mappings SET twitch_observed_at=?1,updated_at=max(updated_at,?1)
+        WHERE twitch_user_id=?2 AND twitch_login=?3 AND twitch_observed_at<?1 RETURNING 1`)
+      .bind(timestamp, input.twitchUserId, twitchLogin);
+    if (await refresh.first()) return;
     const { stable, target } = await this.lookup(input.twitchUserId, twitchLogin);
     const observation = { twitchLogin, twitchUserId: input.twitchUserId, timestamp };
     const resolution = await resolveObservation(observation, stable, target, this.resolveLogin);
@@ -407,14 +416,8 @@ export class D1IdentityTransitions {
       stable.twitchUserId === input.twitchUserId &&
       target?.twitchUserId === input.twitchUserId
     ) {
-      if (Number(stable.twitchObservedAt ?? 0) < timestamp) {
-        await this.database
-          .prepare(`UPDATE user_mappings
-          SET twitch_observed_at = ?, updated_at = max(updated_at, ?)
-          WHERE twitch_user_id = ? AND twitch_login = ? AND twitch_observed_at < ?`)
-          .bind(timestamp, timestamp, input.twitchUserId, twitchLogin, timestamp)
-          .run();
-      }
+      // A concurrent insert can appear between the guarded update and the lookup.
+      if (Number(stable.twitchObservedAt) < timestamp) await refresh.run();
       return;
     }
     if (stable !== undefined && stable.twitchLogin !== twitchLogin && target === undefined) {

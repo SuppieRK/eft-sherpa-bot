@@ -18,6 +18,32 @@ async function ensureCommunityState(): Promise<void> {
 }
 
 describe("requests, receipts and identities", () => {
+  it("rejects an invalid login and detects a suppressed booking insert", async ({
+    onTestFinished,
+  }) => {
+    onTestFinished(async () => {
+      await env.DB.exec("DROP TRIGGER IF EXISTS lost_insert");
+    });
+    const input = {
+      sourcePlatform: "twitch" as const,
+      twitchUserId: "t",
+      twitchLogin: "viewer",
+      sourceDeliveryId: "first",
+      gameMode: "pve" as const,
+      mapId: "woods",
+      objective: "Task",
+      observedAt: now,
+    };
+    const repo = repository();
+    await expect(repo.createRequest({ ...input, twitchLogin: "bad name" })).rejects.toThrow(
+      "valid Twitch name",
+    );
+    await env.DB.prepare(
+      "CREATE TRIGGER lost_insert BEFORE INSERT ON help_requests BEGIN SELECT RAISE(IGNORE); END",
+    ).run();
+    await expect(repo.createRequest(input)).rejects.toThrow("request was not stored");
+  });
+
   it("replays the closed booking before a newer active match in one batch", async () => {
     const input = {
       sourcePlatform: "discord" as const,
@@ -338,7 +364,7 @@ describe("requests, receipts and identities", () => {
       observedAt: new Date(now.getTime() + 60_000),
     });
 
-    expect(metrics.snapshot()).toMatchObject({ statements: 2 });
+    expect(metrics.snapshot()).toMatchObject({ statements: 1 });
     await expect(
       env.DB.prepare(
         `SELECT twitch_user_id AS twitchUserId, updated_at AS updatedAt,
@@ -350,6 +376,31 @@ describe("requests, receipts and identities", () => {
       updatedAt: now.getTime() + 60_000,
       twitchObservedAt: now.getTime() + 60_000,
     });
+  });
+
+  it("keeps the newest observation when the first update misses an existing identity", async ({
+    onTestFinished,
+  }) => {
+    onTestFinished(async () => {
+      await env.DB.exec("DROP TRIGGER IF EXISTS lost_refresh");
+    });
+    const repo = repository();
+    const identity = { twitchUserId: "same-id", twitchLogin: "same_viewer", observedAt: now };
+    await repo.observeTwitchIdentity(identity);
+    await repo.observeTwitchIdentity(identity);
+    // Simulate a lost first update. The fallback finds the same identity with an older timestamp.
+    await env.DB.prepare(`CREATE TRIGGER lost_refresh BEFORE UPDATE OF twitch_observed_at ON user_mappings
+      WHEN OLD.updated_at=OLD.twitch_observed_at BEGIN
+        UPDATE user_mappings SET updated_at=updated_at+1 WHERE twitch_user_id=OLD.twitch_user_id;
+        SELECT RAISE(IGNORE);
+      END`).run();
+    const later = now.getTime() + 1000;
+    await repo.observeTwitchIdentity({ ...identity, observedAt: new Date(later) });
+    expect(
+      await env.DB.prepare("SELECT twitch_observed_at FROM user_mappings").first(
+        "twitch_observed_at",
+      ),
+    ).toBe(later);
   });
 
   it("moves a conflicting Twitch platform ID to its newly observed login", async () => {
@@ -675,23 +726,20 @@ describe("requests, receipts and identities", () => {
     ).resolves.toEqual({ twitchUserId: "discord-stable-id" });
   });
 
-  it("preserves saved names when omitted and rejects a verified booking without its Discord caller", async () => {
+  it("preserves saved names and rejects a verified booking for another Discord caller", async () => {
     await env.DB.prepare(`INSERT INTO user_mappings(twitch_login,twitch_user_id,discord_user_id,discord_display_name,in_game_name,created_at,updated_at,twitch_link_verified_at)
       VALUES('saved','t','d','Member','PMC',1,1,1)`).run();
     const repo = repository();
     const booking = {
       sourcePlatform: "discord" as const,
       sourceDeliveryId: "saved",
-      verifiedTwitchId: "t",
-      twitchLogin: "saved",
+      verified: true as const,
       gameMode: "pve" as const,
       mapId: "customs",
       objective: "Task",
       observedAt: now,
     };
-    await expect(repo.createRequest({ ...booking, twitchUserId: "t" })).rejects.toThrow(
-      "linked to another Discord member",
-    );
+    expect(await repo.createRequest({ ...booking, discordUserId: "unlinked" })).toBeUndefined();
     expect(await repo.createRequest({ ...booking, discordUserId: "d" })).toMatchObject({
       outcome: "created",
     });
@@ -712,8 +760,7 @@ describe("requests, receipts and identities", () => {
       sourcePlatform: "discord" as const,
       sourceDeliveryId: "first",
       discordUserId: "d",
-      twitchLogin: "linked_viewer",
-      verifiedTwitchId: "t",
+      verified: true as const,
       gameMode: "pve" as const,
       mapId: "customs",
       objective: "Task",
@@ -722,7 +769,7 @@ describe("requests, receipts and identities", () => {
       observedAt: now,
     };
     await repo.createRequest(booking);
-    expect(metrics.snapshot()).toMatchObject({ bindingCalls: 1, statements: 5 });
+    expect(metrics.snapshot()).toMatchObject({ bindingCalls: 1, statements: 4 });
     const changedAt = new Date(now.getTime() + 1);
     const changed = {
       ...booking,
@@ -743,9 +790,9 @@ describe("requests, receipts and identities", () => {
       ).raw(),
     ).toEqual([["Second name", "Second PMC", changedAt.getTime()]]);
     await env.DB.prepare("UPDATE user_mappings SET twitch_link_verified_at=NULL").run();
-    await expect(
-      repo.createRequest({ ...booking, sourceDeliveryId: "reset", mapId: "woods" }),
-    ).rejects.toThrow("linked to another Discord member");
+    expect(
+      await repo.createRequest({ ...booking, sourceDeliveryId: "reset", mapId: "woods" }),
+    ).toBeUndefined();
     expect(await env.DB.prepare("SELECT count(*) FROM help_requests").raw()).toEqual([[1]]);
   });
 });

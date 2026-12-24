@@ -716,3 +716,28 @@ it("retains both source timestamps, expires only once, and restores availability
     await db.prepare("SELECT expiry_processed FROM recent_activity WHERE user_id='viewer'").first(),
   ).toEqual({ expiry_processed: null });
 });
+
+it("cleans expired receipts on schedule and isolates cleanup failures from publishing", async () => {
+  await db
+    .prepare(
+      "INSERT OR REPLACE INTO community_state(community_id,created_at,updated_at,receipt_cleanup_after) VALUES('butcoffee',1,1,0)",
+    )
+    .run();
+  await db
+    .prepare(
+      "INSERT INTO event_receipts(platform,delivery_id,event_type,received_at) VALUES(1,'old','queue',0),(0,'new','activity',?)",
+    )
+    .bind(now)
+    .run();
+  const worker = createWorker(testCommunityConfig);
+  await worker.scheduled({ scheduledTime: now }, env);
+  expect(await db.prepare("SELECT delivery_id FROM event_receipts").raw()).toEqual([["new"]]);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  await db
+    .prepare(
+      "CREATE TRIGGER block_cleanup BEFORE UPDATE OF receipt_cleanup_after ON community_state BEGIN SELECT RAISE(ABORT,'cleanup failed'); END",
+    )
+    .run();
+  await worker.scheduled({ scheduledTime: now + 900000 }, env);
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining("receipt_cleanup_failed"));
+});

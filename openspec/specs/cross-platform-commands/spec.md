@@ -77,7 +77,7 @@ Every Discord bot reply that refers to a slash command SHALL surround the comple
 - **THEN** the private guidance renders `/board` as inline code
 
 ### Requirement: Inbound commands are authenticated and idempotent
-The system SHALL verify platform signatures and a ten-minute timestamp window before parsing private data. It SHALL validate complete Twitch request arguments in memory before any D1 operation. Invalid Twitch request guidance SHALL be best-effort and SHALL NOT claim a delivery receipt, observe identity, run receipt maintenance, or otherwise access D1. The system SHALL retain completed delivery protection for 24 hours and purge expired receipts only through bounded leased background maintenance after valid persisted commands. Discord request creation SHALL use its source-delivery uniqueness instead of storing a redundant mutation receipt. Every other Discord mutation SHALL either commit its completion receipt atomically with the guarded D1 mutation or retain an incomplete retryable receipt until the durable mutation succeeds. For valid commands, Twitch SHALL check for an exact stored delivery before it performs command-side D1 work, SHALL store a new reply with the command result atomically, and SHALL permit only the stored winner to send a reply or synchronize the board. A failed persisted Twitch reply SHALL remain eligible for one atomically claimed retry.
+The system SHALL verify platform signatures and a ten-minute timestamp window before parsing private data. It SHALL validate complete Twitch request arguments in memory before any D1 operation. Invalid Twitch request guidance SHALL be best-effort and SHALL NOT claim a delivery receipt, observe identity, run receipt maintenance, or otherwise access D1. The system SHALL retain completed delivery protection for 24 hours and purge expired receipts only through bounded leased maintenance on the one-minute schedule. Discord request creation SHALL use its source-delivery uniqueness instead of storing a redundant mutation receipt. Take, Release, Complete, Cancel, withdrawal and Remove SHALL validate and consume the current request revision atomically. These six actions SHALL NOT claim a separate delivery receipt. Each other Discord mutation SHALL either commit its completion receipt atomically with the guarded D1 mutation or retain an incomplete retryable receipt until the durable mutation succeeds. For valid commands, Twitch SHALL check for an exact stored delivery before it performs command-side D1 work, SHALL store a new reply with the command result atomically, and SHALL permit only the stored winner to send a reply or synchronize the board. A failed persisted Twitch reply SHALL remain eligible for one atomically claimed retry.
 
 #### Scenario: Twitch request arguments are invalid
 - **WHEN** a signed Twitch request command is missing a mode, map, or valid goal
@@ -169,7 +169,7 @@ After the raid start commits, the system SHALL return the Discord interaction re
 
 ### Requirement: Discord mutation completion failures retain the claim
 
-Discord Twitch-link edits, missing-Discord edits, missing-EFT-name edits, and staff raid actions SHALL use the same receipt lifecycle. If the guarded action returns successfully but saving receipt completion fails, the Worker SHALL retain the pending claim until its existing lease expires. It SHALL NOT release that claim immediately or retry the action automatically. An action failure before it returns SHALL release its claim using the existing token predicate. Expected staff domain rejections SHALL return the existing private response and complete the receipt. Cleanup SHALL run as tracked background work only after successful receipt completion.
+Discord EFT name edits SHALL use a leased receipt. Keep atomic receipts for account, navigation, board opening and Ping actions. If the guarded action returns successfully but saving receipt completion fails, the Worker SHALL retain the pending claim until its existing lease expires. It SHALL NOT release that claim immediately or retry the action automatically. An action failure before it returns SHALL release its claim using the existing token predicate. Expected staff domain rejections SHALL return the existing private response and complete the receipt.
 
 #### Scenario: Completion storage fails after an action succeeds
 
@@ -186,10 +186,10 @@ Discord Twitch-link edits, missing-Discord edits, missing-EFT-name edits, and st
 - **WHEN** staff select an action that raises an expected domain rejection
 - **THEN** the Worker returns the existing private guidance and completes the receipt without applying the rejected transition
 
-#### Scenario: Cleanup fails after completion
-
-- **WHEN** receipt completion succeeds and background cleanup fails
-- **THEN** the action response and completed receipt remain successful and background telemetry records the failure
+#### Scenario: Request actions overlap
+- **WHEN** more than one caller uses a request revision for an authorized transition
+- **THEN** only the winner changes the request, updates counts and credit, and triggers publication
+- **AND** a failed transaction leaves the revision available for retry
 
 #### Scenario: Pending claim expires
 

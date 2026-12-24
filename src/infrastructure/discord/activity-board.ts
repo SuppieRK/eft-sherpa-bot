@@ -124,6 +124,7 @@ interface Board {
   anchor_time: number | null;
   anchor_id: number | null;
   direction: number;
+  first_page?: string | null;
 }
 
 export function requestDetails(ids: string) {
@@ -167,6 +168,17 @@ async function page(db: D1Database, board: Board) {
       ...(board.anchor_id === null ? [] : [board.anchor_map, board.anchor_time, board.anchor_id]),
     )
     .all<ActivityRow>();
+  return fitPage(board, results);
+}
+
+// The lease claim also returns the first page, from the same snapshot as its version.
+const firstPage = `iif(anchor_id IS NULL,(SELECT json_group_array(json_object('id',id,'map_id',map_id,'created_at',created_at,
+  'objective',objective,'twitch_login',twitch_login,'revision',revision,'leader',leader,'contact',contact,'active',active))
+  FROM (${requestDetails(`SELECT id,map_id,created_at FROM help_requests WHERE game_mode=activity_board_messages.game_mode
+    AND board_visible=1 ORDER BY map_id,created_at,id LIMIT 11`)} ORDER BY p.map_id,p.created_at,p.id)),NULL) first_page`;
+
+function fitPage(board: Board, results: ActivityRow[]) {
+  const reverse = board.direction < 0;
   // Discord counts the container, title, action row and three navigation buttons.
   // Fit each heading and its first request together, including on backwards seeks.
   let remaining = 40 - 6;
@@ -225,20 +237,16 @@ export async function openActivity(
 ) {
   const db = environment.DB;
   const { staffChannelId, guildId } = config.discord;
-  const [receipt] = await db.batch([
-    discordReceipt(db, interaction.interactionId, "activity"),
-    db.prepare(
-      `UPDATE activity_board_messages SET version=version+1 WHERE changes()=1 AND version=rendered`,
-    ),
-  ]);
-  if (!receipt?.meta.changes) return;
-  await publishActivity(environment, config);
-  const boards = await db
-    .prepare(
-      "SELECT game_mode,message_id FROM activity_board_messages WHERE message_id IS NOT NULL",
-    )
-    .all<{ game_mode: number; message_id: string }>();
-  const links = boards.results
+  let boards = await publishActivity(environment, config, true, interaction.interactionId);
+  if (!boards) return;
+  if (boards.length < modeOrder.length) {
+    ({ results: boards } = await db
+      .prepare(
+        "SELECT game_mode,message_id FROM activity_board_messages WHERE message_id IS NOT NULL",
+      )
+      .all<{ game_mode: number; message_id: string }>());
+  }
+  const links = boards
     .toSorted(compareModes)
     .map(
       (row) =>
@@ -256,7 +264,9 @@ export async function openActivity(
 }
 
 async function currentPage(db: D1Database, board: Board) {
-  let current = await page(db, board);
+  let current = board.first_page
+    ? fitPage(board, JSON.parse(board.first_page) as ActivityRow[])
+    : await page(db, board);
   if (!current.rows.length && board.anchor_id !== null) {
     board.direction *= -1;
     board.anchor_id -= board.direction;
@@ -294,26 +304,38 @@ async function writePost(
       board.message_id = null;
     }
   }
-  if (board.message_id) return undefined;
-  const created = (await createDiscordMessage(environment, channel, payload)).id;
-  board.message_id = created;
-  return created;
+  if (board.message_id) return { id: board.message_id, created: false };
+  const { id } = await createDiscordMessage(environment, channel, payload);
+  return { id, created: true };
+}
+
+type Posted = { game_mode: number; message_id: string };
+
+async function claimBoards(db: D1Database, token: string, leaseUntil: number, opened?: string) {
+  const claim = db
+    .prepare(`/* d1:board.claim */ UPDATE activity_board_messages SET lease_token=?1,lease_until=?2,version=version+(version=rendered)
+    WHERE ${opened ? "changes()=1" : "rendered<version"} AND (lease_until IS NULL OR lease_until<=?3) RETURNING *,${firstPage}`)
+    .bind(token, leaseUntil, Date.now());
+  if (!opened) return (await claim.all<Board>()).results;
+  const [receipt, claimed] = await db.batch<Board>([discordReceipt(db, opened, "activity"), claim]);
+  if (!receipt?.meta.changes) return undefined;
+  return claimed?.results;
 }
 
 export async function publishActivity(
   environment: CloudflareEnvironment,
   config: CommunityConfig,
   retry = true,
-) {
+  opened?: string,
+): Promise<Posted[] | undefined> {
   const db = environment.DB;
   const channel = config.discord.staffChannelId;
   const token = crypto.randomUUID();
   const leaseUntil = Date.now() + ACTIVITY_LEASE_MS;
-  const { results } = await db
-    .prepare(`UPDATE activity_board_messages SET lease_token=?,lease_until=?
-    WHERE rendered<version AND (lease_until IS NULL OR lease_until<=?) RETURNING *`)
-    .bind(token, leaseUntil, Date.now())
-    .all<Board>();
+  const results = await claimBoards(db, token, leaseUntil, opened);
+  if (!results) return undefined;
+  if (!results.length) return [];
+  const posted: Posted[] = [];
   let changed = false;
   const firstPublication =
     results.length === modeOrder.length && results.every((board) => !board.message_id);
@@ -321,20 +343,15 @@ export async function publishActivity(
   const publish = async (board: Board) => {
     let created: string | undefined;
     try {
-      created = await writePost(environment, channel, board, leaseUntil);
+      const post = await writePost(environment, channel, board, leaseUntil);
+      if (post.created) created = post.id;
       const saved = await db
         .prepare(`UPDATE activity_board_messages SET message_id=?,rendered=iif(rendered=0 AND version<>?2,0,?2),lease_until=NULL,lease_token=NULL,
         direction=CASE WHEN version=?2 THEN ? ELSE direction END,anchor_id=CASE WHEN version=?2 THEN ? ELSE anchor_id END WHERE game_mode=? AND lease_token=? RETURNING version`)
-        .bind(
-          board.message_id,
-          board.version,
-          board.direction,
-          board.anchor_id,
-          board.game_mode,
-          token,
-        )
+        .bind(post.id, board.version, board.direction, board.anchor_id, board.game_mode, token)
         .first<number>("version");
       if (saved === null) throw new Error("Lost publication lease");
+      posted.push({ game_mode: board.game_mode, message_id: post.id });
       if (created && !firstPublication) replacement = true;
       if (saved !== board.version) changed = true;
     } catch (error) {
@@ -358,9 +375,16 @@ export async function publishActivity(
       await publish(board);
     }
   } else await Promise.all(results.map(publish));
-  if (replacement && (await restorePostOrder(db))) changed = true;
+  if (replacement && (await restorePostOrder(db))) {
+    posted.length = 0;
+    changed = true;
+  }
   // Drain one concurrent change. The next scheduled sweep handles further churn.
-  if (changed && retry) await publishActivity(environment, config, false);
+  if (changed && retry) {
+    await publishActivity(environment, config, false);
+    return [];
+  }
+  return posted;
 }
 
 export async function navigateActivity(

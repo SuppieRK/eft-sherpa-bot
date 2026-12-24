@@ -7,21 +7,25 @@ interface HelpRequestRecord {
   id: number;
 }
 
-export interface CreateHelpRequest {
+interface Booking {
   sourcePlatform: Platform;
   sourceDeliveryId: string;
   discordUserId?: string;
   discordDisplayName?: string;
   twitchUserId?: string;
-  twitchLogin: string;
   gameMode: GameMode;
   inGameName?: string;
   mapId: string;
   objective: string;
   notes?: string;
   observedAt: Date;
-  verifiedTwitchId?: string;
 }
+
+export type CreateHelpRequest = Booking &
+  (
+    | { verified?: never; twitchLogin: string }
+    | { verified: true; sourcePlatform: "discord"; discordUserId: string; twitchUserId?: never }
+  );
 
 export type CreateHelpRequestOutcome =
   | { outcome: "created"; request: HelpRequestRecord }

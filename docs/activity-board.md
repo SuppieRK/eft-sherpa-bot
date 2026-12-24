@@ -44,3 +44,11 @@ Run `npm run benchmark:d1` with local D1. Test one verified viewer with a bookin
 - When a sherpa selects **Release** after one hour of inactivity, keep all bookings hidden. Check the two account IDs once. Do not write to the other 38 bookings.
 
 The return and Take tests have separate limits because they change visibility across all three modes. Keep the existing limits for ordinary chat, assignment and release. Compare binding calls, SQL statements, reads and writes at each scale.
+
+## Delivery and cost checks
+
+Take, Release, Complete, Cancel, withdrawal and Remove check the request revision and advance it in one write. Test three simultaneous actions and a later replay. Only one action must succeed. Keep delivery receipts for other Discord controls. Keep the Twitch send token and the sent acknowledgement.
+
+When a board gets its lease, read the first page with the same statement. Save each mode separately. Check that a failed edit in one mode does not delay a successful save in another mode.
+
+The minute job checks the receipt cleanup lease. Every 15 minutes, one job can remove up to 100 receipts older than 24 hours. Test a backlog of 600 expired receipts. A queue command must leave all 600 in place. A due job must leave 500. No operator action is necessary.

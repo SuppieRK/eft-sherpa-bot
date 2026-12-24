@@ -11,19 +11,9 @@ INSERT INTO cutover_checks SELECT
   (SELECT coalesce(sum(helped_requests),0) FROM staff_leader_statistics),
   NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check);
 
--- A fork may have skipped the release that stopped creating groups. Release
--- memberships under the write lock. No group leader inherits a booking.
-DROP TRIGGER activity_review;
-DROP TRIGGER reserve_members;
-DROP TRIGGER activity_begin_review;
-DROP TRIGGER activity_end_review;
+-- Dropping the membership tables releases even live groups on skipped upgrades.
+-- Only this detach trigger belongs to the surviving request table.
 DROP TRIGGER individual_detach;
-UPDATE raid_group_members SET state=2 WHERE state=0;
-UPDATE raid_groups SET state=3,outcome=1,staff_message_id=NULL,manual_order=0,
-  completed_at=unixepoch()*1000 WHERE state IN (0,1);
-UPDATE cutover_checks SET valid=NOT EXISTS(SELECT 1 FROM raid_group_members WHERE state=0)
-  AND NOT EXISTS(SELECT 1 FROM raid_groups WHERE state IN (0,1));
-
 DROP TRIGGER community_state_board_count_backfill;
 DROP TRIGGER individual_credit;
 DROP TRIGGER individual_credit_delete;

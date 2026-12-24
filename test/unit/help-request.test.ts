@@ -6,7 +6,6 @@ describe("help request form", () => {
     expect(
       validateRequestForm({
         gameMode: "pve",
-        twitchLogin: "  @Viewer_Name  ",
         inGameName: "  Helpful PMC  ",
         map: "SOT",
         objective: "  Complete Audit  ",
@@ -16,7 +15,6 @@ describe("help request form", () => {
       value: {
         gameMode: "pve",
         inGameName: "Helpful PMC",
-        twitchLogin: "viewer_name",
         mapId: "streets-of-tarkov",
         objective: "Complete Audit",
       },
@@ -27,7 +25,6 @@ describe("help request form", () => {
     expect(
       validateRequestForm({
         gameMode: "pve",
-        twitchLogin: "ViewerName",
         inGameName: "Helpful PMC",
         map: "customs",
         objective: "Find the convoy",
@@ -38,7 +35,6 @@ describe("help request form", () => {
       value: {
         gameMode: "pve",
         inGameName: "Helpful PMC",
-        twitchLogin: "viewername",
         mapId: "customs",
         objective: "Find the convoy",
         notes: "Bring markers",
@@ -47,7 +43,6 @@ describe("help request form", () => {
     expect(
       validateRequestForm({
         gameMode: "pve",
-        twitchLogin: "ViewerName",
         inGameName: "Helpful PMC",
         map: "customs",
         objective: "Find the convoy",
@@ -58,7 +53,6 @@ describe("help request form", () => {
       value: {
         gameMode: "pve",
         inGameName: "Helpful PMC",
-        twitchLogin: "viewername",
         mapId: "customs",
         objective: "Find the convoy",
       },
@@ -69,7 +63,6 @@ describe("help request form", () => {
     expect(
       validateRequestForm({
         gameMode: "pve",
-        twitchLogin: "bad name!",
         inGameName: " ",
         map: "not-a-map",
         objective: "",
@@ -77,10 +70,6 @@ describe("help request form", () => {
     ).toEqual({
       valid: false,
       issues: [
-        {
-          field: "twitchLogin",
-          message: "Enter your Twitch name using letters, numbers, or underscore.",
-        },
         { field: "inGameName", message: "Enter your in-game name." },
         { field: "map", message: "Choose one of the supported maps." },
         { field: "objective", message: "Enter the objective or task." },
@@ -92,7 +81,6 @@ describe("help request form", () => {
   it("rejects goals over 150 and notes over 250 characters", () => {
     const validation = validateRequestForm({
       gameMode: "pve",
-      twitchLogin: "viewer",
       inGameName: "PMC",
       map: "customs",
       objective: "x".repeat(151),

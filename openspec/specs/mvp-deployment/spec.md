@@ -92,8 +92,8 @@ GitHub SHALL store the Twitch client secret and SHALL generate, mask, and upload
 - **WHEN** the operator runs the refresh workflow and approves the production environment
 - **THEN** a new token is uploaded and validated without a code or schema change
 
-### Requirement: Deployment schedules only activity maintenance
-The internal Worker SHALL have no Twitch schedule refresh route. The one-minute trigger SHALL process activity, expire link attempts and retry pending edits of an existing canonical board through its leased writer. It SHALL NOT create a raid board or repeat a raid call. The Twitch application token SHALL remain available for chat delivery, login conflict checks and authorization health checks.
+### Requirement: Deployment schedules activity and receipt maintenance
+The internal Worker SHALL have no Twitch schedule refresh route. The one-minute trigger SHALL process activity, expire link attempts, maintain receipts and retry pending board edits through the leased writer. It SHALL NOT create a raid board or repeat a raid call. The Twitch application token SHALL remain available for chat delivery, login conflict checks and authorization health checks.
 
 #### Scenario: Private Worker is deployed
 - **WHEN** deployment configuration is rendered
@@ -215,11 +215,11 @@ Before release, the fully local D1 benchmark SHALL measure the first, middle, an
 - **THEN** release remains blocked until identity lookup, uniqueness enforcement, or mutation logic is corrected and the report is regenerated
 
 ### Requirement: Foreground maintenance work is bounded
-Receipt claims SHALL store duplicate protection without deleting expired rows. After a new Twitch receipt or successful Discord mutation, the Worker SHALL schedule receipt maintenance without delaying the platform response. Maintenance SHALL use a persistent 15-minute D1 lease and the winner SHALL delete no more than the oldest 100 receipts older than 24 hours. User-facing request, queue, and board operations SHALL NOT scan or materialize unrelated state-`0` requests.
+Receipt claims SHALL store duplicate protection without deleting expired rows. The scheduled Worker SHALL check the cleanup lease each minute. Commands SHALL NOT perform receipt maintenance. Maintenance SHALL use a persistent 15-minute D1 lease and the winner SHALL delete no more than the oldest 100 receipts older than 24 hours. User-facing request, queue, and board operations SHALL NOT scan or materialize unrelated state-`0` requests.
 
 #### Scenario: Receipt maintenance is not due
-- **WHEN** an authenticated platform interaction arrives before the stored cleanup lease expires
-- **THEN** duplicate protection is stored and no expired receipt is deleted
+- **WHEN** the scheduled Worker runs before the stored cleanup lease expires
+- **THEN** no expired receipt is deleted
 
 #### Scenario: Expired receipt backlog exists
 - **WHEN** receipt maintenance acquires an expired lease with more than 100 expired receipts stored
@@ -227,7 +227,7 @@ Receipt claims SHALL store duplicate protection without deleting expired rows. A
 
 #### Scenario: Expired receipt cleanup fails
 - **WHEN** background receipt deletion fails after the lease advances
-- **THEN** the platform response remains successful and a later interaction can retry after the lease interval
+- **THEN** the Worker logs a safe warning and a later scheduled run can retry after the lease interval
 
 #### Scenario: User-facing operation runs
 - **WHEN** a viewer or staff member submits a request, checks the queue, or refreshes the board
@@ -298,18 +298,18 @@ The Worker SHALL expose authenticated `POST /internal/repair-unassigned-requests
 - **THEN** the Worker returns not found and changes no request, raid, membership, or board
 
 ### Requirement: User-facing D1 evidence gates release
-Before release, the fully local Miniflare/workerd D1 benchmark SHALL retain every user-facing operation at tenfold active-request scales through 100,000. It SHALL remove waiting-backlog board Refresh from the user-operation contract and SHALL measure atomic request creation, leased expired-receipt cleanup, and open raids with substantial removed-member history. The report SHALL include statements, rows read, rows written, database size, informational latency, and focused statement groups without contacting remote D1 or platform APIs. Production telemetry SHALL retain totals-only D1 instrumentation.
+Before release, the fully local Miniflare/workerd D1 benchmark SHALL retain every user-facing operation at tenfold active-request scales through 100,000. It SHALL remove waiting-backlog board Refresh from the user-operation contract and SHALL measure atomic request creation, leased expired-receipt cleanup, and assignment changes across all modes. The report SHALL include statements, rows read, rows written, database size, informational latency, and focused statement groups without contacting remote D1 or platform APIs. Production telemetry SHALL retain totals-only D1 instrumentation.
 
 #### Scenario: Atomic request creation is benchmarked
 - **WHEN** Discord or Twitch accepts a new request
-- **THEN** the complete Worker path returns with one planned request and one open membership and does not exceed the reviewed statement, read, or write baseline
+- **THEN** the complete Worker path returns with one open request and does not exceed the reviewed statement, read, or write baseline
 
 #### Scenario: Queue and board operations are benchmarked
 - **WHEN** Discord or Twitch checks a queue or staff refresh the board
 - **THEN** the complete Worker path contains no materialization statement and performs no assignment write
 
 #### Scenario: Receipt cleanup is benchmarked
-- **WHEN** a valid Twitch queue command schedules due maintenance with more than 100 expired receipts
+- **WHEN** the scheduled Worker runs with a due lease and more than 100 expired receipts
 - **THEN** the complete Worker path deletes exactly 100 receipts within the reviewed statement, read, and write baseline
 
 #### Scenario: Invalid Twitch input is benchmarked
@@ -332,7 +332,7 @@ Production telemetry SHALL emit one foreground usage event, one completion or fa
 - **THEN** foreground telemetry excludes that later work, each background task reports its own D1 usage, and the final correlated event includes both scopes
 
 #### Scenario: Background task fails
-- **WHEN** receipt cleanup or Discord board reconciliation rejects
+- **WHEN** Discord board reconciliation rejects
 - **THEN** its background event records a safe failure code and its D1 usage without changing the successful foreground response
 
 #### Scenario: A D1 batch executes several statements

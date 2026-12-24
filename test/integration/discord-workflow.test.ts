@@ -509,36 +509,6 @@ describe("Discord mutation receipt lifecycle", () => {
       expect(outbound).toHaveLength(outboundAfterRetry);
     },
   );
-
-  it.each(actions)("keeps the %s result successful when tracked cleanup fails", async (action) => {
-    const body = await mutationInteraction(action);
-    const logs = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    vi.spyOn(D1MvpRepository.prototype, "maintainExpiredReceipts").mockRejectedValueOnce(
-      new Error("cleanup failed"),
-    );
-    const executionContext = createExecutionContext();
-    const response = await worker.fetch(
-      await signedRequest(body),
-      testEnvironment,
-      executionContext,
-    );
-    await waitOnExecutionContext(executionContext);
-    expect(response.status).toBe(200);
-    expect(
-      await env.DB.prepare(
-        "SELECT discord_mutation_status AS status FROM event_receipts WHERE platform = 0 AND delivery_id = ?",
-      )
-        .bind(body.id)
-        .first(),
-    ).toEqual({ status: 1 });
-    expect(logs.mock.calls.map(([line]) => JSON.parse(String(line)))).toContainEqual(
-      expect.objectContaining({
-        code: "worker_background_task",
-        task: "discord.receipt_cleanup",
-        outcome: "exception",
-      }),
-    );
-  });
 });
 
 describe("Discord staff insights workflow", () => {
@@ -998,6 +968,47 @@ it("privately explains the four-person limit when the streamer tries to take a f
   ).toBeNull();
 });
 
+it("refuses a volunteer Take for Twitch-only bookings and explains lost assignment races", async ({
+  onTestFinished,
+}) => {
+  onTestFinished(async () => {
+    await env.DB.exec("DROP TRIGGER IF EXISTS lost_update");
+  });
+  await createRepositoryRequest(new D1MvpRepository(env.DB), 1);
+  await activityInteraction("open");
+  const latest = () =>
+    outbound.findLast(
+      (call) =>
+        call.url.endsWith("/message-1") ||
+        (call.method === "POST" && JSON.stringify(call.body).includes("PvE")),
+    )?.body;
+  const take = activityButton(latest(), "Take");
+  const refused = await activityInteraction("refused", take);
+  expect(JSON.stringify(await refused.json())).toContain("Only the streamer");
+  const actor = config.discord.streamerUserId;
+  await activityInteraction("claim", take, actor);
+  const manage = activityButton(latest(), "Manage");
+  const panel = await (await activityInteraction("panel", manage, actor)).json();
+  await env.DB.prepare(
+    "CREATE TRIGGER lost_update BEFORE UPDATE ON help_requests BEGIN SELECT RAISE(IGNORE); END",
+  ).run();
+  const unknown = await activityInteraction(
+    "unknown",
+    manage.replace(":manage:", ":unknown:"),
+    actor,
+  );
+  expect(JSON.stringify(await unknown.json())).toContain("Use the current activity board");
+  const staleTake = await activityInteraction("taken", manage.replace(":manage:", ":take:"), actor);
+  expect(JSON.stringify(await staleTake.json())).toContain("Use the current activity board");
+  const release = await activityInteraction("lost", activityButton(panel, "Release"), actor);
+  expect(JSON.stringify(await release.json())).toContain("Use the current activity board");
+  expect(
+    await env.DB.prepare("SELECT taken_by_discord_user_id FROM help_requests").first(
+      "taken_by_discord_user_id",
+    ),
+  ).toBe(actor);
+});
+
 it("activity list takes silently and allows only the leader to manage without an override", async () => {
   await createRepositoryRequest(new D1MvpRepository(env.DB), 1);
   await env.DB.exec("UPDATE user_mappings SET in_game_name='UpdatedPMC'");
@@ -1012,7 +1023,16 @@ it("activity list takes silently and allows only the leader to manage without an
   const first = outbound.find((call) => JSON.stringify(call.body).includes("PvE"))?.body;
   const take = activityButton(first, "Take");
   const latest = () => outbound.findLast((call) => call.url.endsWith(`/${boardId}`))?.body;
+  const missing = await activityInteraction("no-board", take, "volunteer", "");
+  expect(JSON.stringify(await missing.json())).toContain("Use the current activity board");
+  const obsolete = await activityInteraction("wrong-board", take, "volunteer", "replaced");
+  expect(JSON.stringify(await obsolete.json())).toContain("Use the current activity board");
   await activityInteraction("take", take, "volunteer", boardId);
+  expect(
+    await env.DB.prepare(
+      "SELECT count(*) FROM event_receipts WHERE delivery_id IN ('take','wrong-board')",
+    ).first("count(*)"),
+  ).toBe(0);
   expect(outbound.filter((call) => call.method === "POST")).toHaveLength(3);
   const manage = activityButton(latest(), "Manage");
   expect(JSON.stringify(latest())).toContain("<@volunteer>");
@@ -1224,6 +1244,11 @@ it("keeps /cancel private and checks the owner", async () => {
   const button = activityButton(confirm, "Confirm");
   await withdraw("wrong", button, "other");
   expect(await env.DB.prepare("SELECT state FROM help_requests").first("state")).toBe(1);
+  await env.DB.prepare(
+    "CREATE TRIGGER lost_withdraw BEFORE UPDATE ON help_requests BEGIN SELECT RAISE(IGNORE); END",
+  ).run();
+  expect(JSON.stringify(await withdraw("lost", button))).toContain("Your requests changed");
+  await env.DB.exec("DROP TRIGGER lost_withdraw");
   const updated = await withdraw("reopen");
   await withdraw("confirm", activityButton(updated, "Confirm"));
   expect(await env.DB.prepare("SELECT state FROM help_requests").first("state")).toBe(3);
@@ -1399,10 +1424,12 @@ it("activity list booking ignores typed logins and blocks stale submission after
     await env.DB.prepare("SELECT twitch_login,twitch_user_id FROM help_requests").first(),
   ).toEqual({ twitch_login: "verified", twitch_user_id: "stable" });
   await env.DB.prepare("UPDATE user_mappings SET twitch_link_verified_at=NULL").run();
+  await env.DB.prepare("DELETE FROM recent_activity").run();
   expect(await submit("again", "customs")).toMatchObject({
     type: 4,
     data: { content: expect.stringContaining("/request") },
   });
+  expect(await env.DB.prepare("SELECT count(*) FROM recent_activity").first("count(*)")).toBe(0);
   expect(await env.DB.prepare("SELECT count(*) AS n FROM help_requests").first("n")).toBe(1);
 });
 
