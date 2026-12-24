@@ -113,12 +113,11 @@ async function linkProfile(
   const mapping = await new D1IdentityTransitions(
     db,
     resolveReusedLogin(env, clientId),
-  ).prepareRequestMapping({
+  ).prepareVerifiedLink({
     discordUserId: actor,
     twitchUserId: profile.id,
     twitchLogin: login,
     timestamp: observed,
-    twitchObservationTimestamp: observed,
   });
   await db.batch([
     db
@@ -131,7 +130,7 @@ async function linkProfile(
             WHERE (discord_user_id=?1 OR twitch_user_id=?2) AND twitch_link_verified_at IS NOT NULL
               AND (discord_user_id IS NOT ?1 OR twitch_user_id IS NOT ?2)) THEN 'true' ELSE 'identity conflict' END)`)
       .bind(actor, profile.id),
-    ...mapping.statements,
+    ...mapping,
     db
       .prepare(
         "UPDATE user_mappings SET twitch_link_verified_at=? WHERE discord_user_id=? AND twitch_user_id=?",

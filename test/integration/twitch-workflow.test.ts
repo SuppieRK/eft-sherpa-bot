@@ -1,13 +1,13 @@
 import { applyD1Migrations, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { seedLegacyBooking } from "../fixtures/booking";
 import { createWorker } from "../../src";
 import { TARKOV_MAPS } from "../../src/domain/maps/catalog";
 import { D1Metrics, instrumentD1Database } from "../../src/infrastructure/cloudflare/d1-metrics";
 import { D1MvpRepository } from "../../src/infrastructure/cloudflare/d1-mvp-repository";
 import type { CloudflareEnvironment } from "../../src/infrastructure/cloudflare/environment";
 import { createTwitchEventSubSignature } from "../../src/infrastructure/twitch/eventsub";
-import { beforeBatch } from "../fixtures/before-batch";
 import { testCommunityConfig } from "../fixtures/community";
 import { seedUserMapping } from "../fixtures/user-mapping";
 
@@ -77,16 +77,19 @@ it("preserves an existing Twitch booking and a signed queue receipt across the W
   const api = vi
     .spyOn(globalThis, "fetch")
     .mockResolvedValue(Response.json({ data: [{ message_id: "sent", is_sent: true }] }));
-  await new D1MvpRepository(db).createRequest({
-    sourcePlatform: "twitch",
-    sourceDeliveryId: "prior",
-    twitchUserId: "twitch-viewer",
-    twitchLogin: "viewer",
-    gameMode: "pve",
-    mapId: "customs",
-    objective: "Pocket watch",
-    observedAt: new Date(Date.now() - 10000),
-  });
+  await seedLegacyBooking(
+    {
+      sourcePlatform: "twitch",
+      sourceDeliveryId: "prior",
+      twitchUserId: "twitch-viewer",
+      twitchLogin: "viewer",
+      gameMode: "pve",
+      mapId: "customs",
+      objective: "Pocket watch",
+      observedAt: new Date(Date.now() - 10000),
+    },
+    db,
+  );
   const request = await eventSubRequest("!queue", "during-upgrade");
   const deliver = async () => {
     const context = createExecutionContext();
@@ -151,10 +154,9 @@ async function seedLegacyWaitingRequest(input: {
 
 describe("Twitch private-pilot commands", () => {
   it("delivers a bounded queue reply with every mode and map active", async () => {
-    const repo = new D1MvpRepository(env.DB);
     for (const gameMode of ["pve", "pvp", "pvp-seasonal"] as const) {
       for (const map of TARKOV_MAPS) {
-        await repo.createRequest({
+        await seedLegacyBooking({
           sourcePlatform: "twitch",
           sourceDeliveryId: `${gameMode}-${map.id}`,
           twitchUserId: "twitch-viewer",
@@ -267,7 +269,7 @@ describe("Twitch private-pilot commands", () => {
 
   it("lets staff replace an old Twitch placeholder once without changing other names", async () => {
     const repo = new D1MvpRepository(env.DB);
-    await repo.createRequest({
+    await seedLegacyBooking({
       sourcePlatform: "twitch",
       sourceDeliveryId: "old",
       twitchUserId: "owner",
@@ -294,8 +296,7 @@ describe("Twitch private-pilot commands", () => {
   it.each([false, true])(
     "keeps unverified Discord bookings out of !queue after relinking (%s)",
     async (relinked) => {
-      const repo = new D1MvpRepository(env.DB);
-      await repo.createRequest({
+      await seedLegacyBooking({
         sourcePlatform: "discord",
         sourceDeliveryId: "original",
         discordUserId: "discord-viewer",
@@ -353,7 +354,7 @@ describe("Twitch private-pilot commands", () => {
     const twitchFetch = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValue(Response.json({ data: [{ message_id: "sent-message", is_sent: true }] }));
-    await new D1MvpRepository(env.DB).createRequest({
+    await seedLegacyBooking({
       sourcePlatform: "twitch",
       sourceDeliveryId: "prior",
       twitchUserId: "stable-rename-viewer",
@@ -386,7 +387,7 @@ describe("Twitch private-pilot commands", () => {
 
   it("resolves a recycled login by ID without transferring the former profile for !queue", async () => {
     const repo = new D1MvpRepository(env.DB);
-    await repo.createRequest({
+    await seedLegacyBooking({
       sourcePlatform: "twitch",
       sourceDeliveryId: "original",
       twitchUserId: "former",
@@ -439,7 +440,7 @@ describe("Twitch private-pilot commands", () => {
 
   it("separates a manual profile and its Discord booking before assigning a verified owner's new login", async () => {
     const repo = new D1MvpRepository(env.DB, () => Promise.resolve("renamed"));
-    await repo.createRequest({
+    await seedLegacyBooking({
       sourcePlatform: "discord",
       sourceDeliveryId: "manual",
       twitchLogin: "renamed",
@@ -527,49 +528,9 @@ describe("Twitch private-pilot commands", () => {
     ]);
   });
 
-  it("rolls back a booking when the login changes owners before the batch", async () => {
-    const repo = new D1MvpRepository(env.DB, () => Promise.resolve("retired-abcdef0123456789"));
-    await repo.observeTwitchIdentity({
-      twitchLogin: "viewer",
-      twitchUserId: "former",
-      observedAt: new Date(1000),
-    });
-    const racing = new D1MvpRepository(
-      beforeBatch(() =>
-        repo.observeTwitchIdentity({
-          twitchLogin: "viewer",
-          twitchUserId: "next",
-          observedAt: new Date(3000),
-        }),
-      ),
-    );
-    await expect(
-      racing.createRequest({
-        sourcePlatform: "twitch",
-        sourceDeliveryId: "race",
-        twitchUserId: "former",
-        twitchLogin: "viewer",
-        gameMode: "pve",
-        mapId: "woods",
-        objective: "Delayed",
-        observedAt: new Date(2000),
-      }),
-    ).rejects.toThrow("identity_changed");
-    expect(
-      await env.DB.prepare(
-        "SELECT twitch_user_id FROM user_mappings WHERE twitch_login='viewer'",
-      ).raw(),
-    ).toEqual([["next"]]);
-    expect(
-      await env.DB.prepare(
-        "SELECT sum(open_count),sum(available_count) FROM activity_board_messages",
-      ).raw(),
-    ).toEqual([[0, 0]]);
-  });
-
   it("keeps a retired account's booking separate and unreachable by the recycled Twitch name", async () => {
     const repo = new D1MvpRepository(env.DB);
-    await repo.createRequest({
+    await seedLegacyBooking({
       sourcePlatform: "twitch",
       sourceDeliveryId: "original",
       twitchUserId: "former",
@@ -603,18 +564,11 @@ describe("Twitch private-pilot commands", () => {
         "SELECT board_visible,last_active_at>0 FROM help_requests JOIN recent_activity ON platform=1 AND user_id=twitch_user_id WHERE user_id='former'",
       ).raw(),
     ).toEqual([[null, 1]]);
-    await expect(
-      repo.createRequest({
-        sourcePlatform: "twitch",
-        sourceDeliveryId: "delayed",
-        twitchUserId: "former",
-        twitchLogin: "viewer",
-        gameMode: "pve",
-        mapId: "woods",
-        objective: "Delayed",
-        observedAt: new Date(1000),
-      }),
-    ).rejects.toMatchObject({ name: "StableTwitchIdentityConflictError" });
+    await repo.observeTwitchIdentity({
+      twitchUserId: "former",
+      twitchLogin: "viewer",
+      observedAt: new Date(1000),
+    });
     expect(await counts()).toEqual([[1, 0]]);
     const directory = await repo.getUserDirectoryPage({ direction: "first" });
     const former = directory.entries.find((entry) => entry.twitchUserId === "former");

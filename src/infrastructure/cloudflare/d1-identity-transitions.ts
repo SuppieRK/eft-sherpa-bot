@@ -1,5 +1,4 @@
 import {
-  DiscordIdentityConflictError,
   RepositoryInvariantError,
   StableTwitchIdentityConflictError,
 } from "../../domain/sherpa-repository";
@@ -16,16 +15,6 @@ export interface UserMappingRow {
   inGameName: string | null;
   twitchObservedAt?: number;
   verifiedAt?: number | null;
-}
-
-interface MappingInput {
-  twitchLogin: string;
-  twitchUserId?: string;
-  discordUserId?: string;
-  discordDisplayName?: string;
-  inGameName?: string;
-  timestamp: number;
-  twitchObservationTimestamp?: number;
 }
 
 interface IdentityObservation {
@@ -118,115 +107,46 @@ export class D1IdentityTransitions {
     ];
   }
 
-  discordAttachmentGuard(twitchLogin: string, discordUserId: string): D1PreparedStatement {
-    // An invalid JSON path aborts the batch without writing a guard row.
-    return this.database
-      .prepare(
-        `SELECT json_extract('{}', CASE WHEN EXISTS (
-         SELECT 1 FROM user_mappings WHERE twitch_login = ?
-           AND discord_user_id IS NOT NULL AND discord_user_id <> ?
-       ) THEN 'discord_link_conflict' ELSE '$' END)`,
-      )
-      .bind(twitchLogin, discordUserId);
-  }
-
-  private mappingStatements(input: MappingInput, previousLogin?: string): D1PreparedStatement[] {
+  private mappingStatements(
+    input: IdentityObservation & { discordUserId?: string },
+    previousLogin?: string,
+  ): D1PreparedStatement[] {
+    const { twitchLogin, twitchUserId, discordUserId, timestamp } = input;
     const statements: D1PreparedStatement[] = [];
-    const twitchObservationTimestamp = input.twitchObservationTimestamp ?? 0;
-    // Only a rename needs to move the stable ID. A concurrent change still
-    // has to pass the unique ID constraint and the stable identity trigger.
-    if (
-      input.twitchUserId !== undefined &&
-      previousLogin !== undefined &&
-      previousLogin !== input.twitchLogin
-    ) {
+    if (previousLogin !== undefined && previousLogin !== twitchLogin) {
       statements.push(
         this.database
-          .prepare(
-            `UPDATE user_mappings
-             SET twitch_login = ?, twitch_observed_at = ?, updated_at = ?
-             WHERE twitch_user_id = ? AND twitch_login <> ?
-               AND twitch_observed_at <= ?
-               AND NOT EXISTS (
-                 SELECT 1 FROM user_mappings AS target WHERE target.twitch_login = ?
-               )`,
-          )
-          .bind(
-            input.twitchLogin,
-            twitchObservationTimestamp,
-            input.timestamp,
-            input.twitchUserId,
-            input.twitchLogin,
-            twitchObservationTimestamp,
-            input.twitchLogin,
-          ),
+          .prepare(`UPDATE user_mappings SET twitch_login=?1,twitch_observed_at=?2,updated_at=?2
+          WHERE twitch_user_id=?3 AND twitch_login<>?1 AND twitch_observed_at<=?2
+          AND NOT EXISTS(SELECT 1 FROM user_mappings WHERE twitch_login=?1)`)
+          .bind(twitchLogin, timestamp, twitchUserId),
         this.database
-          .prepare(
-            `UPDATE user_mappings SET twitch_user_id = NULL, updated_at = ?
-             WHERE twitch_user_id = ? AND twitch_login <> ? AND twitch_observed_at <= ?`,
-          )
-          .bind(input.timestamp, input.twitchUserId, input.twitchLogin, twitchObservationTimestamp),
+          .prepare(`UPDATE user_mappings SET twitch_user_id=NULL,updated_at=?1
+          WHERE twitch_user_id=?2 AND twitch_login<>?3 AND twitch_observed_at<=?1`)
+          .bind(timestamp, twitchUserId, twitchLogin),
       );
     }
-    if (input.discordUserId !== undefined) {
+    if (discordUserId !== undefined) {
       statements.push(
         this.database
-          .prepare(
-            `UPDATE user_mappings
-             SET discord_user_id = NULL, discord_display_name = NULL, updated_at = ?
-             WHERE discord_user_id = ? AND twitch_login <> ?`,
-          )
-          .bind(input.timestamp, input.discordUserId, input.twitchLogin),
+          .prepare(`UPDATE user_mappings
+        SET discord_user_id=NULL,discord_display_name=NULL,updated_at=?
+        WHERE discord_user_id=? AND twitch_login<>?`)
+          .bind(timestamp, discordUserId, twitchLogin),
       );
     }
     statements.push(
       this.database
-        .prepare(
-          `INSERT INTO user_mappings
-             (twitch_login, twitch_user_id, discord_user_id, discord_display_name,
-              in_game_name, created_at, updated_at, twitch_observed_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(twitch_login) DO UPDATE SET
-             twitch_user_id = CASE
-               WHEN excluded.twitch_user_id IS NULL THEN user_mappings.twitch_user_id
-               WHEN user_mappings.twitch_observed_at <= excluded.twitch_observed_at
-                 THEN excluded.twitch_user_id ELSE user_mappings.twitch_user_id END,
-             discord_user_id = coalesce(excluded.discord_user_id, user_mappings.discord_user_id),
-             discord_display_name = coalesce(excluded.discord_display_name, user_mappings.discord_display_name),
-             in_game_name = CASE
-               WHEN excluded.in_game_name IS NULL THEN user_mappings.in_game_name
-               WHEN user_mappings.in_game_name IS NULL OR excluded.discord_user_id IS NOT NULL
-                 THEN excluded.in_game_name ELSE user_mappings.in_game_name END,
-             twitch_observed_at = CASE WHEN excluded.twitch_user_id IS NULL
-               THEN user_mappings.twitch_observed_at
-               ELSE max(user_mappings.twitch_observed_at, excluded.twitch_observed_at) END,
-             updated_at = max(user_mappings.updated_at, excluded.updated_at)
-           WHERE user_mappings.twitch_user_id IS NOT
-                   CASE
-                     WHEN excluded.twitch_user_id IS NULL THEN user_mappings.twitch_user_id
-                     WHEN user_mappings.twitch_observed_at <= excluded.twitch_observed_at
-                       THEN excluded.twitch_user_id ELSE user_mappings.twitch_user_id END
-              OR user_mappings.discord_user_id IS NOT
-                   coalesce(excluded.discord_user_id, user_mappings.discord_user_id)
-              OR user_mappings.discord_display_name IS NOT
-                   coalesce(excluded.discord_display_name, user_mappings.discord_display_name)
-              OR user_mappings.in_game_name IS NOT CASE
-                   WHEN excluded.in_game_name IS NULL THEN user_mappings.in_game_name
-                   WHEN user_mappings.in_game_name IS NULL OR excluded.discord_user_id IS NOT NULL
-                     THEN excluded.in_game_name ELSE user_mappings.in_game_name END
-              OR (excluded.twitch_user_id IS NOT NULL
-                  AND user_mappings.twitch_observed_at < excluded.twitch_observed_at)`,
-        )
-        .bind(
-          input.twitchLogin,
-          input.twitchUserId ?? null,
-          input.discordUserId ?? null,
-          input.discordDisplayName ?? null,
-          input.inGameName?.trim() || null,
-          input.timestamp,
-          input.timestamp,
-          twitchObservationTimestamp,
-        ),
+        .prepare(`INSERT INTO user_mappings
+      (twitch_login,twitch_user_id,discord_user_id,created_at,updated_at,twitch_observed_at)
+      VALUES (?1,?2,?3,?4,?4,?4)
+      ON CONFLICT(twitch_login) DO UPDATE SET
+        twitch_user_id=iif(twitch_observed_at<=?4,?2,twitch_user_id),
+        discord_user_id=coalesce(?3,discord_user_id),
+        twitch_observed_at=max(twitch_observed_at,?4),updated_at=max(updated_at,?4)
+      WHERE twitch_observed_at<?4 OR (twitch_observed_at=?4 AND twitch_user_id IS NOT ?2)
+        OR (?3 IS NOT NULL AND discord_user_id IS NOT ?3)`)
+        .bind(twitchLogin, twitchUserId, discordUserId ?? null, timestamp),
     );
     return statements;
   }
@@ -335,46 +255,27 @@ export class D1IdentityTransitions {
     };
   }
 
-  async prepareRequestMapping(
-    input: MappingInput,
-  ): Promise<{ twitchLogin: string; statements: D1PreparedStatement[] }> {
-    if (input.twitchUserId === undefined) {
-      return { twitchLogin: input.twitchLogin, statements: this.mappingStatements(input) };
-    }
+  async prepareVerifiedLink(
+    input: IdentityObservation & { discordUserId: string },
+  ): Promise<D1PreparedStatement[]> {
     const { stable, target } = await this.lookup(input.twitchUserId, input.twitchLogin);
-    const observation = {
-      twitchLogin: input.twitchLogin,
-      twitchUserId: input.twitchUserId,
-      timestamp: input.twitchObservationTimestamp ?? 0,
-    };
-    const resolution = await resolveObservation(observation, stable, target, this.resolveLogin);
+    const resolution = await resolveObservation(input, stable, target, this.resolveLogin);
     if (resolution.kind === "stale" && isRetiredLogin(resolution.twitchLogin))
       throw new StableTwitchIdentityConflictError(
-        "This booking predates the Twitch account retirement.",
+        "This link predates the Twitch account retirement.",
       );
     const mapping = { ...input, twitchLogin: resolution.twitchLogin };
     if (resolution.kind === "reused")
-      return {
-        twitchLogin: resolution.twitchLogin,
-        statements: [
-          ...this.reassign(observation, resolution.former, resolution.login),
-          ...this.mappingStatements(mapping, stable?.twitchLogin),
-        ],
-      };
-    if (resolution.kind === "merge") {
-      // These statements join the request/assignment batch; never commit the merge first.
-      return {
-        twitchLogin: resolution.twitchLogin,
-        statements: [
-          ...this.mergeStatements(observation, stable as UserMappingRow, target as UserMappingRow),
-          ...this.mappingStatements(mapping),
-        ],
-      };
-    }
-    return {
-      twitchLogin: resolution.twitchLogin,
-      statements: this.mappingStatements(mapping, stable?.twitchLogin),
-    };
+      return [
+        ...this.reassign(input, resolution.former, resolution.login),
+        ...this.mappingStatements(mapping, stable?.twitchLogin),
+      ];
+    if (resolution.kind === "merge")
+      return [
+        ...this.mergeStatements(input, stable as UserMappingRow, target as UserMappingRow),
+        ...this.mappingStatements(mapping),
+      ];
+    return this.mappingStatements(mapping, stable?.twitchLogin);
   }
 
   async observe(input: {
@@ -398,10 +299,7 @@ export class D1IdentityTransitions {
     if (resolution.kind === "reused") {
       await this.database.batch([
         ...this.reassign(observation, resolution.former, resolution.login),
-        ...this.mappingStatements(
-          { ...observation, twitchObservationTimestamp: timestamp },
-          stable?.twitchLogin,
-        ),
+        ...this.mappingStatements(observation, stable?.twitchLogin),
       ]);
       return;
     }
@@ -429,22 +327,6 @@ export class D1IdentityTransitions {
         .run();
       return;
     }
-    await this.database.batch(
-      this.mappingStatements({
-        twitchLogin,
-        twitchUserId: input.twitchUserId,
-        timestamp,
-        twitchObservationTimestamp: timestamp,
-      }),
-    );
+    await this.database.batch(this.mappingStatements(observation));
   }
-}
-
-export function rethrowDiscordAttachmentConflict(error: unknown): never {
-  if (error instanceof Error && error.message.includes("discord_link_conflict")) {
-    throw new DiscordIdentityConflictError(
-      "That Twitch name is linked to another Discord member. Ask staff to change the link.",
-    );
-  }
-  throw error;
 }

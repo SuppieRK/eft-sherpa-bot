@@ -18,11 +18,10 @@ import {
   USER_DIRECTORY_PAGE_SIZE,
   type UserDirectoryDirection,
 } from "../../domain/staff-user-directory";
-import { directoryKey, isRetiredLogin, normalizeTwitchLogin } from "../../domain/user-identity";
+import { directoryKey, isRetiredLogin } from "../../domain/user-identity";
 import {
   D1IdentityTransitions,
   type LoginResolver,
-  rethrowDiscordAttachmentConflict,
   verifiedMapping,
   type UserMappingRow,
 } from "./d1-identity-transitions";
@@ -34,7 +33,6 @@ const RECEIPT_CLEANUP_INTERVAL_MS = 15 * 60 * 1_000;
 const DISCORD_MUTATION_CLAIM_MS = 5 * 60 * 1_000;
 const TWITCH_COMMAND_CLAIM_MS = 2 * 60 * 1_000;
 interface SelectedRequestRow {
-  id: number;
   createdAt: number;
   sourceDeliveryId: string;
   sourcePlatform: number;
@@ -97,13 +95,6 @@ interface AssignmentChange {
   messageId?: string;
 }
 
-interface ValidatedCreateRequest {
-  notes?: string;
-  objective: string;
-  platform: number;
-  timestamp: number;
-}
-
 function epoch(date: Date): number {
   return date.getTime();
 }
@@ -137,170 +128,62 @@ export class D1MvpRepository
     this.identities = new D1IdentityTransitions(database, resolveLogin);
   }
 
-  private validateCreateRequest(input: CreateHelpRequest): ValidatedCreateRequest {
-    if (input.discordUserId === undefined && input.twitchUserId === undefined) {
-      throw new RepositoryInvariantError("a request requires a Discord or Twitch caller ID");
-    }
-    const objective = input.objective.trim();
-    const notes = input.notes?.trim() || undefined;
-    if (objective.length < 1 || objective.length > 150) {
-      throw new RepositoryInvariantError("the request objective must contain 1 to 150 characters");
-    }
-    if (notes !== undefined && notes.length > 250) {
-      throw new RepositoryInvariantError("request notes must contain at most 250 characters");
-    }
-    if (!resolveTarkovMap(input.mapId))
-      throw new RepositoryInvariantError("a request uses an unsupported map");
-    const platform = PLATFORM[input.sourcePlatform];
-    return {
-      objective,
-      ...(notes === undefined ? {} : { notes }),
-      timestamp: epoch(input.observedAt),
-      platform,
-    };
-  }
-
-  private async prepareBooking(input: CreateHelpRequest, validated: ValidatedCreateRequest) {
-    const { timestamp } = validated;
-    if (input.verified) {
-      // Resolve the current verified owner inside this batch, including after a link reset.
-      return {
-        ownerKey: input.discordUserId,
-        statements: [
-          this.database
-            .prepare(`UPDATE user_mappings
-          SET discord_display_name=coalesce(?1,discord_display_name),in_game_name=coalesce(?2,in_game_name),updated_at=max(updated_at,?3)
-          WHERE discord_user_id=?4 AND ${verifiedMapping} AND ((?1 IS NOT NULL AND discord_display_name IS NOT ?1)
-            OR (?2 IS NOT NULL AND in_game_name IS NOT ?2))`)
-            .bind(
-              input.discordDisplayName ?? null,
-              input.inGameName?.trim() ?? null,
-              timestamp,
-              input.discordUserId,
-            ),
-        ],
-      };
-    }
-    const login = normalizeTwitchLogin(input.twitchLogin);
-    if (!login) throw new RepositoryInvariantError("a request requires a valid Twitch name");
-    const { twitchLogin, statements } = await this.identities.prepareRequestMapping({
-      twitchLogin: login,
-      ...(input.twitchUserId === undefined ? {} : { twitchUserId: input.twitchUserId }),
-      ...(input.discordUserId === undefined ? {} : { discordUserId: input.discordUserId }),
-      ...(input.discordDisplayName === undefined
-        ? {}
-        : { discordDisplayName: input.discordDisplayName }),
-      ...(input.inGameName === undefined ? {} : { inGameName: input.inGameName }),
-      timestamp,
-      ...(input.sourcePlatform === "twitch" && input.twitchUserId !== undefined
-        ? { twitchObservationTimestamp: timestamp }
-        : {}),
-    });
-    if (input.discordUserId !== undefined) {
-      statements.unshift(this.identities.discordAttachmentGuard(twitchLogin, input.discordUserId));
-    }
-    return { ownerKey: twitchLogin, statements };
-  }
-
-  createRequest(
-    input: CreateHelpRequest & { verified: true },
-  ): Promise<CreateHelpRequestOutcome | undefined>;
-  createRequest(input: CreateHelpRequest & { verified?: never }): Promise<CreateHelpRequestOutcome>;
   async createRequest(input: CreateHelpRequest): Promise<CreateHelpRequestOutcome | undefined> {
-    const validated = this.validateCreateRequest(input);
-    const { notes, objective, platform, timestamp } = validated;
-    const { ownerKey, statements } = await this.prepareBooking(input, validated);
-    const owner = input.verified ? `discord_user_id=? AND ${verifiedMapping}` : "twitch_login=?";
-    const requestInsertIndex = statements.length;
-    statements.push(
-      this.database
-        .prepare(
-          `INSERT OR IGNORE INTO help_requests
-           (source_platform, source_delivery_id, discord_user_id, twitch_user_id, twitch_login,
-            in_game_name, game_mode, map_id, objective, notes, state, created_at, updated_at,board_visible)
-         SELECT ?, ?, coalesce(?,discord_user_id),
-           CASE WHEN ?4 IS NOT NULL AND twitch_user_id IS NOT ?4
-             THEN json_extract('{}','identity_changed') ELSE twitch_user_id END,
-           twitch_login,coalesce(?,in_game_name,twitch_login), ?, ?, ?, ?, 1, ?, ?, iif(iif(?1=0,?3,?4) IS NOT NULL,1,NULL)
-         FROM user_mappings WHERE ${owner}
-         RETURNING id`,
-        )
+    const { discordUserId, sourceDeliveryId, inGameName, mapId } = input;
+    const timestamp = epoch(input.observedAt);
+    const mode = gameModeCode(input.gameMode);
+    const db = this.database;
+    // Resolve the verified owner inside the batch. A reset after the form opened
+    // must prevent every write, including the activity update.
+    const [, inserted, , selected] = await db.batch<SelectedRequestRow>([
+      db
+        .prepare(`UPDATE user_mappings
+        SET discord_display_name=coalesce(?1,discord_display_name),in_game_name=?2,updated_at=max(updated_at,?3)
+        WHERE discord_user_id=?4 AND ${verifiedMapping} AND
+          ((?1 IS NOT NULL AND discord_display_name IS NOT ?1) OR in_game_name IS NOT ?2)`)
+        .bind(input.discordDisplayName ?? null, inGameName, timestamp, discordUserId),
+      db
+        .prepare(`INSERT OR IGNORE INTO help_requests
+        (source_platform,source_delivery_id,discord_user_id,twitch_user_id,twitch_login,
+         in_game_name,game_mode,map_id,objective,notes,state,created_at,updated_at,board_visible)
+        SELECT 0,?1,discord_user_id,twitch_user_id,twitch_login,in_game_name,?2,?3,?4,?5,1,?6,?6,1
+        FROM user_mappings WHERE discord_user_id=?7 AND ${verifiedMapping}`)
         .bind(
-          platform,
-          input.sourceDeliveryId,
-          input.discordUserId ?? null,
-          input.twitchUserId ?? null,
-          input.inGameName?.trim() ?? null,
-          gameModeCode(input.gameMode),
-          input.mapId,
-          objective,
-          notes ?? null,
+          sourceDeliveryId,
+          mode,
+          mapId,
+          input.objective,
+          input.notes ?? null,
           timestamp,
-          timestamp,
-          ownerKey,
+          discordUserId,
         ),
-      this.database
+      db
         .prepare(`INSERT INTO recent_activity(platform,user_id,last_active_at)
-        SELECT ?1,?2,?3 WHERE ?2 IS NOT NULL AND (changes()=1 OR (
-          ?1=0 ${input.verified ? `AND EXISTS(SELECT 1 FROM user_mappings WHERE discord_user_id=?2 AND ${verifiedMapping})` : ""} AND NOT EXISTS (
-            SELECT 1 FROM help_requests WHERE source_platform=0 AND source_delivery_id=?4
-          )
-        ))
+        SELECT 0,?1,?2 WHERE changes()=1 OR (
+          EXISTS(SELECT 1 FROM user_mappings WHERE discord_user_id=?1 AND ${verifiedMapping})
+          AND NOT EXISTS(SELECT 1 FROM help_requests WHERE source_platform=0 AND source_delivery_id=?3))
         ON CONFLICT(platform,user_id) DO UPDATE SET last_active_at=excluded.last_active_at,expiry_processed=NULL
         WHERE last_active_at<=excluded.last_active_at`)
-        .bind(
-          platform,
-          (platform === 0 ? input.discordUserId : input.twitchUserId) ?? null,
-          timestamp,
-          input.sourceDeliveryId,
-        ),
-    );
-    // Resolve replays first, even if the viewer has since booked the same map again.
-    // Each fallback has a unique index and runs only if the previous lookup missed.
-    const lookup = input.verified ? `discord_user_id=?4 AND ${verifiedMapping}` : "twitch_login=?4";
-    const selectedIndex = statements.length;
-    statements.push(
-      this.database
-        .prepare(`SELECT id, created_at AS createdAt, source_platform AS sourcePlatform,
-      source_delivery_id AS sourceDeliveryId FROM help_requests WHERE id=(SELECT coalesce(
-          (SELECT id FROM help_requests WHERE source_platform=?1 AND source_delivery_id=?2),
-          (SELECT id FROM help_requests
-           WHERE twitch_user_id=coalesce(?3,u.twitch_user_id)
-             AND game_mode=?5 AND map_id=?6 AND state IN (0,1)),
-          (SELECT id FROM help_requests
-           WHERE twitch_login=u.twitch_login AND game_mode=?5 AND map_id=?6 AND (CASE WHEN state IN (0,1) THEN 1 END)=1))
-         FROM user_mappings u WHERE ${lookup})`)
-        .bind(
-          platform,
-          input.sourceDeliveryId,
-          input.twitchUserId ?? null,
-          ownerKey,
-          gameModeCode(input.gameMode),
-          input.mapId,
-        ),
-    );
-    const results = await this.database.batch(statements).catch(rethrowDiscordAttachmentConflict);
-    const request = results[selectedIndex]?.results[0] as SelectedRequestRow | undefined;
-    if (request === undefined) {
-      if (input.verified) return undefined;
-      throw new RepositoryInvariantError("request was not stored");
-    }
-    const inserted = (results[requestInsertIndex]?.results.length ?? 0) > 0;
-    const record = {
-      id: request.id,
-    };
-    if (inserted) return { outcome: "created", request: record };
-    if (
-      request.sourcePlatform === platform &&
-      request.sourceDeliveryId === input.sourceDeliveryId
-    ) {
-      return { outcome: "duplicate_delivery", request: record };
-    }
-    return {
-      outcome: "already_active",
-      request: record,
-      createdAt: request.createdAt,
-    };
+        .bind(discordUserId, timestamp, sourceDeliveryId),
+      // A replay of a closed booking wins over a newer booking on the same map.
+      // Keep both indexed fallbacks for bookings made before account verification.
+      db
+        .prepare(`SELECT created_at AS createdAt,source_platform AS sourcePlatform,
+          source_delivery_id AS sourceDeliveryId FROM help_requests WHERE id=(SELECT coalesce(
+          (SELECT id FROM help_requests WHERE source_platform=0 AND source_delivery_id=?1),
+          (SELECT id FROM help_requests WHERE twitch_user_id=u.twitch_user_id
+            AND game_mode=?2 AND map_id=?3 AND state IN (0,1)),
+          (SELECT id FROM help_requests WHERE twitch_login=u.twitch_login
+            AND game_mode=?2 AND map_id=?3 AND (CASE WHEN state IN (0,1) THEN 1 END)=1))
+        FROM user_mappings u WHERE discord_user_id=?4 AND ${verifiedMapping})`)
+        .bind(sourceDeliveryId, mode, mapId, discordUserId),
+    ]);
+    const request = selected?.results[0];
+    if (!request) return undefined;
+    if (inserted?.meta.changes) return { outcome: "created" };
+    if (request.sourcePlatform === 0 && request.sourceDeliveryId === sourceDeliveryId)
+      return { outcome: "duplicate_delivery" };
+    return { outcome: "already_active", createdAt: request.createdAt };
   }
 
   async getQueueFacts(caller: QueueCaller): Promise<QueueFacts> {

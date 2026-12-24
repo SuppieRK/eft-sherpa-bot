@@ -14,7 +14,7 @@ export interface RequestFormInput {
   notes?: string;
 }
 
-interface ValidatedRequestForm {
+export interface ValidatedRequestForm {
   gameMode: GameMode;
   inGameName: string;
   mapId: string;

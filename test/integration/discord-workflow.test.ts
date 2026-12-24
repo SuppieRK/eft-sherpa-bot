@@ -1,6 +1,7 @@
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { seedLegacyBooking } from "../fixtures/booking";
 import { createWorker } from "../../src";
 import { type CommunityConfig, validateCommunityConfig } from "../../src/config/community";
 import { D1MvpRepository } from "../../src/infrastructure/cloudflare/d1-mvp-repository";
@@ -125,12 +126,8 @@ function requestModal(
   });
 }
 
-async function createRepositoryRequest(
-  repo: D1MvpRepository,
-  index: number,
-  mapId = "customs",
-): Promise<number> {
-  const created = await repo.createRequest({
+function seedTwitchRequest(index: number, mapId = "customs"): Promise<number> {
+  return seedLegacyBooking({
     sourcePlatform: "twitch",
     sourceDeliveryId: `pull-delivery-${index}`,
     twitchUserId: `pull-twitch-${index}`,
@@ -141,7 +138,6 @@ async function createRepositoryRequest(
     objective: `Pull goal ${index}`,
     observedAt: new Date(changedAt.getTime() + index),
   });
-  return created.request.id;
 }
 
 beforeAll(async () => {
@@ -809,9 +805,7 @@ async function activityInteraction(
 }
 
 it("activity list opens three staff messages with ten grouped rows and no duplicate on reopen", async () => {
-  const repo = new D1MvpRepository(env.DB);
-  for (let i = 1; i <= 11; i++)
-    await createRepositoryRequest(repo, i, i === 1 ? "woods" : "customs");
+  for (let i = 1; i <= 11; i++) await seedTwitchRequest(i, i === 1 ? "woods" : "customs");
   expect(await (await activityInteraction("deny", undefined, "viewer")).json()).toMatchObject({
     type: 4,
     data: { flags: 64 },
@@ -857,8 +851,7 @@ function activityButton(body: unknown, label: string) {
 }
 
 it("activity list fences shared navigation, preserves the page on sweep and resets on Refresh", async () => {
-  const repo = new D1MvpRepository(env.DB);
-  for (let i = 1; i <= 12; i++) await createRepositoryRequest(repo, i);
+  for (let i = 1; i <= 12; i++) await seedTwitchRequest(i);
   await activityInteraction("open");
   const boardId =
     (await env.DB.prepare(
@@ -875,7 +868,7 @@ it("activity list fences shared navigation, preserves the page on sweep and rese
   const prev = activityButton(latest(), "Previous");
   await activityInteraction("stale", next, "volunteer", boardId);
   expect(activityButton(latest(), "Previous")).toBe(prev);
-  await createRepositoryRequest(repo, 13);
+  await seedTwitchRequest(13);
   await worker.scheduled({ scheduledTime: changedAt.getTime() + 1000 }, testEnvironment);
   expect(JSON.stringify(latest())).toContain("Pull goal 13");
   await env.DB.exec(
@@ -893,8 +886,7 @@ it("activity list fences shared navigation, preserves the page on sweep and rese
 });
 
 it("keeps navigation consumed when an older chat redraw finishes before the new page", async () => {
-  const repo = new D1MvpRepository(env.DB);
-  for (let i = 1; i <= 21; i++) await createRepositoryRequest(repo, i);
+  for (let i = 1; i <= 21; i++) await seedTwitchRequest(i);
   await activityInteraction("open");
   const next = activityButton(outbound.find((c) => c.method === "POST")?.body, "Next");
   await env.DB.exec(
@@ -941,7 +933,7 @@ it("privately explains the four-person limit when the streamer tries to take a f
   const repo = new D1MvpRepository(env.DB);
   const actor = config.discord.streamerUserId;
   for (let id = 1; id <= 5; id++) {
-    await createRepositoryRequest(repo, id);
+    await seedTwitchRequest(id);
     if (id < 5)
       expect(
         await repo.changeAssignment({
@@ -969,7 +961,7 @@ it("privately explains the four-person limit when the streamer tries to take a f
 });
 
 it("rejects stale Take and Ping controls after a Twitch-only account retires", async () => {
-  await createRepositoryRequest(new D1MvpRepository(env.DB), 1);
+  await seedTwitchRequest(1);
   await activityInteraction("open");
   const actor = config.discord.streamerUserId;
   const take = activityButton(outbound.find((call) => call.method === "POST")?.body, "Take");
@@ -1002,7 +994,7 @@ it("refuses a volunteer Take for Twitch-only bookings and explains lost assignme
   onTestFinished(async () => {
     await env.DB.exec("DROP TRIGGER IF EXISTS lost_update");
   });
-  await createRepositoryRequest(new D1MvpRepository(env.DB), 1);
+  await seedTwitchRequest(1);
   await activityInteraction("open");
   const latest = () =>
     outbound.findLast(
@@ -1038,7 +1030,7 @@ it("refuses a volunteer Take for Twitch-only bookings and explains lost assignme
 });
 
 it("activity list takes silently and allows only the leader to manage without an override", async () => {
-  await createRepositoryRequest(new D1MvpRepository(env.DB), 1);
+  await seedTwitchRequest(1);
   await env.DB.exec("UPDATE user_mappings SET in_game_name='UpdatedPMC'");
   await env.DB.prepare(
     "UPDATE user_mappings SET discord_user_id='12345678',twitch_link_verified_at=1",
@@ -1100,7 +1092,7 @@ it("activity list takes silently and allows only the leader to manage without an
 });
 
 it("activity list sends one volunteer Ping per Manage panel and never renews activity", async () => {
-  await createRepositoryRequest(new D1MvpRepository(env.DB), 1);
+  await seedTwitchRequest(1);
   await env.DB.prepare(
     "UPDATE user_mappings SET discord_user_id='12345678',twitch_link_verified_at=1",
   ).run();
@@ -1141,8 +1133,7 @@ it("activity list sends one volunteer Ping per Manage panel and never renews act
 it.each(["queue", "cancel"])(
   "refreshes idle verified requests immediately on /%s without replaying older activity",
   async (name) => {
-    const repo = new D1MvpRepository(env.DB);
-    await createRepositoryRequest(repo, 1);
+    await seedTwitchRequest(1);
     await env.DB.prepare(
       "UPDATE user_mappings SET discord_user_id='requester',twitch_link_verified_at=1",
     ).run();
@@ -1183,10 +1174,8 @@ it("refreshes remaining bookings at cancellation confirmation and forgets the fi
   await seedVerifiedViewer();
   for (const mapId of ["woods", "customs"])
     await repo.createRequest({
-      sourcePlatform: "discord",
       sourceDeliveryId: mapId,
       discordUserId: "requester",
-      twitchLogin: "twitchviewer",
       inGameName: "Player",
       gameMode: "pve",
       mapId,
@@ -1241,8 +1230,7 @@ it("refreshes remaining bookings at cancellation confirmation and forgets the fi
 });
 
 it("keeps /cancel private and checks the owner", async () => {
-  const repo = new D1MvpRepository(env.DB);
-  await createRepositoryRequest(repo, 1);
+  await seedTwitchRequest(1);
   await env.DB.prepare(
     "UPDATE user_mappings SET discord_user_id='requester',twitch_link_verified_at=1",
   ).run();
@@ -1282,14 +1270,23 @@ it("keeps /cancel private and checks the owner", async () => {
   expect(await env.DB.prepare("SELECT state FROM help_requests").first("state")).toBe(3);
 });
 
-it.each(["new", "retired", "conflict", "occupied", "assigned"])(
+it.each(["new", "rename", "merge", "retired", "conflict", "occupied", "assigned"])(
   "activity list booking verifies Discord before Twitch and handles the %s login case",
   async (scenario) => {
     if (scenario === "occupied")
       await env.DB.exec(
         "INSERT INTO user_mappings(twitch_login,twitch_user_id,created_at,updated_at) VALUES('occupied','third',1,1)",
       );
-    if (scenario === "assigned") {
+    const renamed = scenario === "rename" || scenario === "merge";
+    if (renamed) {
+      await env.DB.exec(
+        "INSERT INTO user_mappings(twitch_login,twitch_user_id,in_game_name,created_at,updated_at) VALUES('previous','stable-twitch','Saved PMC',1,1)",
+      );
+      if (scenario === "merge")
+        await env.DB.exec(
+          "INSERT INTO user_mappings(twitch_login,created_at,updated_at) VALUES('twitchviewer',1,1)",
+        );
+    } else if (scenario === "assigned") {
       await env.DB.batch([
         env.DB.prepare(`INSERT INTO user_mappings(twitch_login,twitch_user_id,discord_user_id,created_at,updated_at)
             VALUES('manual',NULL,'requester',1,1),('twitchviewer','stable-twitch',NULL,1,1)`),
@@ -1388,6 +1385,12 @@ it.each(["new", "retired", "conflict", "occupied", "assigned"])(
       return;
     }
     expect(result.status).toBe(200);
+    if (renamed)
+      expect(
+        await env.DB.prepare(
+          "SELECT twitch_login,twitch_user_id,discord_user_id,in_game_name,twitch_link_verified_at IS NOT NULL FROM user_mappings",
+        ).raw(),
+      ).toEqual([["twitchviewer", "stable-twitch", "requester", "Saved PMC", 1]]);
     if (scenario === "retired") {
       expect(
         await env.DB.prepare(
@@ -1401,7 +1404,7 @@ it.each(["new", "retired", "conflict", "occupied", "assigned"])(
       ).toEqual([["requester", null]]);
     }
     expect(requests.map((request) => request.redirect)).toEqual([
-      ...(scenario === "new" ? [] : ["manual"]),
+      ...(scenario === "new" || renamed ? [] : ["manual"]),
       "manual",
       "manual",
       "manual",
@@ -1462,7 +1465,7 @@ it("activity list booking ignores typed logins and blocks stale submission after
 });
 
 it("activity list reset requires streamer confirmation and revokes pending callbacks but preserves bookings", async () => {
-  await createRepositoryRequest(new D1MvpRepository(env.DB), 1);
+  await seedTwitchRequest(1);
   await env.DB.prepare(
     "UPDATE user_mappings SET discord_user_id='12345678',twitch_link_verified_at=1",
   ).run();
@@ -1528,10 +1531,8 @@ it.each([200, 429, 503])(
     await seedVerifiedViewer();
     for (const gameMode of ["pve", "pvp-seasonal"] as const) {
       await repo.createRequest({
-        sourcePlatform: "discord",
         sourceDeliveryId: gameMode,
         discordUserId: "requester",
-        twitchLogin: "twitchviewer",
         gameMode,
         mapId: "customs",
         objective: "Help",
@@ -1582,7 +1583,6 @@ it.each([200, 429, 503])(
 it.each([4, 5, 10])(
   "keeps the first button with the requester and pages across %i maps",
   async (groups) => {
-    const repo = new D1MvpRepository(env.DB);
     const maps = [
       "factory",
       "customs",
@@ -1595,7 +1595,7 @@ it.each([4, 5, 10])(
       "the-lab",
       "ground-zero",
     ];
-    for (const i of maps.keys()) await createRepositoryRequest(repo, i + 1, maps[i % groups]);
+    for (const i of maps.keys()) await seedTwitchRequest(i + 1, maps[i % groups]);
     await activityInteraction("open");
     const first = outbound.find((call) => call.method === "POST")?.body;
     const payload = JSON.stringify(first);
@@ -1628,10 +1628,8 @@ it.each(["Cancel request", "Complete", "Release"])(
       ["pvp", "woods"],
     ] as const) {
       await repo.createRequest({
-        sourcePlatform: "discord",
         sourceDeliveryId: gameMode + mapId,
         discordUserId: "requester",
-        twitchLogin: "twitchviewer",
         gameMode,
         mapId,
         objective: "Help",
@@ -1680,9 +1678,8 @@ it.each(["Cancel request", "Complete", "Release"])(
 );
 
 it("drains a Seasonal refresh that was already publishing when PvE was taken", async () => {
-  const repo = new D1MvpRepository(env.DB);
-  await createRepositoryRequest(repo, 1);
-  await repo.createRequest({
+  await seedTwitchRequest(1);
+  await seedLegacyBooking({
     sourcePlatform: "twitch",
     sourceDeliveryId: "seasonal",
     twitchUserId: "pull-twitch-1",
@@ -1773,8 +1770,7 @@ it("activity list reconciles deleted messages and cleans up posts on a failed sa
 });
 
 it("activity list streamer Ping skips a revoked Twitch contact on a Discord booking", async () => {
-  const repo = new D1MvpRepository(env.DB);
-  await createRepositoryRequest(repo, 1);
+  await seedTwitchRequest(1);
   await env.DB.prepare("UPDATE help_requests SET source_platform=0,discord_user_id='viewer'").run();
   await env.DB.prepare(
     "INSERT INTO recent_activity(platform,user_id,last_active_at) VALUES(0,'viewer',?)",
@@ -1827,7 +1823,7 @@ const staffRequests = async (
 ) => (await activityInteraction(id, customId, actor, "private", "requests", mode)).json();
 
 it("keeps Last active on private requests after the one-hour sweep", async () => {
-  await createRepositoryRequest(new D1MvpRepository(env.DB), 1);
+  await seedTwitchRequest(1);
   const observed = changedAt.getTime() + 1;
   await worker.scheduled({ scheduledTime: observed + 61 * 60_000 }, testEnvironment);
   const page = JSON.stringify(await staffRequests("after-expiry"));
@@ -1840,9 +1836,8 @@ it("keeps Last active on private requests after the one-hour sweep", async () =>
 });
 
 it("distinguishes idle requests and displays their age only on the private staff list", async () => {
-  const repo = new D1MvpRepository(env.DB);
-  await createRepositoryRequest(repo, 1);
-  await createRepositoryRequest(repo, 2);
+  await seedTwitchRequest(1);
+  await seedTwitchRequest(2);
   await env.DB.exec("DELETE FROM recent_activity");
   await activityInteraction("idle");
   expect(JSON.stringify(outbound)).toContain("2 open sherpa requests · 0 ready to take");
@@ -1865,8 +1860,7 @@ it("distinguishes idle requests and displays their age only on the private staff
 });
 
 it("pages by creation and id, confirms silent removal, and backs up from an emptied last page", async () => {
-  const repo = new D1MvpRepository(env.DB);
-  for (let i = 1; i <= 11; i++) await createRepositoryRequest(repo, i);
+  for (let i = 1; i <= 11; i++) await seedTwitchRequest(i);
   await env.DB.exec("UPDATE help_requests SET created_at=10000");
   const first = await staffRequests("first");
   expect(JSON.stringify(first)).toContain("11 open sherpa requests");
@@ -1900,7 +1894,7 @@ it("pages by creation and id, confirms silent removal, and backs up from an empt
 });
 
 it("rejects a stale confirmation and lets the streamer review and remove a newly assigned request", async () => {
-  await createRepositoryRequest(new D1MvpRepository(env.DB), 1);
+  await seedTwitchRequest(1);
   const first = await staffRequests("first");
   const confirmation = await staffRequests("confirm", activityButton(first, "Remove"));
   await new D1MvpRepository(env.DB).changeAssignment({
@@ -1925,8 +1919,8 @@ it("rejects a stale confirmation and lets the streamer review and remove a newly
 
 it("removes individual assignments without credit and releases the viewer's other request", async () => {
   const repo = new D1MvpRepository(env.DB);
-  const requestId = await createRepositoryRequest(repo, 1);
-  await repo.createRequest({
+  const requestId = await seedTwitchRequest(1);
+  await seedLegacyBooking({
     sourcePlatform: "twitch",
     sourceDeliveryId: "sibling",
     twitchUserId: "pull-twitch-1",
@@ -1972,7 +1966,7 @@ it("removes individual assignments without credit and releases the viewer's othe
 });
 
 it("rejects incomplete or malformed private review controls before a removal", async () => {
-  await createRepositoryRequest(new D1MvpRepository(env.DB), 1);
+  await seedTwitchRequest(1);
   for (const control of [
     "requests:2:remove:0:0:1:",
     "requests:2:remove::0:1:0",
@@ -1989,8 +1983,7 @@ it("rejects incomplete or malformed private review controls before a removal", a
 });
 
 it("keeps the previous page's last request when Next becomes empty concurrently", async () => {
-  const repo = new D1MvpRepository(env.DB);
-  for (let i = 1; i <= 11; i++) await createRepositoryRequest(repo, i);
+  for (let i = 1; i <= 11; i++) await seedTwitchRequest(i);
   const first = await staffRequests("nav");
   await env.DB.prepare("UPDATE help_requests SET state=3 WHERE id=11").run();
   const current = await staffRequests("next-empty", activityButton(first, "Next"));
@@ -1999,8 +1992,7 @@ it("keeps the previous page's last request when Next becomes empty concurrently"
 });
 
 it("fits ten escaped goals, pages both ways, and lets activity change during confirmation", async () => {
-  const repo = new D1MvpRepository(env.DB);
-  for (let i = 1; i <= 12; i++) await createRepositoryRequest(repo, i);
+  for (let i = 1; i <= 12; i++) await seedTwitchRequest(i);
   await env.DB.prepare("UPDATE help_requests SET objective=?,notes='private'")
     .bind("*".repeat(150))
     .run();

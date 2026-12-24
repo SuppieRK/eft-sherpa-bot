@@ -1,12 +1,13 @@
 import { env } from "cloudflare:workers";
 import { expect, it } from "vitest";
+import { seedLegacyBooking } from "../fixtures/booking";
 import { D1MvpRepository } from "../../src/infrastructure/cloudflare/d1-mvp-repository";
 
 const db = env.DB;
 const repo = new D1MvpRepository(db);
 const now = Date.now();
 function book(id: string, mapId = "woods", gameMode: "pve" | "pvp" = "pve", owner = "viewer") {
-  return repo.createRequest({
+  return seedLegacyBooking({
     sourcePlatform: "twitch",
     sourceDeliveryId: id,
     twitchUserId: owner,
@@ -25,10 +26,32 @@ const counts = () =>
     )
     .raw();
 it("adds and subtracts each contribution exactly once, including hidden siblings and replays", async () => {
-  const id = (await book("one")).request.id;
-  await book("one");
-  await book("duplicate");
-  await book("two", "customs", "pvp");
+  await db
+    .prepare(
+      "INSERT INTO user_mappings(twitch_login,twitch_user_id,discord_user_id,twitch_link_verified_at,created_at,updated_at) VALUES('viewer','viewer','d',1,1,1)",
+    )
+    .run();
+  const input = {
+    sourceDeliveryId: "one",
+    discordUserId: "d",
+    gameMode: "pve" as const,
+    mapId: "woods",
+    objective: "Extract",
+    inGameName: "PMC",
+    observedAt: new Date(now),
+  };
+  expect(await repo.createRequest(input)).toMatchObject({ outcome: "created" });
+  expect(await repo.createRequest(input)).toMatchObject({ outcome: "duplicate_delivery" });
+  expect(await repo.createRequest({ ...input, sourceDeliveryId: "duplicate" })).toMatchObject({
+    outcome: "already_active",
+  });
+  await repo.createRequest({
+    ...input,
+    sourceDeliveryId: "two",
+    gameMode: "pvp",
+    mapId: "customs",
+  });
+  const id = 1;
   expect(await counts()).toEqual([
     [0, 0, 0],
     [1, 1, 1],
@@ -67,7 +90,7 @@ it("adds and subtracts each contribution exactly once, including hidden siblings
 });
 
 it("retains Manage after retirement and stops counting an unreachable viewer after release", async () => {
-  const id = (await book("retired")).request.id;
+  const id = await book("retired");
   const args = {
     requestId: id,
     actor: "guide",
@@ -102,7 +125,7 @@ it("keeps a retired account reachable through verified Discord until reset", asy
 });
 
 it("aborts a guarded removal when its counter write fails and rolls back a later batch failure", async () => {
-  const requestId = (await book("rollback")).request.id;
+  const requestId = await book("rollback");
   const before = await counts();
   const remove = () =>
     repo.removeOpenRequest({
@@ -139,7 +162,7 @@ it("aborts a guarded removal when its counter write fails and rolls back a later
 });
 
 it("resolves concurrent Take and Remove exactly once, including a stale revision after release", async () => {
-  const requestId = (await book("race")).request.id;
+  const requestId = await book("race");
   const args = {
     requestId,
     mode: 2,
@@ -288,7 +311,7 @@ it("allows only one assignment when the same viewer is taken in two modes", asyn
   const two = await book("two", "customs", "pvp");
   const take = (requestId: number, actor: string) =>
     repo.changeAssignment({ requestId, actor, action: "take", revision: 0, streamer: true, now });
-  const claims = await Promise.all([take(one.request.id, "a"), take(two.request.id, "b")]);
+  const claims = await Promise.all([take(one, "a"), take(two, "b")]);
   expect(claims.filter(Boolean)).toHaveLength(1);
   expect(
     await db
@@ -297,7 +320,7 @@ it("allows only one assignment when the same viewer is taken in two modes", asyn
   ).toEqual([[1, 1]]);
 });
 it("credits a completion only if it wins against streamer removal", async () => {
-  const requestId = (await book("race")).request.id;
+  const requestId = await book("race");
   const args = { requestId, actor: "sherpa", streamer: true, now, revision: 1 };
   await repo.changeAssignment({ ...args, action: "take", revision: 0 });
   const [removed, completed] = await Promise.all([
@@ -313,7 +336,7 @@ it("credits a completion only if it wins against streamer removal", async () => 
 });
 
 it("commits either a viewer withdrawal or a simultaneous Take", async () => {
-  const requestId = (await book("withdraw")).request.id;
+  const requestId = await book("withdraw");
   await book("other", "customs", "pvp");
   await db
     .prepare("UPDATE user_mappings SET discord_user_id='caller',twitch_link_verified_at=?")

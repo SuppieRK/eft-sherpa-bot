@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { seedLegacyBooking } from "../fixtures/booking";
 import { createWorker } from "../../src";
 import { D1Metrics, instrumentD1Database } from "../../src/infrastructure/cloudflare/d1-metrics";
 import { D1MvpRepository } from "../../src/infrastructure/cloudflare/d1-mvp-repository";
@@ -17,7 +18,7 @@ const db = env.DB;
 const repo = new D1MvpRepository(db);
 const now = Date.now();
 function book(id: string, at = now) {
-  return repo.createRequest({
+  return seedLegacyBooking({
     sourcePlatform: "twitch",
     sourceDeliveryId: id,
     twitchUserId: id,
@@ -87,7 +88,7 @@ it.each([403, 429])(
   },
 );
 
-it("lets exactly one leader Take, even after expiry, and keeps the assignment on intake replay", async () => {
+it("lets only one streamer take an unlinked Twitch booking after expiry", async () => {
   await book("viewer");
   const input = {
     requestId: 1,
@@ -104,7 +105,6 @@ it("lets exactly one leader Take, even after expiry, and keeps the assignment on
     repo.changeAssignment({ ...input, actor: "second" }),
   ]);
   expect([...claims].sort((a, b) => Number(a) - Number(b))).toEqual([false, true]);
-  await book("viewer");
   expect(
     await db
       .prepare(
@@ -215,7 +215,7 @@ it("releases an idle viewer without scanning other viewers' recent activity", as
 
 it("limits each sherpa to four active requesters across modes even when two Take clicks race", async () => {
   for (let id = 1; id <= 6; id++) {
-    await repo.createRequest({
+    await seedLegacyBooking({
       sourcePlatform: "discord",
       sourceDeliveryId: `booking-${id}`,
       discordUserId: `d-${id}`,
@@ -296,7 +296,7 @@ it("credits the assigned sherpa once on streamer completion and drops the final 
 
 it("rolls back a withdrawal if the remaining request's activity cannot be saved", async () => {
   for (const mapId of ["woods", "customs"]) {
-    await repo.createRequest({
+    await seedLegacyBooking({
       sourcePlatform: "discord",
       sourceDeliveryId: mapId,
       discordUserId: "d",
@@ -368,7 +368,7 @@ it("allows only the verified requester to withdraw a booking", async () => {
 
 it("isolates a busy person across modes and keeps another viewer visible", async () => {
   await book("viewer");
-  await repo.createRequest({
+  await seedLegacyBooking({
     sourcePlatform: "twitch",
     sourceDeliveryId: "second",
     twitchUserId: "viewer",
@@ -391,7 +391,7 @@ it("isolates a busy person across modes and keeps another viewer visible", async
   expect(await db.prepare("SELECT board_visible FROM help_requests WHERE id=2").first()).toEqual({
     board_visible: null,
   });
-  await repo.createRequest({
+  await seedLegacyBooking({
     sourcePlatform: "twitch",
     sourceDeliveryId: "third",
     twitchUserId: "other",
@@ -413,7 +413,7 @@ it("isolates a busy person across modes and keeps another viewer visible", async
 
 it("shows the assigned leader and other bookings only to an authenticated owner", async () => {
   await book("viewer");
-  await repo.createRequest({
+  await seedLegacyBooking({
     sourcePlatform: "twitch",
     sourceDeliveryId: "next",
     twitchUserId: "viewer",
@@ -546,7 +546,7 @@ it("discovers server text channels, announcements and active threads without ret
 
 it("resolves verified duplicate bookings by assignment and age, deferring two live assignments", async () => {
   for (const name of ["oldest", "assigned", "both"]) {
-    await repo.createRequest({
+    await seedLegacyBooking({
       sourcePlatform: "discord",
       sourceDeliveryId: `discord-${name}`,
       discordUserId: `d-${name}`,
@@ -641,11 +641,8 @@ it("restores independently active Twitch bookings after resetting an assigned Di
     .bind(now)
     .run();
   await repo.createRequest({
-    sourcePlatform: "discord",
     sourceDeliveryId: "next",
     discordUserId: "discord",
-    twitchUserId: "viewer",
-    twitchLogin: "viewer",
     gameMode: "pvp",
     mapId: "woods",
     objective: "Help",
@@ -700,7 +697,7 @@ it("retains both source timestamps, expires only once, and restores availability
   await worker.scheduled({ scheduledTime: now + 3600001 }, env);
   expect(await totals()).toBe(0);
   await book("viewer2", now + 3600002);
-  await repo.createRequest({
+  await seedLegacyBooking({
     sourcePlatform: "twitch",
     sourceDeliveryId: "next",
     twitchUserId: "viewer",

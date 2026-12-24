@@ -5,7 +5,7 @@ import {
 } from "./config/community";
 import { parseGameMode } from "./domain/game-mode";
 import { resolveTarkovMap } from "./domain/maps/catalog";
-import { DiscordIdentityConflictError, isTwitchIdentityConflict } from "./domain/sherpa-repository";
+import { isTwitchIdentityConflict } from "./domain/sherpa-repository";
 import { twitchName } from "./domain/user-identity";
 import { recordActivity, sweepActivity } from "./infrastructure/cloudflare/activity";
 import {
@@ -464,18 +464,12 @@ async function handleDiscordRequestModal(
     return discordEphemeralMessage(buildDiscordRequestValidationReply(validation));
   }
   const created = await repository.createRequest({
-    sourcePlatform: "discord",
-    verified: true,
     sourceDeliveryId: interaction.interactionId,
     discordUserId: interaction.discordUserId,
     ...(interaction.discordDisplayName === undefined
       ? {}
       : { discordDisplayName: interaction.discordDisplayName }),
-    gameMode: validation.value.gameMode,
-    inGameName: validation.value.inGameName,
-    mapId: validation.value.mapId,
-    objective: validation.value.objective,
-    ...(validation.value.notes === undefined ? {} : { notes: validation.value.notes }),
+    ...validation.value,
     observedAt: changedAt,
   });
   if (!created) return discordEphemeralMessage("Connect Twitch with /request before booking.");
@@ -541,19 +535,12 @@ async function handleDiscordInteraction(
     repository: new D1MvpRepository(environment.DB),
   };
   if (interaction.type === "application_command") {
-    return handleDiscordApplicationCommand(interaction, dependencies).catch(
-      discordIdentityErrorResponse,
-    );
+    return handleDiscordApplicationCommand(interaction, dependencies);
   }
   if (interaction.type === "message_component") {
     return handleDiscordMessageComponent(interaction, dependencies);
   }
-  return handleDiscordModalSubmit(interaction, dependencies).catch(discordIdentityErrorResponse);
-}
-
-function discordIdentityErrorResponse(error: unknown): Response {
-  if (error instanceof DiscordIdentityConflictError) return discordEphemeralMessage(error.message);
-  throw error;
+  return handleDiscordModalSubmit(interaction, dependencies);
 }
 
 type VerifiedEventSubHeaders = Extract<

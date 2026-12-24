@@ -53,12 +53,17 @@ The database SHALL enforce at most one waiting or planned request per stable Twi
 - **WHEN** Twitch authenticates the same stable user ID with a new login after that user created an active request
 - **THEN** `!queue` finds the existing request and later raid calls use the current normalized login
 
-#### Scenario: Discord request resolves a known stable identity
-- **WHEN** Discord submits a Twitch login whose mapping contains a stable Twitch user ID
-- **THEN** request creation evaluates active uniqueness by that stable ID before it uses login fallback
+#### Scenario: Discord request resolves a verified identity
+- **WHEN** a viewer submits a valid Discord form
+- **THEN** the booking transaction SHALL resolve the Twitch ID and login from the verified mapping for the authenticated Discord user
+- **AND** it SHALL check active uniqueness by stable ID before login fallback. Booking SHALL NOT create or link an identity
+
+#### Scenario: Verification is missing or reset after the form opens
+- **WHEN** the transaction cannot resolve a verified pair
+- **THEN** it SHALL leave profiles, bookings and activity unchanged and require the viewer to link again
 
 #### Scenario: Stable Twitch ID is unknown
-- **WHEN** a Discord-origin request has no known stable Twitch user ID
+- **WHEN** a historical Discord request has no known stable Twitch user ID
 - **THEN** the normalized Twitch login, game mode, and map enforce the active-request limit
 
 #### Scenario: Same map is requested in another mode
