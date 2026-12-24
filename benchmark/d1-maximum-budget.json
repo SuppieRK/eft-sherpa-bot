@@ -43,12 +43,6 @@
       "rowsRead": 20,
       "rowsWritten": 10
     },
-    "twitch:request": {
-      "bindingCalls": 16,
-      "statements": 30,
-      "rowsRead": 500,
-      "rowsWritten": 120
-    },
     "twitch:queue": {
       "bindingCalls": 16,
       "statements": 20,

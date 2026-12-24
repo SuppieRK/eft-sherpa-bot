@@ -61,7 +61,7 @@ Because the private environment contains no real user data, the operator SHALL r
 - **THEN** the operator revises the first baseline directly and recreates only the explicitly identified disposable private database
 
 ### Requirement: Pilot command registration
-The private guild SHALL register the shared commands `/request`, `/queue` and `/cancel`, the Discord-only association command `/link-twitch`, and the Discord-only staff controls `/board`, `/activity`, `/stats`, and `/users`. It SHALL NOT register `/position` or `/spike` as normal user commands.
+The private guild SHALL register the viewer commands `/request`, `/queue` and `/cancel`, the Discord-only association command `/link-twitch`, and the Discord-only staff controls `/board`, `/activity`, `/stats`, and `/users`. It SHALL NOT register `/position` or `/spike` as normal user commands.
 
 #### Scenario: Guild commands are listed
 - **WHEN** command registration completes
@@ -301,7 +301,7 @@ The Worker SHALL expose authenticated `POST /internal/repair-unassigned-requests
 Before release, the fully local Miniflare/workerd D1 benchmark SHALL retain every user-facing operation at tenfold active-request scales through 100,000. It SHALL remove waiting-backlog board Refresh from the user-operation contract and SHALL measure atomic request creation, leased expired-receipt cleanup, and assignment changes across all modes. The report SHALL include statements, rows read, rows written, database size, informational latency, and focused statement groups without contacting remote D1 or platform APIs. Production telemetry SHALL retain totals-only D1 instrumentation.
 
 #### Scenario: Atomic request creation is benchmarked
-- **WHEN** Discord or Twitch accepts a new request
+- **WHEN** Discord accepts a new request
 - **THEN** the complete Worker path returns with one open request and does not exceed the reviewed statement, read, or write baseline
 
 #### Scenario: Queue and board operations are benchmarked
@@ -311,10 +311,6 @@ Before release, the fully local Miniflare/workerd D1 benchmark SHALL retain ever
 #### Scenario: Receipt cleanup is benchmarked
 - **WHEN** the scheduled Worker runs with a due lease and more than 100 expired receipts
 - **THEN** the complete Worker path deletes exactly 100 receipts within the reviewed statement, read, and write baseline
-
-#### Scenario: Invalid Twitch input is benchmarked
-- **WHEN** an invalid Twitch request arrives with or without due receipt maintenance
-- **THEN** the complete Worker path performs no D1 statement and creates no identity, receipt, help request, raid, membership, or Discord board work
 
 #### Scenario: Membership history is benchmarked
 - **WHEN** the performance report hydrates an open board raid with substantial removed-member history

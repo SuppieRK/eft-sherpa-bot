@@ -2,18 +2,13 @@
 
 ## Viewer commands
 
-You can book on Discord or Twitch.
+Book in Discord. You can check your requests in Discord or Twitch.
 
-- Use `!request [mode] [map] [goal]` to ask for help.
-- Use `!queue` to see your open requests and assigned sherpa.
+- Use `!queue` in Twitch to see your open requests and assigned sherpa.
 - Use `/request` in Discord to open the request form.
 - Use `/queue` in Discord to see your open requests and assigned sherpa.
 - Use `/link-twitch` in Discord to verify your Discord and Twitch accounts.
 - Use `/cancel` in the request channel to withdraw your request. Select the booking and confirm. You can cancel even after a sherpa takes the request.
-
-Use `seasonal`, `pvp-seasonal`, or `pvp seasonal` for PvP Seasonal. Use `pvp` for PvP. Use `pve` for PvE.
-
-The Twitch goal is optional. The bot uses `General raid help` when the viewer does not give a goal.
 
 The Discord `/request` command requires a game mode. Discord does not open the form until the viewer selects PvP Seasonal, PvP, or PvE.
 
@@ -68,7 +63,7 @@ The streamer and volunteer sherpas can use `/stats` only in the Discord staff ch
 
 The streamer and volunteer sherpas can use `/users` only in the Discord staff channel. The bot shows ten users at a time in Twitch-name order. Use **Previous** and **Next** to move through the list. The list shows if the bot observed the Twitch ID, if Discord is linked, and if the Escape from Tarkov name is present.
 
-Select **View user details** to inspect a profile. Check the verified or unverified label next to the Discord member. Ask unverified members to use `/link-twitch`. Staff can add a missing Escape from Tarkov name. If the stored name equals the Twitch login, check the name with the viewer. Select **Correct EFT name** only if it is wrong. Twitch bookings show the saved name. If the name is missing, the booking shows the login until staff add the name.
+Select **View user details** to inspect a profile. Check the verified or unverified label next to the Discord member. Ask unverified members to use `/link-twitch`. Staff can add a missing Escape from Tarkov name. If the stored name equals the Twitch login, check the name with the viewer. Select **Correct EFT name** only if it is wrong. Earlier Twitch bookings show the saved name. If the name is missing, the booking shows the login until staff add the name.
 
 If Twitch reuses a login, the bot checks both account IDs with Twitch. The former owner keeps their profile and bookings under their current login. If the former owner's new login already has a manual profile without a Twitch ID, the bot keeps that profile and its bookings separate under **Retired account**. If Twitch no longer lists the former account, the bot marks it as retired and stops Twitch calls to it. Without a verified Discord link, the booking stays open in `/requests` and does not count as ready to take. You can still manage an existing assignment. Only the streamer can select **Reset Twitch link** and confirm. This keeps bookings and statistics. The viewer must verify both accounts again with `/link-twitch`.
 

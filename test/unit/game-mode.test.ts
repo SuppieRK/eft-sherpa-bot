@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  formatModeMap,
-  gameModeCode,
-  gameModeFromCode,
-  resolveTwitchGameModePrefix,
-} from "../../src/domain/game-mode";
+import { formatModeMap, gameModeCode, gameModeFromCode } from "../../src/domain/game-mode";
 import {
   buildDiscordRequestModal,
   DISCORD_REQUEST_MODAL_ID,
@@ -22,17 +17,6 @@ describe("game modes", () => {
 
   it("formats public mode and map labels", () => {
     expect(formatModeMap("pvp-seasonal", "Customs")).toBe("PvP Seasonal · Customs");
-  });
-
-  it("matches the longest Twitch mode alias first", () => {
-    expect(resolveTwitchGameModePrefix("pvp seasonal customs")).toEqual({
-      mode: "pvp-seasonal",
-      remainingText: "customs",
-    });
-    expect(resolveTwitchGameModePrefix("seasonal customs")).toEqual({
-      mode: "pvp-seasonal",
-      remainingText: "customs",
-    });
   });
 
   it("carries Discord mode in versioned modal state and treats v1 as PvE", () => {

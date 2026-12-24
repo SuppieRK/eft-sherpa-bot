@@ -9,32 +9,11 @@ This rule replaces all earlier requirements below for group raids, board control
 
 ## Purpose
 
-Define Twitch-first help-request intake, identity, validation, ordering, and lifecycle.
+Define Discord help-request intake, identity, validation, ordering, and lifecycle.
 ## Requirements
-### Requirement: Twitch-native request intake
-The system SHALL accept `!request [mode] [map] [goal]`, use authenticated Twitch identity, resolve the longest exact mode-alias prefix before the longest exact map-alias prefix, default a missing goal to `General raid help`, and use the saved EFT name or fall back to the Twitch login for that request only. It SHALL accept `pvp-seasonal`, `pvp seasonal`, and `seasonal` for PvP Seasonal, `pvp` for PvP, and `pve` for PvE.
+### Requirement: Discord-only request intake
+Accept new bookings only through Discord `/request`. Preserve all prior Twitch bookings, assignments and delivery receipts through the upgrade. Twitch `!queue` remains available.
 
-#### Scenario: Minimum Twitch request is submitted
-- **WHEN** a viewer sends `!request pve customs`
-- **THEN** one PvE Customs request is created without registration or Discord linkage
-
-#### Scenario: Two-token Seasonal alias is submitted
-- **WHEN** a viewer sends `!request pvp seasonal customs task help`
-- **THEN** one PvP Seasonal Customs request is created with `task help` as its goal
-
-#### Scenario: Short Seasonal alias is submitted
-- **WHEN** a viewer sends `!request seasonal customs task help`
-- **THEN** one PvP Seasonal Customs request is created with `task help` as its goal
-
-#### Scenario: Twitch mode is unknown
-- **WHEN** a viewer supplies a mode other than a supported token or alias
-- **THEN** no request is created and the reply gives the accepted mode values and request shape
-
-#### Scenario: Twitch goal exceeds the limit
-- **WHEN** the supplied goal exceeds 150 characters
-- **THEN** no request is created and the reply gives the 150-character limit
-
-### Requirement: Discord-native request intake
 The system SHALL expose `/request` with a game-mode choice of PvP Seasonal, PvP, or PvE registered with `required: true` before it opens the existing Discord modal. Discord SHALL NOT submit the command or open the modal until the viewer selects a mode. The Worker SHALL request account verification before the form and recheck it at submission. The modal SHALL require in-game name, supported map, and objective and SHALL accept optional notes. Objective SHALL be 1–150 characters. Notes SHALL be absent or 1–250 characters. The form SHALL state both limits. The selected mode SHALL be carried in versioned modal state and SHALL NOT consume a sixth modal component. A valid legacy version-one modal submission that was opened before deployment SHALL be treated as PvE.
 
 #### Scenario: Discord request is opened without a mode
@@ -90,7 +69,7 @@ The database SHALL enforce at most one waiting or planned request per stable Twi
 - **WHEN** an authenticated Twitch user ID appears under a login mapped to a different non-null Twitch user ID
 - **THEN** the system rejects automatic identity merging and does not transfer either user's Discord or EFT details
 - **AND** if Twitch confirms the new owner by ID, the Worker SHALL keep the former account and its bookings under its current login. If that current login has a manual profile without a Twitch ID, preserve the manual record and its bookings under a separate retired key in the same transaction. Do not displace another verified account. If the former ID is absent, use a unique retired key and omit Twitch calls. Commit the change with the command or link. Reject conflicting or stale observations without changing either account
-- **AND** Twitch requests SHALL use a saved EFT name in raid details and Manage, even if staff add it later. The login fallback SHALL leave a missing profile name empty
+- **AND** Existing Twitch requests SHALL use a saved EFT name in raid details and Manage, even if staff add it later. The login fallback SHALL leave a missing profile name empty
 
 ### Requirement: Twitch-first identity and reusable in-game name
 Every request SHALL contain a normalized Twitch login plus an authenticated Discord or Twitch caller ID. The Twitch-first mapping SHALL retain optional stable platform IDs and one reusable Escape from Tarkov name.
@@ -100,31 +79,11 @@ Every request SHALL contain a normalized Twitch login plus an authenticated Disc
 - **THEN** the mapping stores that in-game name for later forms
 
 ### Requirement: Twitch identity persistence follows accepted command work
-The system SHALL persist authenticated Twitch identity once through valid Twitch request creation and SHALL observe authenticated Twitch identity before a Twitch queue lookup. It SHALL NOT create or update a user mapping for an invalid Twitch request. Valid request creation SHALL atomically commit the request as planned with exactly one open membership in an eligible raid. Discord board synchronization SHALL run only when request processing creates or repairs a queue assignment.
-
-#### Scenario: Valid Twitch request is created
-- **WHEN** a viewer submits a valid `!request` command with no active request for that mode and map
-- **THEN** one transaction stores the identity, planned request, compatible raid when needed, and one open membership before scheduling Discord board synchronization
-
-#### Scenario: Invalid Twitch request is rejected
-- **WHEN** a viewer submits a malformed or invalid `!request` command
-- **THEN** the bot returns guidance without creating or updating a user mapping, assigning requests, reading the raid board, or calling Discord
+The system SHALL observe authenticated Twitch identity before a Twitch queue lookup. Ordinary chat SHALL NOT create a user mapping.
 
 #### Scenario: Twitch queue is checked
 - **WHEN** a viewer submits `!queue`
-- **THEN** the bot observes the authenticated Twitch identity before it resolves and renders that viewer's planned queue state without assigning requests or synchronizing Discord
-
-#### Scenario: Duplicate request is already planned
-- **WHEN** a duplicate Twitch delivery resolves to a planned request with an open membership
-- **THEN** the bot reuses the stored request without creating another raid or membership and without synchronizing Discord
-
-#### Scenario: Legacy duplicate stopped before assignment
-- **WHEN** a duplicate delivery resolves to a previous-Worker state-`0` request
-- **THEN** the same transactional intake operation assigns and plans that request and reports that the queue changed
-
-#### Scenario: Request assignment fails
-- **WHEN** a compatible membership cannot be committed
-- **THEN** the identity, request, raid, and membership transaction rolls back and no active request without an open membership remains
+- **THEN** the bot observes the authenticated Twitch identity before it resolves and renders that viewer's open requests without assigning them
 
 ### Requirement: Compatible requests fill requester-postponement follow-ups
 A planned requester-postponement follow-up SHALL accept later waiting requests for the same game mode and map while requester capacity remains. Automatic filling SHALL preserve existing memberships and manual service placement.
@@ -149,19 +108,15 @@ Request state SHALL be `waiting`, `planned`, `completed`, or `canceled`. Helped 
 - **THEN** the request becomes canceled and automatic materialization cannot add it to another raid
 
 ### Requirement: Twitch identity observations are time-monotonic
-The system SHALL store the latest accepted authenticated Twitch observation time for a stable identity. Identity observation and Twitch request intake SHALL NOT move or merge that identity from an event older than the stored observation. Equal timestamps SHALL remain idempotent.
+The system SHALL store the latest accepted authenticated Twitch observation time for a stable identity. Identity observation SHALL NOT move or merge that identity from an event older than the stored observation. Equal timestamps SHALL remain idempotent.
 
 #### Scenario: Delayed old login observation arrives
 - **WHEN** a newer authenticated event has moved a stable Twitch identity to a new login and an older event later reports the previous login
 - **THEN** the mapping, active requests, and Twitch mention login remain on the newer login
 
-#### Scenario: Delayed request delivery arrives
-- **WHEN** a delayed valid Twitch request carries an identity observation older than the stored mapping observation
-- **THEN** request intake applies active-request rules without reverting the stable identity to the older login
-
 ### Requirement: Identity merge is consistent across Twitch entry paths
 
-Valid Twitch request intake and queue identity observation SHALL apply the same stable-identity merge rule. If a stable Twitch identity changes to a login with an unverified mapping, the target mapping SHALL retain its present Discord and Escape from Tarkov details and receive missing details from the old mapping. The old identity's request links SHALL follow the merged identity where active-request uniqueness permits. A target with a different verified Twitch ID SHALL remain a conflict unless a fresh Twitch lookup confirms the new owner. Older observations SHALL NOT replace newer identity data. Request intake SHALL commit the identity transition and request assignment atomically, without a separately committed observation workflow.
+Twitch account linking and queue identity observation SHALL apply the same stable-identity merge rule. If a stable Twitch identity changes to a login with an unverified mapping, the target mapping SHALL retain its present Discord and Escape from Tarkov details and receive missing details from the old mapping. The old identity's request links SHALL follow the merged identity where active-request uniqueness permits. A target with a different verified Twitch ID SHALL remain a conflict unless a fresh Twitch lookup confirms the new owner. Older observations SHALL NOT replace newer identity data. Account linking SHALL commit identity transitions and ownership checks atomically.
 
 #### Scenario: New login already has an unverified mapping
 
@@ -172,11 +127,6 @@ Valid Twitch request intake and queue identity observation SHALL apply the same 
 
 - **WHEN** either path observes a target linked to a different verified Twitch ID
 - **THEN** the operation rejects the conflict without transferring profile details
-
-#### Scenario: Intake assignment fails after a merge
-
-- **WHEN** request assignment fails in the intake batch
-- **THEN** the identity merge and new request roll back together
 
 #### Scenario: Old delivery arrives after a rename
 

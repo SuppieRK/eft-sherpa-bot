@@ -3,7 +3,6 @@ import type { GameMode } from "./game-mode";
 type Platform = "discord" | "twitch";
 
 interface HelpRequestRecord {
-  needsDiscordLink?: boolean;
   id: number;
 }
 
@@ -34,7 +33,6 @@ export type CreateHelpRequestOutcome =
       outcome: "already_active";
       request: HelpRequestRecord;
       createdAt: number;
-      unverifiedDiscordBooking?: boolean;
     };
 
 export interface UserMapping {

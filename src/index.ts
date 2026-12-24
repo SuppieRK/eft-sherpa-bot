@@ -3,7 +3,7 @@ import {
   communityConfigFromEnvironment,
   validateCommunityConfig,
 } from "./config/community";
-import { formatModeMap, parseGameMode } from "./domain/game-mode";
+import { parseGameMode } from "./domain/game-mode";
 import { resolveTarkovMap } from "./domain/maps/catalog";
 import { DiscordIdentityConflictError, isTwitchIdentityConflict } from "./domain/sherpa-repository";
 import { twitchName } from "./domain/user-identity";
@@ -78,10 +78,7 @@ import {
   parseTwitchChatMessageEvent,
   verifyTwitchEventSubRequest,
 } from "./infrastructure/twitch/eventsub";
-import {
-  type PreparedTwitchCommand,
-  prepareTwitchPublicCommand,
-} from "./infrastructure/twitch/public-commands";
+import { isTwitchQueueCommand } from "./infrastructure/twitch/public-commands";
 import {
   resolveReusedLogin,
   sendTwitchChatMessage,
@@ -559,57 +556,6 @@ function discordIdentityErrorResponse(error: unknown): Response {
   throw error;
 }
 
-async function buildTwitchPublicReply(
-  command: PreparedTwitchCommand,
-  twitchUserId: string,
-  twitchLogin: string,
-  deliveryId: string,
-  observedAt: Date,
-  repository: D1MvpRepository,
-): Promise<{ replyText: string; activityChanged: boolean }> {
-  if (command.name === "request") {
-    const result = await repository.createRequest({
-      sourcePlatform: "twitch",
-      sourceDeliveryId: deliveryId,
-      twitchUserId,
-      twitchLogin,
-      gameMode: command.gameMode,
-      mapId: command.map.id,
-      objective: command.goal,
-      observedAt,
-    });
-    const raidName = formatModeMap(command.gameMode, command.map.name);
-    if (result.outcome === "already_active" && result.unverifiedDiscordBooking)
-      return {
-        replyText:
-          "No new request was created. Use /link-twitch on the original Discord account. If you already linked another account, ask the streamer for help.",
-        activityChanged: false,
-      };
-    return {
-      replyText:
-        (result.outcome === "already_active"
-          ? `You already have an open request for ${raidName}. No new request was created. Your original goal is unchanged. Use !queue to check it.`
-          : `Your request is open for ${raidName}. Use !queue to check it.`) +
-        (result.request.needsDiscordLink
-          ? " Use /link-twitch in Discord so sherpas can reach you."
-          : ""),
-      activityChanged: result.outcome === "created",
-    };
-  }
-  await repository.observeTwitchIdentity({
-    twitchUserId,
-    twitchLogin,
-    observedAt,
-  });
-  return {
-    replyText: renderQueueFacts(
-      await repository.getQueueFacts({ platform: "twitch", userId: twitchUserId }),
-      "twitch",
-    ),
-    activityChanged: false,
-  };
-}
-
 type VerifiedEventSubHeaders = Extract<
   Awaited<ReturnType<typeof verifyTwitchEventSubRequest>>,
   { ok: true }
@@ -660,31 +606,6 @@ function acceptedTwitchChatEvent(
     return new Response("Unexpected broadcaster", { status: 403 });
   }
   return event;
-}
-
-async function deliverBestEffortTwitchGuidance(input: {
-  environment: CloudflareEnvironment;
-  communityConfig: CommunityConfig;
-  message: string;
-  replyToMessageId: string;
-}): Promise<void> {
-  try {
-    await sendTwitchChatMessage(
-      input.environment,
-      {
-        clientId: input.communityConfig.twitch.clientId,
-        botUserId: input.communityConfig.twitch.botUserId,
-      },
-      {
-        broadcasterId: input.communityConfig.twitch.broadcasterUserId,
-        message: input.message,
-        replyParentMessageId: input.replyToMessageId,
-      },
-    );
-  } catch (error) {
-    const errorCode = error instanceof TwitchApiError ? error.code : "unexpected_error";
-    logDiagnostic("error", "twitch_guidance_failed", { errorCode });
-  }
 }
 
 async function deliverTwitchReply(input: {
@@ -765,32 +686,27 @@ async function handleExistingTwitchReceipt(input: {
   return new Response(null, { status: 204 });
 }
 
-async function buildClaimedTwitchCommandResult(input: {
-  command: PreparedTwitchCommand;
+async function buildTwitchQueueReply(input: {
   chatterUserId: string;
   chatterUserLogin: string;
   deliveryId: string;
   observedAt: Date;
   repository: D1MvpRepository;
   claimToken: string;
-}): Promise<{ replyText: string; activityChanged: boolean }> {
+}): Promise<string> {
   try {
-    return await buildTwitchPublicReply(
-      input.command,
-      input.chatterUserId,
-      input.chatterUserLogin,
-      input.deliveryId,
-      input.observedAt,
-      input.repository,
+    await input.repository.observeTwitchIdentity({
+      twitchUserId: input.chatterUserId,
+      twitchLogin: input.chatterUserLogin,
+      observedAt: input.observedAt,
+    });
+    return renderQueueFacts(
+      await input.repository.getQueueFacts({ platform: "twitch", userId: input.chatterUserId }),
+      "twitch",
     );
   } catch (error) {
-    if (isTwitchIdentityConflict(error)) {
-      return {
-        replyText:
-          "I could not verify that Twitch login. Your accounts were kept separate. Ask the streamer to check the conflicting profiles.",
-        activityChanged: false,
-      };
-    }
+    if (isTwitchIdentityConflict(error))
+      return "I could not verify that Twitch login. Your accounts were kept separate. Ask the streamer to check the conflicting profiles.";
     await input.repository.releaseTwitchCommand(input.deliveryId, input.claimToken);
     throw error;
   }
@@ -829,8 +745,7 @@ async function handleTwitchEventSub(
   const event = acceptedEvent;
   if (event.chatterUserId === communityConfig.twitch.botUserId)
     return new Response(null, { status: 204 });
-  const prepared = prepareTwitchPublicCommand(event.text);
-  if (prepared.kind === "ignored") {
+  if (!isTwitchQueueCommand(event.text)) {
     context.waitUntilTask("twitch.activity", async ({ DB }) => {
       await recordActivity(
         DB,
@@ -840,18 +755,6 @@ async function handleTwitchEventSub(
     });
     return new Response(null, { status: 204 });
   }
-  if (prepared.kind === "guidance") {
-    context.waitUntilTask("twitch.invalid_request_guidance", async (backgroundEnvironment) => {
-      await deliverBestEffortTwitchGuidance({
-        environment: backgroundEnvironment,
-        communityConfig,
-        message: prepared.message,
-        replyToMessageId: event.messageId,
-      });
-    });
-    return new Response(null, { status: 204 });
-  }
-  const command = prepared.command;
   const observedAt = new Date(verification.headers.messageTimestamp);
   const resolveLogin = resolveReusedLogin(environment, communityConfig.twitch.clientId);
   let recycledLogin = false;
@@ -862,7 +765,7 @@ async function handleTwitchEventSub(
   });
   const commandClaim = await repository.claimTwitchCommand({
     deliveryId: verification.headers.messageId,
-    eventType: `command:${command.name}`,
+    eventType: "command:queue",
     receivedAt: observedAt,
     claimedAt: new Date(),
   });
@@ -876,8 +779,7 @@ async function handleTwitchEventSub(
       communityConfig,
     });
   }
-  const commandResult = await buildClaimedTwitchCommandResult({
-    command,
+  const replyText = await buildTwitchQueueReply({
     chatterUserId: event.chatterUserId,
     chatterUserLogin: event.chatterUserLogin,
     deliveryId: verification.headers.messageId,
@@ -885,14 +787,13 @@ async function handleTwitchEventSub(
     repository,
     claimToken: commandClaim.claimToken,
   });
-  if (!commandResult.activityChanged)
-    context.waitUntilTask("twitch.activity", ({ DB }) =>
-      recordActivity(DB, 1, new Map([[event.chatterUserId, observedAt.getTime()]])),
-    );
+  context.waitUntilTask("twitch.activity", ({ DB }) =>
+    recordActivity(DB, 1, new Map([[event.chatterUserId, observedAt.getTime()]])),
+  );
   const delivery = await repository.completeTwitchCommand({
     deliveryId: verification.headers.messageId,
     claimToken: commandClaim.claimToken,
-    replyText: commandResult.replyText,
+    replyText,
     ...(replyToMessage ? { replyToMessageId: event.messageId } : {}),
   });
   context.waitUntilTask("twitch.reply_delivery", async (backgroundEnvironment) => {
@@ -904,7 +805,7 @@ async function handleTwitchEventSub(
       delivery,
     });
   });
-  if (commandResult.activityChanged || recycledLogin) {
+  if (recycledLogin) {
     context.waitUntilTask("twitch.activity_board", (background) =>
       publishActivity(background, communityConfig),
     );

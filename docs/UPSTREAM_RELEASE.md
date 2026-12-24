@@ -37,9 +37,9 @@ Use only maintainer-owned test accounts and the disposable test D1 database.
 3. Run `/queue` in Discord.
 4. Confirm that the response shows the open modes, maps and any assigned sherpa.
 5. Run `/link-twitch` in Discord.
-6. Run `!request seasonal [map] [goal]` in Twitch.
-7. Run `!request pvp [map] [goal]` in Twitch.
-8. Run `!request pve [map] [goal]` in Twitch.
+6. Send `!request pve customs test` in Twitch. Confirm that the bot sends no reply.
+7. Check `/queue` in Discord. Confirm that the bookings did not change.
+8. Use `!queue` on a Twitch account with no bookings. Check that the reply directs you to Discord.
 9. Run `!queue` in Twitch.
 10. Run `/stats` as the streamer and as a volunteer sherpa. Confirm that each response is visible only to its caller.
 11. Run `/users` as the streamer and as a volunteer sherpa. Test the first, middle, and last pages.

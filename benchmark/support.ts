@@ -147,7 +147,7 @@ export async function seedExpiredReceiptBacklog(count: number): Promise<void> {
     // Benchmark setup is intentionally ordered and excluded from the measured request window.
     await env.DB.prepare(
       `INSERT INTO event_receipts (platform, delivery_id, event_type, received_at)
-       SELECT 1, printf('bench-op-expired-%d', value), 'command:request', ? + value
+       SELECT 1, printf('bench-op-expired-%d', value), 'command:queue', ? + value
        FROM json_each(?)`,
     )
       .bind(expiredAt, JSON.stringify(rows))

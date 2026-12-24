@@ -14,17 +14,6 @@ const GAME_MODE_CODES: Readonly<Record<GameMode, number>> = {
   pve: 2,
 };
 
-const TWITCH_MODE_ALIASES: ReadonlyArray<{
-  alias: string;
-  mode: GameMode;
-}> = [
-  { alias: "pvp seasonal", mode: "pvp-seasonal" },
-  { alias: "pvp-seasonal", mode: "pvp-seasonal" },
-  { alias: "seasonal", mode: "pvp-seasonal" },
-  { alias: "pvp", mode: "pvp" },
-  { alias: "pve", mode: "pve" },
-];
-
 export function parseGameMode(value: string | undefined): GameMode | undefined {
   return GAME_MODES.find((mode) => mode === value);
 }
@@ -43,26 +32,4 @@ export function gameModeFromCode(code: number): GameMode | undefined {
 
 export function formatModeMap(mode: GameMode, mapName: string): string {
   return `${gameModeLabel(mode)} · ${mapName}`;
-}
-
-export type TwitchGameModePrefix = {
-  mode: GameMode;
-  remainingText: string;
-};
-
-const flexibleWhitespacePattern = String.raw`\s+`;
-
-export function resolveTwitchGameModePrefix(value: string): TwitchGameModePrefix | undefined {
-  const trimmed = value.trim();
-  for (const { alias, mode } of TWITCH_MODE_ALIASES) {
-    const pattern = new RegExp(
-      String.raw`^${alias.replaceAll(" ", flexibleWhitespacePattern)}(?:\s+|$)`,
-      "i",
-    );
-    const match = pattern.exec(trimmed);
-    if (match !== null) {
-      return { mode, remainingText: trimmed.slice(match[0].length).trim() };
-    }
-  }
-  return undefined;
 }

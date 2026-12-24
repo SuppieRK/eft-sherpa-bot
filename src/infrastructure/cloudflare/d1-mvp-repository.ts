@@ -36,7 +36,6 @@ const TWITCH_COMMAND_CLAIM_MS = 2 * 60 * 1_000;
 interface SelectedRequestRow {
   id: number;
   createdAt: number;
-  linked: number;
   sourceDeliveryId: string;
   sourcePlatform: number;
 }
@@ -256,22 +255,14 @@ export class D1MvpRepository
           input.sourceDeliveryId,
         ),
     );
-    const requestFields = `id, created_at AS createdAt, source_platform AS sourcePlatform,
-      source_delivery_id AS sourceDeliveryId${
-        platform === 1
-          ? `,
-      EXISTS(SELECT 1 FROM user_mappings u WHERE u.twitch_user_id=help_requests.twitch_user_id
-        AND u.twitch_link_verified_at IS NOT NULL
-        AND (help_requests.source_platform=1 OR u.discord_user_id=help_requests.discord_user_id)) AS linked`
-          : ""
-      }`;
     // Resolve replays first, even if the viewer has since booked the same map again.
     // Each fallback has a unique index and runs only if the previous lookup missed.
     const lookup = input.verified ? `discord_user_id=?4 AND ${verifiedMapping}` : "twitch_login=?4";
     const selectedIndex = statements.length;
     statements.push(
       this.database
-        .prepare(`SELECT ${requestFields} FROM help_requests WHERE id=(SELECT coalesce(
+        .prepare(`SELECT id, created_at AS createdAt, source_platform AS sourcePlatform,
+      source_delivery_id AS sourceDeliveryId FROM help_requests WHERE id=(SELECT coalesce(
           (SELECT id FROM help_requests WHERE source_platform=?1 AND source_delivery_id=?2),
           (SELECT id FROM help_requests
            WHERE twitch_user_id=coalesce(?3,u.twitch_user_id)
@@ -297,7 +288,6 @@ export class D1MvpRepository
     const inserted = (results[requestInsertIndex]?.results.length ?? 0) > 0;
     const record = {
       id: request.id,
-      ...(platform === 1 && !request.linked ? { needsDiscordLink: true } : {}),
     };
     if (inserted) return { outcome: "created", request: record };
     if (
@@ -309,9 +299,6 @@ export class D1MvpRepository
     return {
       outcome: "already_active",
       request: record,
-      ...(platform === 1 && request.sourcePlatform === 0 && !request.linked
-        ? { unverifiedDiscordBooking: true }
-        : {}),
       createdAt: request.createdAt,
     };
   }

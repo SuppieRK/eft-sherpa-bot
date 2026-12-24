@@ -22,18 +22,14 @@ export const USER_OPERATION_IDS = [
   "discord.queue.p50",
   "discord.queue.p90",
   "discord.link.self",
-  "twitch.request.created",
-  "twitch.request.already-active",
-  "twitch.request.invalid",
-  "twitch.request.invalid.expired-receipts",
   "twitch.queue.expired-receipts",
   "scheduled.receipts",
-  "twitch.request.exact-replay",
+  "twitch.queue.exact-replay",
   "twitch.queue.p10",
   "twitch.queue.p50",
   "twitch.queue.p90",
 
-  "twitch.request.concurrent-exact-10",
+  "twitch.queue.concurrent-exact-10",
   "discord.stats.all-time",
   "discord.users.first",
   "discord.users.middle",
@@ -57,12 +53,9 @@ export const FOCUSED_D1_OPERATION_IDS = [
   "discord.activity.release.all",
   "discord.request.submit.created",
   "discord.request.submit.exact-replay",
-  "twitch.request.created",
-  "twitch.request.invalid",
-  "twitch.request.invalid.expired-receipts",
   "twitch.queue.expired-receipts",
   "scheduled.receipts",
-  "twitch.request.exact-replay",
+  "twitch.queue.exact-replay",
   "discord.queue.p10",
   "discord.queue.p50",
   "discord.queue.p90",
@@ -76,16 +69,15 @@ export const FOCUSED_D1_OPERATION_IDS = [
 export const BENCHMARK_SCALES_BY_OPERATION: Readonly<
   Partial<Record<UserOperationId, readonly number[]>>
 > = {
-  "twitch.request.invalid.expired-receipts": [1_000],
   "twitch.queue.expired-receipts": [1_000],
   "scheduled.receipts": [1_000],
-  "twitch.request.concurrent-exact-10": [1_000],
+  "twitch.queue.concurrent-exact-10": [1_000],
 };
 
 export const BENCHMARK_SAMPLE_OVERRIDE: Readonly<
   Partial<Record<UserOperationId, { warmups: number; samples: number }>>
 > = {
-  "twitch.request.concurrent-exact-10": { warmups: 0, samples: 1 },
+  "twitch.queue.concurrent-exact-10": { warmups: 0, samples: 1 },
 };
 
 export const BENCHMARK_OPERATION_FAMILIES = [
@@ -98,7 +90,6 @@ export const BENCHMARK_OPERATION_FAMILIES = [
   "activity:return-all",
   "activity:take-all",
   "discord:link-twitch",
-  "twitch:request",
   "twitch:queue",
   "maintenance:receipts",
   "twitch:overlap",
@@ -129,18 +120,14 @@ export const OPERATION_FAMILY_BY_ID: Readonly<Record<UserOperationId, BenchmarkO
   "discord.activity.take.all": "activity:take-all",
   "discord.activity.release.all": "activity:take",
   "discord.link.self": "discord:link-twitch",
-  "twitch.request.created": "twitch:request",
-  "twitch.request.already-active": "twitch:request",
-  "twitch.request.invalid": "twitch:request",
-  "twitch.request.invalid.expired-receipts": "twitch:request",
   "twitch.queue.expired-receipts": "twitch:queue",
   "scheduled.receipts": "maintenance:receipts",
-  "twitch.request.exact-replay": "twitch:request",
+  "twitch.queue.exact-replay": "twitch:queue",
   "twitch.queue.p10": "twitch:queue",
   "twitch.queue.p50": "twitch:queue",
   "twitch.queue.p90": "twitch:queue",
 
-  "twitch.request.concurrent-exact-10": "twitch:overlap",
+  "twitch.queue.concurrent-exact-10": "twitch:overlap",
   "discord.stats.all-time": "discord:stats",
   "discord.users.first": "discord:users-page",
   "discord.users.middle": "discord:users-page",

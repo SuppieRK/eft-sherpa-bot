@@ -115,28 +115,10 @@
       "rowsRead": 2,
       "rowsWritten": 5
     },
-    "100:twitch.request.created": {
-      "statements": 9,
-      "bindingCalls": 6,
-      "rowsRead": 46,
-      "rowsWritten": 18
-    },
-    "100:twitch.request.exact-replay": {
+    "100:twitch.queue.exact-replay": {
       "statements": 2,
       "bindingCalls": 2,
       "rowsRead": 4,
-      "rowsWritten": 0
-    },
-    "100:twitch.request.already-active": {
-      "statements": 9,
-      "bindingCalls": 6,
-      "rowsRead": 48,
-      "rowsWritten": 13
-    },
-    "100:twitch.request.invalid": {
-      "statements": 0,
-      "bindingCalls": 0,
-      "rowsRead": 0,
       "rowsWritten": 0
     },
     "100:twitch.queue.p10": {
@@ -301,41 +283,17 @@
       "rowsRead": 2,
       "rowsWritten": 5
     },
-    "1000:twitch.request.created": {
-      "statements": 9,
-      "bindingCalls": 6,
-      "rowsRead": 46,
-      "rowsWritten": 18
-    },
-    "1000:twitch.request.exact-replay": {
+    "1000:twitch.queue.exact-replay": {
       "statements": 2,
       "bindingCalls": 2,
       "rowsRead": 4,
       "rowsWritten": 0
     },
-    "1000:twitch.request.concurrent-exact-10": {
-      "statements": 27,
-      "bindingCalls": 24,
-      "rowsRead": 82,
-      "rowsWritten": 18
-    },
-    "1000:twitch.request.already-active": {
-      "statements": 9,
-      "bindingCalls": 6,
-      "rowsRead": 48,
-      "rowsWritten": 13
-    },
-    "1000:twitch.request.invalid": {
-      "statements": 0,
-      "bindingCalls": 0,
-      "rowsRead": 0,
-      "rowsWritten": 0
-    },
-    "1000:twitch.request.invalid.expired-receipts": {
-      "statements": 0,
-      "bindingCalls": 0,
-      "rowsRead": 0,
-      "rowsWritten": 0
+    "1000:twitch.queue.concurrent-exact-10": {
+      "statements": 26,
+      "bindingCalls": 26,
+      "rowsRead": 51,
+      "rowsWritten": 7
     },
     "1000:twitch.queue.expired-receipts": {
       "statements": 8,
@@ -511,28 +469,10 @@
       "rowsRead": 2,
       "rowsWritten": 5
     },
-    "10000:twitch.request.created": {
-      "statements": 9,
-      "bindingCalls": 6,
-      "rowsRead": 46,
-      "rowsWritten": 18
-    },
-    "10000:twitch.request.exact-replay": {
+    "10000:twitch.queue.exact-replay": {
       "statements": 2,
       "bindingCalls": 2,
       "rowsRead": 4,
-      "rowsWritten": 0
-    },
-    "10000:twitch.request.already-active": {
-      "statements": 9,
-      "bindingCalls": 6,
-      "rowsRead": 48,
-      "rowsWritten": 13
-    },
-    "10000:twitch.request.invalid": {
-      "statements": 0,
-      "bindingCalls": 0,
-      "rowsRead": 0,
       "rowsWritten": 0
     },
     "10000:twitch.queue.p10": {
@@ -697,28 +637,10 @@
       "rowsRead": 2,
       "rowsWritten": 5
     },
-    "100000:twitch.request.created": {
-      "statements": 9,
-      "bindingCalls": 6,
-      "rowsRead": 46,
-      "rowsWritten": 18
-    },
-    "100000:twitch.request.exact-replay": {
+    "100000:twitch.queue.exact-replay": {
       "statements": 2,
       "bindingCalls": 2,
       "rowsRead": 4,
-      "rowsWritten": 0
-    },
-    "100000:twitch.request.already-active": {
-      "statements": 9,
-      "bindingCalls": 6,
-      "rowsRead": 48,
-      "rowsWritten": 13
-    },
-    "100000:twitch.request.invalid": {
-      "statements": 0,
-      "bindingCalls": 0,
-      "rowsRead": 0,
       "rowsWritten": 0
     },
     "100000:twitch.queue.p10": {
@@ -1022,54 +944,7 @@
         "rowsWritten": 2
       }
     },
-    "100:twitch.request.created": {
-      "sql.d7480ef3": {
-        "statements": 1,
-        "rowsRead": 3,
-        "rowsWritten": 2
-      },
-      "sql.1cbd676f": {
-        "statements": 1,
-        "rowsRead": 0,
-        "rowsWritten": 0
-      },
-      "sql.f3ad66dc": {
-        "statements": 1,
-        "rowsRead": 0,
-        "rowsWritten": 3
-      },
-      "sql.71e6dedc": {
-        "statements": 1,
-        "rowsRead": 12,
-        "rowsWritten": 9
-      },
-      "sql.84dde938": {
-        "statements": 1,
-        "rowsRead": 17,
-        "rowsWritten": 2
-      },
-      "sql.6d5f4e6b": {
-        "statements": 1,
-        "rowsRead": 4,
-        "rowsWritten": 0
-      },
-      "sql.5df96c3b": {
-        "statements": 1,
-        "rowsRead": 3,
-        "rowsWritten": 1
-      },
-      "board.claim": {
-        "statements": 1,
-        "rowsRead": 5,
-        "rowsWritten": 0
-      },
-      "sql.d90f0570": {
-        "statements": 1,
-        "rowsRead": 2,
-        "rowsWritten": 1
-      }
-    },
-    "100:twitch.request.exact-replay": {
+    "100:twitch.queue.exact-replay": {
       "sql.d7480ef3": {
         "statements": 1,
         "rowsRead": 3,
@@ -1081,7 +956,6 @@
         "rowsWritten": 0
       }
     },
-    "100:twitch.request.invalid": {},
     "100:twitch.queue.p10": {
       "sql.d7480ef3": {
         "statements": 1,
@@ -1435,54 +1309,7 @@
         "rowsWritten": 2
       }
     },
-    "1000:twitch.request.created": {
-      "sql.d7480ef3": {
-        "statements": 1,
-        "rowsRead": 3,
-        "rowsWritten": 2
-      },
-      "sql.1cbd676f": {
-        "statements": 1,
-        "rowsRead": 0,
-        "rowsWritten": 0
-      },
-      "sql.f3ad66dc": {
-        "statements": 1,
-        "rowsRead": 0,
-        "rowsWritten": 3
-      },
-      "sql.71e6dedc": {
-        "statements": 1,
-        "rowsRead": 12,
-        "rowsWritten": 9
-      },
-      "sql.84dde938": {
-        "statements": 1,
-        "rowsRead": 17,
-        "rowsWritten": 2
-      },
-      "sql.6d5f4e6b": {
-        "statements": 1,
-        "rowsRead": 4,
-        "rowsWritten": 0
-      },
-      "sql.5df96c3b": {
-        "statements": 1,
-        "rowsRead": 3,
-        "rowsWritten": 1
-      },
-      "board.claim": {
-        "statements": 1,
-        "rowsRead": 5,
-        "rowsWritten": 0
-      },
-      "sql.d90f0570": {
-        "statements": 1,
-        "rowsRead": 2,
-        "rowsWritten": 1
-      }
-    },
-    "1000:twitch.request.exact-replay": {
+    "1000:twitch.queue.exact-replay": {
       "sql.d7480ef3": {
         "statements": 1,
         "rowsRead": 3,
@@ -1494,8 +1321,6 @@
         "rowsWritten": 0
       }
     },
-    "1000:twitch.request.invalid": {},
-    "1000:twitch.request.invalid.expired-receipts": {},
     "1000:twitch.queue.expired-receipts": {
       "sql.d7480ef3": {
         "statements": 1,
@@ -1918,54 +1743,7 @@
         "rowsWritten": 2
       }
     },
-    "10000:twitch.request.created": {
-      "sql.d7480ef3": {
-        "statements": 1,
-        "rowsRead": 3,
-        "rowsWritten": 2
-      },
-      "sql.1cbd676f": {
-        "statements": 1,
-        "rowsRead": 0,
-        "rowsWritten": 0
-      },
-      "sql.f3ad66dc": {
-        "statements": 1,
-        "rowsRead": 0,
-        "rowsWritten": 3
-      },
-      "sql.71e6dedc": {
-        "statements": 1,
-        "rowsRead": 12,
-        "rowsWritten": 9
-      },
-      "sql.84dde938": {
-        "statements": 1,
-        "rowsRead": 17,
-        "rowsWritten": 2
-      },
-      "sql.6d5f4e6b": {
-        "statements": 1,
-        "rowsRead": 4,
-        "rowsWritten": 0
-      },
-      "sql.5df96c3b": {
-        "statements": 1,
-        "rowsRead": 3,
-        "rowsWritten": 1
-      },
-      "board.claim": {
-        "statements": 1,
-        "rowsRead": 5,
-        "rowsWritten": 0
-      },
-      "sql.d90f0570": {
-        "statements": 1,
-        "rowsRead": 2,
-        "rowsWritten": 1
-      }
-    },
-    "10000:twitch.request.exact-replay": {
+    "10000:twitch.queue.exact-replay": {
       "sql.d7480ef3": {
         "statements": 1,
         "rowsRead": 3,
@@ -1977,7 +1755,6 @@
         "rowsWritten": 0
       }
     },
-    "10000:twitch.request.invalid": {},
     "10000:twitch.queue.p10": {
       "sql.d7480ef3": {
         "statements": 1,
@@ -2331,54 +2108,7 @@
         "rowsWritten": 2
       }
     },
-    "100000:twitch.request.created": {
-      "sql.d7480ef3": {
-        "statements": 1,
-        "rowsRead": 3,
-        "rowsWritten": 2
-      },
-      "sql.1cbd676f": {
-        "statements": 1,
-        "rowsRead": 0,
-        "rowsWritten": 0
-      },
-      "sql.f3ad66dc": {
-        "statements": 1,
-        "rowsRead": 0,
-        "rowsWritten": 3
-      },
-      "sql.71e6dedc": {
-        "statements": 1,
-        "rowsRead": 12,
-        "rowsWritten": 9
-      },
-      "sql.84dde938": {
-        "statements": 1,
-        "rowsRead": 17,
-        "rowsWritten": 2
-      },
-      "sql.6d5f4e6b": {
-        "statements": 1,
-        "rowsRead": 4,
-        "rowsWritten": 0
-      },
-      "sql.5df96c3b": {
-        "statements": 1,
-        "rowsRead": 3,
-        "rowsWritten": 1
-      },
-      "board.claim": {
-        "statements": 1,
-        "rowsRead": 5,
-        "rowsWritten": 0
-      },
-      "sql.d90f0570": {
-        "statements": 1,
-        "rowsRead": 2,
-        "rowsWritten": 1
-      }
-    },
-    "100000:twitch.request.exact-replay": {
+    "100000:twitch.queue.exact-replay": {
       "sql.d7480ef3": {
         "statements": 1,
         "rowsRead": 3,
@@ -2390,7 +2120,6 @@
         "rowsWritten": 0
       }
     },
-    "100000:twitch.request.invalid": {},
     "100000:twitch.queue.p10": {
       "sql.d7480ef3": {
         "statements": 1,

@@ -1,5 +1,7 @@
 # Update the bot
 
+New bookings use `/request` in Discord. Remove `!request` from your Twitch chat instructions. Existing bookings stay open. Viewers can still use `!queue`. No change to Twitch permissions is necessary.
+
 The maintainer will tell you when a verified release is ready. Do not sync an update that does not have a GitHub release.
 
 **Warning** This update permanently deletes old group raids and their history. It keeps bookings, individual assignments and earned credit. A Worker rollback cannot restore groups. The deployment saves a D1 recovery bookmark before the update.

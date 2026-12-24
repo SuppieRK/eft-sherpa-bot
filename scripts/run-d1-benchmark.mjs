@@ -212,7 +212,6 @@ function markdown(report) {
     "- Discord Users page reads must be scale-independent and write zero rows.",
     "- Discord Users missing-detail completion must use bounded reads and writes.",
     "- Queue operations must perform no request-assignment writes.",
-    "- Invalid Twitch request guidance must perform no D1 work, even when receipt cleanup is due.",
     "- One due scheduled receipt-cleanup operation must remove exactly 100 expired receipts.",
     "- Closing one follow-up source must not read unrelated follow-up relationships.",
     "",
@@ -335,22 +334,6 @@ for (const operationId of new Set(combined.results.map((result) => result.id))) 
     )
   ) {
     fail(`${operationId} performed request-assignment work`);
-  }
-  if (
-    operationId === "twitch.request.invalid" ||
-    operationId === "twitch.request.invalid.expired-receipts"
-  ) {
-    if (
-      operationResults.some(
-        (result) =>
-          result.aggregate.bindingCalls.max !== 0 ||
-          result.aggregate.statements.max !== 0 ||
-          result.aggregate.rowsRead.max !== 0 ||
-          result.aggregate.rowsWritten.max !== 0,
-      )
-    ) {
-      fail(`${operationId} touched D1 for invalid input`);
-    }
   }
   if (operationId === "scheduled.receipts") {
     if (

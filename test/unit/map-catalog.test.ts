@@ -2,8 +2,6 @@ import { describe, expect, it } from "vitest";
 import sourceSnapshotText from "../../docs/data/tarkov-maps-2026-08-14.json?raw";
 import {
   resolveTarkovMap,
-  resolveTarkovMapPrefix,
-  suggestTarkovMap,
   TARKOV_MAP_CATALOG_SOURCE,
   TARKOV_MAP_CATALOG_VERSION,
   TARKOV_MAPS,
@@ -109,19 +107,6 @@ describe("Tarkov map catalog", () => {
     expect(resolveTarkovMap("  SOT ")?.id).toBe("streets-of-tarkov");
     expect(resolveTarkovMap("night-factory")?.id).toBe("factory");
     expect(resolveTarkovMap("unknown map")).toBeUndefined();
-  });
-
-  it("resolves the longest request prefix and offers only a unique close suggestion", () => {
-    expect(resolveTarkovMapPrefix("ground zero Saving the Mole")).toMatchObject({
-      map: { id: "ground-zero" },
-      remainingText: "Saving the Mole",
-    });
-    expect(resolveTarkovMapPrefix("customs pocket watch")).toMatchObject({
-      map: { id: "customs" },
-      remainingText: "pocket watch",
-    });
-    expect(suggestTarkovMap("custms")?.id).toBe("customs");
-    expect(suggestTarkovMap("no such place")).toBeUndefined();
   });
 
   it("has reproducible source and catalog versions", () => {

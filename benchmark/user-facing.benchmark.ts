@@ -572,43 +572,21 @@ function operationDefinitions(input: {
       },
     },
     {
-      id: "twitch.request.created",
-      label: "Twitch !request (created)",
-      async prepare(_seed, sample) {
-        return {
-          request: await twitch({
-            text: "!request pve customs benchmark objective",
-            deliveryId: `${OPERATION_PREFIX}twitch-created-${sample}`,
-            twitchUserId: `${OPERATION_PREFIX}twitch-created`,
-            twitchLogin: "op_twitch_created",
-          }),
-          async verify(response) {
-            expect(response.status).toBe(204);
-            expect(twitchCalls.at(-1)?.body).toContain("open for PvE · Customs");
-            const row = await env.DB.prepare(
-              `SELECT state,taken_by_discord_user_id FROM help_requests WHERE twitch_login = 'op_twitch_created'`,
-            ).first<{ state: number; taken_by_discord_user_id: string | null }>();
-            expect(row).toEqual({ state: 1, taken_by_discord_user_id: null });
-          },
-        };
-      },
-    },
-    {
-      id: "twitch.request.exact-replay",
-      label: "Twitch !request (exact completed delivery replay)",
+      id: "twitch.queue.exact-replay",
+      label: "Twitch !queue (exact completed delivery replay)",
       async prepare(_seed, sample) {
         const deliveryId = `${OPERATION_PREFIX}twitch-replay-${sample}`;
         await env.DB.prepare(
           `INSERT INTO event_receipts
              (platform, delivery_id, event_type, received_at, twitch_reply_text,
               twitch_reply_to_message_id, reply_status, reply_attempts)
-           VALUES (1, ?, 'command:request', ?, 'Stored reply', NULL, 1, 1)`,
+           VALUES (1, ?, 'command:queue', ?, 'Stored reply', NULL, 1, 1)`,
         )
           .bind(deliveryId, Date.now())
           .run();
         return {
           request: await twitch({
-            text: "!request pve customs benchmark objective",
+            text: "!queue",
             deliveryId,
             twitchUserId: `${OPERATION_PREFIX}twitch-replay`,
             twitchLogin: "op_twitch_replay",
@@ -621,11 +599,11 @@ function operationDefinitions(input: {
       },
     },
     {
-      id: "twitch.request.concurrent-exact-10",
-      label: "Ten overlapping copies of one Twitch request delivery",
+      id: "twitch.queue.concurrent-exact-10",
+      label: "Ten overlapping copies of one Twitch queue delivery",
       async prepare(_seed, sample) {
         const request = await twitch({
-          text: "!request pve customs overlapping objective",
+          text: "!queue",
           deliveryId: `${OPERATION_PREFIX}twitch-overlap-${sample}`,
           twitchUserId: `${OPERATION_PREFIX}twitch-overlap`,
           twitchLogin: "op_twitch_overlap",
@@ -643,85 +621,10 @@ function operationDefinitions(input: {
               )
                 .bind(`${OPERATION_PREFIX}twitch-overlap`)
                 .first(),
-            ).resolves.toEqual({ count: 1 });
+            ).resolves.toEqual({ count: 0 });
             expect(twitchCalls.filter((call) => call.url.includes("/chat/messages"))).toHaveLength(
               1,
             );
-          },
-        };
-      },
-    },
-    {
-      id: "twitch.request.already-active",
-      label: "Twitch !request (already active)",
-      async prepare(seed, sample) {
-        await seedOperationBookings({
-          seed,
-          suffix: "twitch_already",
-          bookingCount: 1,
-        });
-        return {
-          request: await twitch({
-            text: "!request pve customs another objective",
-            deliveryId: `${OPERATION_PREFIX}twitch-already-${sample}`,
-            twitchUserId: `${OPERATION_PREFIX}twitch-twitch_already-1`,
-            twitchLogin: "op_twitch_already_1",
-          }),
-          verify(response) {
-            expect(response.status).toBe(204);
-            expect(twitchCalls.at(-1)?.body).toContain("No new request was created");
-          },
-        };
-      },
-    },
-    {
-      id: "twitch.request.invalid",
-      label: "Twitch !request (invalid guidance)",
-      async prepare(_seed, sample) {
-        return {
-          request: await twitch({
-            text: "!request pve",
-            deliveryId: `${OPERATION_PREFIX}twitch-invalid-${sample}`,
-            twitchUserId: `${OPERATION_PREFIX}twitch-invalid`,
-            twitchLogin: "op_twitch_invalid",
-          }),
-          async verify(response) {
-            expect(response.status).toBe(204);
-            expect(twitchCalls.at(-1)?.body).toContain("Use !request [mode] [map] [goal]");
-            const row = await env.DB.prepare(
-              "SELECT id FROM help_requests WHERE twitch_login = 'op_twitch_invalid'",
-            ).first();
-            expect(row).toBeNull();
-          },
-        };
-      },
-    },
-    {
-      id: "twitch.request.invalid.expired-receipts",
-      label: "Twitch invalid request with expired-receipt backlog",
-      async prepare(_seed, sample) {
-        await seedExpiredReceiptBacklog(600);
-        return {
-          request: await twitch({
-            text: "!request pve",
-            deliveryId: `${OPERATION_PREFIX}twitch-expired-${sample}`,
-            twitchUserId: `${OPERATION_PREFIX}twitch-expired`,
-            twitchLogin: "op_twitch_expired",
-          }),
-          async verify(response) {
-            expect(response.status).toBe(204);
-            const remaining = await env.DB.prepare(
-              `SELECT count(*) AS count FROM event_receipts
-               WHERE delivery_id LIKE 'bench-op-expired-%'`,
-            ).first<{ count: number }>();
-            expect(remaining?.count).toBe(600);
-            const receipt = await env.DB.prepare(
-              `SELECT delivery_id FROM event_receipts
-               WHERE platform = 1 AND delivery_id = ?`,
-            )
-              .bind(`${OPERATION_PREFIX}twitch-expired-${sample}`)
-              .first();
-            expect(receipt).toBeNull();
           },
         };
       },

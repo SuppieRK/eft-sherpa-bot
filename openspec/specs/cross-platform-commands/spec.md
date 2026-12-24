@@ -11,19 +11,19 @@ This rule replaces all earlier requirements below for group raids, board control
 
 Define the shared viewer commands, Discord identity association, response formatting, and inbound-delivery safety.
 ## Requirements
-### Requirement: Shared public command words
-Discord SHALL expose `/request` with a required game-mode choice and `/queue` and `/cancel` to viewers. Discord SHALL also expose `/activity`, `/stats` and `/users` as staff-only commands that operate only in the configured staff channel. Twitch SHALL expose `!request [mode] [map] [goal]` and `!queue`; it SHALL NOT expose `!stats` or `!users`. Queue SHALL accept no arguments. Twitch repeat-message markers SHALL be ignored for `!queue` and `!request`. A goal containing only these markers uses the default. `/position`, `!position`, and `/spike` SHALL NOT be registered public commands.
+### Requirement: Viewer and staff commands
+Discord SHALL expose `/request` with a required game-mode choice and `/queue` and `/cancel` to viewers. Discord SHALL also expose `/activity`, `/requests`, `/stats` and `/users` as staff-only commands that operate only in the configured staff channel. Twitch SHALL recognize only `!queue` without arguments. Ignore case and Twitch repeat-message markers. Treat every other message, including `!request`, as ordinary chat. `/position`, `!position`, and `/spike` SHALL NOT be registered public commands.
 
 #### Scenario: Queue is checked on either platform
 - **WHEN** `/queue` or `!queue` is invoked
-- **THEN** the reply reports the assignment or next mode-scoped position and lists the other open requests. Discord identifies the leader. Twitch uses a verified leader login when available and otherwise directs the viewer to Discord
+- **THEN** the reply reports the assignment, if any, and lists the other open requests. Discord identifies the leader. Twitch uses a verified leader login when available and otherwise directs the viewer to Discord
 
 #### Scenario: Caller has no request
 - **WHEN** a caller without an active request checks queue
 - **THEN** the bot returns only short platform-specific request guidance without revealing another viewer
 
 #### Scenario: Request omits game mode
-- **WHEN** a viewer attempts to submit a request without selecting or typing a supported mode
+- **WHEN** a viewer opens Discord `/request` without selecting a supported mode
 - **THEN** no request is created and the bot gives short guidance for PvP Seasonal, PvP, and PvE
 
 #### Scenario: Staff requests statistics in Discord
@@ -77,11 +77,11 @@ Every Discord bot reply that refers to a slash command SHALL surround the comple
 - **THEN** the private guidance renders `/board` as inline code
 
 ### Requirement: Inbound commands are authenticated and idempotent
-The system SHALL verify platform signatures and a ten-minute timestamp window before parsing private data. It SHALL validate complete Twitch request arguments in memory before any D1 operation. Invalid Twitch request guidance SHALL be best-effort and SHALL NOT claim a delivery receipt, observe identity, run receipt maintenance, or otherwise access D1. The system SHALL retain completed delivery protection for 24 hours and purge expired receipts only through bounded leased maintenance on the one-minute schedule. Discord request creation SHALL use its source-delivery uniqueness instead of storing a redundant mutation receipt. Take, Release, Complete, Cancel, withdrawal and Remove SHALL validate and consume the current request revision atomically. These six actions SHALL NOT claim a separate delivery receipt. Each other Discord mutation SHALL either commit its completion receipt atomically with the guarded D1 mutation or retain an incomplete retryable receipt until the durable mutation succeeds. For valid commands, Twitch SHALL check for an exact stored delivery before it performs command-side D1 work, SHALL store a new reply with the command result atomically, and SHALL permit only the stored winner to send a reply or synchronize the board. A failed persisted Twitch reply SHALL remain eligible for one atomically claimed retry.
+The system SHALL verify platform signatures and a ten-minute timestamp window before parsing private data. The system SHALL retain completed delivery protection for 24 hours and purge expired receipts only through bounded leased maintenance on the one-minute schedule. Discord request creation SHALL use its source-delivery uniqueness instead of storing a redundant mutation receipt. Take, Release, Complete, Cancel, withdrawal and Remove SHALL validate and consume the current request revision atomically. These six actions SHALL NOT claim a separate delivery receipt. Each other Discord mutation SHALL either commit its completion receipt atomically with the guarded D1 mutation or retain an incomplete retryable receipt until the durable mutation succeeds. For valid commands, Twitch SHALL check for an exact stored delivery before it observes identity or reads bookings, SHALL store a new reply with the command result atomically, and SHALL permit only the stored winner to send a reply or synchronize the board. A failed persisted Twitch reply SHALL remain eligible for one atomically claimed retry.
 
-#### Scenario: Twitch request arguments are invalid
-- **WHEN** a signed Twitch request command is missing a mode, map, or valid goal
-- **THEN** the bot sends best-effort guidance without reading or writing D1, even when receipt cleanup is due
+#### Scenario: A viewer uses the retired Twitch command
+- **WHEN** an authenticated viewer sends `!request` with or without arguments
+- **THEN** the bot performs only its normal activity observation. It creates no booking, profile or receipt and sends no reply.
 
 #### Scenario: Discord request modal repeats
 - **WHEN** Discord repeats the same valid request-modal delivery
@@ -128,16 +128,8 @@ The system SHALL verify platform signatures and a ten-minute timestamp window be
 - **WHEN** receipt maintenance runs more than 24 hours after that receipt was accepted
 - **THEN** the bounded background batch can delete it while recent duplicate protection remains active
 
-### Requirement: Twitch commands perform only required grouping work
-Valid Twitch request creation SHALL atomically store the request as planned with exactly one open membership in an eligible raid. Routine Twitch request and queue commands SHALL NOT scan or materialize unrelated waiting requests. Invalid Twitch request guidance SHALL perform no D1 work. Legacy unassigned requests SHALL be repaired only through the authenticated operator repair path.
-
-#### Scenario: Valid Twitch request is accepted
-- **WHEN** a viewer submits a valid new `!request`
-- **THEN** the request and its eligible raid membership are committed atomically without materializing any unrelated waiting backlog
-
-#### Scenario: Invalid Twitch request is rejected
-- **WHEN** a viewer submits an invalid `!request`
-- **THEN** the bot returns best-effort guidance without any D1 statement, identity update, receipt, or grouping work
+### Requirement: Twitch queue access
+The queue command SHALL read only the caller's open requests. An empty queue directs the viewer to `/request` in Discord.
 
 #### Scenario: Twitch queue is checked
 - **WHEN** a viewer invokes `!queue`
@@ -204,6 +196,6 @@ In the staff channel, /requests SHALL default to PvE and show all open requests 
 
 Volunteers can page and refresh. Only the streamer can confirm silent removal of any open request, including reservations, reviews, assignments and active raids. A changed revision or status prevents removal. Activity alone does not invalidate confirmation. Preserve the other members. Close an empty raid without credit. Refresh or delete its details even if another board edit fails.
 
-#### Scenario: An unverified Discord booking conflicts with a Twitch request
+#### Scenario: A Twitch viewer has an unverified Discord booking
 
-The Twitch reply SHALL direct the viewer to verify the accounts in Discord. Only a verified pair can expose Discord bookings in !queue.
+The empty queue reply SHALL direct the viewer to `/request` in Discord for verification. Only a verified pair can expose Discord bookings in !queue.
