@@ -15,7 +15,6 @@ import {
 import { logDiagnostic } from "./infrastructure/cloudflare/diagnostics";
 import type { CloudflareEnvironment } from "./infrastructure/cloudflare/environment";
 import { requireEnvironmentValue } from "./infrastructure/cloudflare/environment";
-import { retireRaidBoard } from "./infrastructure/cloudflare/retire-raid-board";
 import {
   observeWorkerRequest,
   type TrackedExecutionContext,
@@ -489,7 +488,7 @@ async function handleDiscordRequestModal(
     ...(validation.value.notes === undefined ? {} : { notes: validation.value.notes }),
     observedAt: changedAt,
   });
-  if (created.queueChanged || created.outcome === "already_active") {
+  if (created.outcome !== "duplicate_delivery") {
     context.waitUntilTask("discord.activity", (background) =>
       publishActivity(background, communityConfig),
     );
@@ -600,7 +599,7 @@ async function buildTwitchPublicReply(
         (result.request.needsDiscordLink
           ? " Use /link-twitch in Discord so sherpas can reach you."
           : ""),
-      activityChanged: result.queueChanged,
+      activityChanged: result.outcome === "created",
     };
   }
   await repository.observeTwitchIdentity({
@@ -935,8 +934,7 @@ function hasDiagnosticsAccess(request: Request, environment: CloudflareEnvironme
   return mismatch === 0;
 }
 
-// DELETE_AFTER_RETIREMENT (#67) — remove the temporary retire route.
-type WorkerRoute = "health" | "twitch" | "discord" | "status" | "retire";
+type WorkerRoute = "health" | "twitch" | "discord" | "status";
 
 function workerRoute(request: Request, url: URL): WorkerRoute | undefined {
   if (request.method === "GET" && url.pathname === "/health") return "health";
@@ -945,9 +943,6 @@ function workerRoute(request: Request, url: URL): WorkerRoute | undefined {
     return "discord";
   }
   if (request.method === "GET" && url.pathname === "/internal/status") return "status";
-  if (request.method === "POST" && url.pathname === "/internal/retire-raid-board") {
-    return "retire";
-  }
   return undefined;
 }
 
@@ -966,6 +961,8 @@ async function handleInternalStatus(
   return Response.json({
     authorization,
     database,
+    commit: environment.DEPLOYMENT_COMMIT,
+    versionId: environment.WORKER_VERSION?.id,
     ...(recovery === undefined ? {} : { recovery }),
   });
 }
@@ -996,9 +993,7 @@ async function handleConfiguredWorkerRequest(input: {
   if (!hasDiagnosticsAccess(input.request, input.environment)) {
     return new Response("Not found", { status: 404 });
   }
-  return input.route === "retire"
-    ? Response.json({ released: await retireRaidBoard(input.environment.DB, Date.now()) })
-    : handleInternalStatus(input.environment, input.communityConfig);
+  return handleInternalStatus(input.environment, input.communityConfig);
 }
 
 async function handleWorkerRequest(input: {

@@ -116,15 +116,12 @@ it("lets exactly one leader Take, even after expiry, and keeps the assignment on
     board_visible: 1,
     state: 1,
   });
-  expect(
-    (await db.prepare("SELECT state,current_member_count FROM raid_groups").all()).results,
-  ).toEqual([]);
 });
 
 it("seeks by open owner and request ID even with retained booking history", async () => {
   for (const predicate of [
     "open_request_sources WHERE platform=1 AND user_id='viewer'",
-    "unavailable_requesters WHERE request_id=1",
+    "individually_busy WHERE request_id=1",
   ]) {
     const plan = await db
       .prepare(`EXPLAIN QUERY PLAN SELECT 1 FROM ${predicate}`)
@@ -258,13 +255,11 @@ it("credits the assigned sherpa once on streamer completion and drops the final 
       (results) => results.sort((a, b) => Number(a) - Number(b)),
     ),
   ).toEqual([false, true]);
-  expect(
-    await db
-      .prepare("SELECT helped_requests,successful_raids FROM staff_statistics_summary")
-      .first(),
-  ).toEqual({ helped_requests: 1, successful_raids: 0 });
+  expect(await db.prepare("SELECT helped_requests FROM staff_statistics_summary").first()).toEqual({
+    helped_requests: 1,
+  });
   expect((await db.prepare("SELECT * FROM staff_leader_statistics").all()).results).toEqual([
-    { discord_user_id: "leader", helped_requests: 1, successful_raids: 0 },
+    { discord_user_id: "leader", helped_requests: 1 },
   ]);
   expect(await db.prepare("SELECT 1 FROM recent_activity").first()).toBeNull();
   expect(await db.prepare("SELECT board_visible FROM help_requests").first()).toEqual({
@@ -523,8 +518,8 @@ it("discovers server text channels, announcements and active threads without ret
   ]);
 });
 
-it("resolves verified duplicate bookings by protection and age, deferring two live assignments", async () => {
-  for (const name of ["oldest", "protected", "both"]) {
+it("resolves verified duplicate bookings by assignment and age, deferring two live assignments", async () => {
+  for (const name of ["oldest", "assigned", "both"]) {
     await repo.createRequest({
       sourcePlatform: "discord",
       sourceDeliveryId: `discord-${name}`,
@@ -562,7 +557,7 @@ it("resolves verified duplicate bookings by protection and age, deferring two li
         .bind(`d-${name}`, now, name),
     ]);
   await link("oldest");
-  await link("protected");
+  await link("assigned");
   await expect(link("both")).rejects.toThrow("assignment conflict");
   expect(
     (await db.prepare("SELECT id FROM help_requests WHERE state=3 ORDER BY id").all()).results,

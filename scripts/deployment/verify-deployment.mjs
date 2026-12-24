@@ -11,24 +11,6 @@ async function readJson(path) {
   return JSON.parse(await readFile(path, "utf8"));
 }
 
-function findBookmark(value) {
-  if (typeof value === "string" && /^[0-9a-f-]{16,}$/i.test(value)) return value;
-  if (Array.isArray(value)) return findBookmarkIn(value);
-  if (value !== null && typeof value === "object") {
-    if (typeof value.bookmark === "string") return value.bookmark;
-    return findBookmarkIn(Object.values(value));
-  }
-  return undefined;
-}
-
-function findBookmarkIn(values) {
-  for (const value of values) {
-    const found = findBookmark(value);
-    if (found !== undefined) return found;
-  }
-  return undefined;
-}
-
 const workerBaseUrl = new URL(required("WORKER_BASE_URL"));
 if (workerBaseUrl.protocol !== "https:") throw new Error("WORKER_BASE_URL must use HTTPS");
 const diagnosticsToken = required("SPIKE_DIAGNOSTICS_TOKEN");
@@ -55,13 +37,20 @@ if (discord.ok !== true) throw new Error("Discord validation did not complete");
 if (!["created", "reused"].includes(twitch.action)) {
   throw new Error("Twitch subscription validation did not complete");
 }
-const bookmark = findBookmark(d1);
-if (bookmark === undefined) throw new Error("D1 did not return a Time Travel bookmark");
+if (
+  status.commit !== required("GITHUB_SHA") ||
+  !status.versionId ||
+  status.database.tableCount !== 9
+)
+  throw new Error("Check Worker revision and request-only schema");
+const bookmark = d1.bookmark;
+if (!bookmark) throw new Error("D1 did not return a Time Travel bookmark");
 
 const evidence = {
   schemaVersion: 1,
   repository: required("GITHUB_REPOSITORY"),
   commitSha: required("GITHUB_SHA"),
+  workerVersion: status.versionId,
   version: packageJson.version,
   workerUrl: workerBaseUrl.origin,
   databaseName: required("D1_DATABASE_NAME"),

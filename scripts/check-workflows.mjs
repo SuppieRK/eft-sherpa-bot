@@ -118,25 +118,29 @@ const secretStepIndex = deploymentSteps.findIndex((step) => step.name === "Uploa
 const discordStepIndex = deploymentSteps.findIndex(
   (step) => step.name === "Configure Discord commands and endpoint",
 );
-const retireStepIndex = deploymentSteps.findIndex(
-  (step) => step.name === "Release old raid memberships",
-);
+const migrationSteps = deploymentSteps.filter((step) => step.run?.includes("d1 migrations apply"));
+const [bootstrap, cleanup] = migrationSteps;
+const bookmark = deploymentSteps.findIndex((step) => step.run?.includes("d1 time-travel info"));
+const order = [
+  bookmark,
+  deploymentSteps.indexOf(bootstrap),
+  deploymentSteps.indexOf(workerDeploy),
+  secretStepIndex,
+  readinessStepIndex,
+  deploymentSteps.indexOf(cleanup),
+  discordStepIndex,
+];
 if (
-  readinessStepIndex <= secretStepIndex ||
-  readinessStepIndex >= discordStepIndex ||
-  deploymentSteps[readinessStepIndex]?.run !== "node scripts/deployment/wait-for-worker.mjs"
+  migrationSteps.length !== 2 ||
+  order.some((step, index) => step < 0 || (index > 0 && step <= order[index - 1])) ||
+  !bootstrap?.run.includes("--config config/wrangler.github.bootstrap.jsonc") ||
+  !deploymentSteps[readinessStepIndex]?.run?.includes(
+    "node scripts/deployment/wait-for-worker.mjs --before-migrations",
+  ) ||
+  !cleanup?.run.includes("--config config/wrangler.github.jsonc")
 ) {
   failures.push(
-    `${workflowDirectory}/deploy-production.yml: Worker readiness must pass between secret upload and platform configuration`,
-  );
-}
-if (
-  retireStepIndex <= readinessStepIndex ||
-  retireStepIndex >= discordStepIndex ||
-  deploymentSteps[retireStepIndex]?.run !== "node scripts/deployment/retire-raid-board.mjs"
-) {
-  failures.push(
-    `${workflowDirectory}/deploy-production.yml: raid retirement must pass after Worker readiness and before platform configuration`,
+    `${workflowDirectory}/deploy-production.yml: require a bookmark, compatible migrations and a verified Worker before cleanup`,
   );
 }
 

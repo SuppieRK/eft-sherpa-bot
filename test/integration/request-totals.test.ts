@@ -21,7 +21,7 @@ function book(id: string, mapId = "woods", gameMode: "pve" | "pvp" = "pve", owne
 const counts = () =>
   db
     .prepare(
-      "SELECT game_mode,open_count,available_count,protected_count FROM activity_board_messages ORDER BY game_mode",
+      "SELECT game_mode,open_count,available_count FROM activity_board_messages ORDER BY game_mode",
     )
     .raw();
 it("adds and subtracts each contribution exactly once, including hidden siblings and replays", async () => {
@@ -30,9 +30,9 @@ it("adds and subtracts each contribution exactly once, including hidden siblings
   await book("duplicate");
   await book("two", "customs", "pvp");
   expect(await counts()).toEqual([
-    [0, 0, 0, 0],
-    [1, 1, 1, 0],
-    [2, 1, 1, 0],
+    [0, 0, 0],
+    [1, 1, 1],
+    [2, 1, 1],
   ]);
   const args = {
     requestId: id,
@@ -43,21 +43,21 @@ it("adds and subtracts each contribution exactly once, including hidden siblings
   };
   expect(await repo.changeAssignment({ ...args, action: "take" })).toBe(true);
   expect(await counts()).toEqual([
-    [0, 0, 0, 0],
-    [1, 1, 0, 1],
-    [2, 1, 0, 1],
+    [0, 0, 0],
+    [1, 1, 0],
+    [2, 1, 0],
   ]);
   expect(await repo.changeAssignment({ ...args, action: "release", revision: 1 })).toBe(true);
   expect(await counts()).toEqual([
-    [0, 0, 0, 0],
-    [1, 1, 1, 0],
-    [2, 1, 1, 0],
+    [0, 0, 0],
+    [1, 1, 1],
+    [2, 1, 1],
   ]);
   await db.prepare("UPDATE help_requests SET state=3").run();
   expect(await counts()).toEqual([
-    [0, 0, 0, 0],
-    [1, 0, 0, 0],
-    [2, 0, 0, 0],
+    [0, 0, 0],
+    [1, 0, 0],
+    [2, 0, 0],
   ]);
   expect(
     await db
@@ -79,11 +79,11 @@ it("retains Manage after retirement and stops counting an unreachable viewer aft
   await db.exec(
     "UPDATE user_mappings SET twitch_login='retired-abcdef0123456789' WHERE twitch_user_id='viewer'",
   );
-  expect(await db.prepare("SELECT board_visible,protected FROM help_requests").raw()).toEqual([
-    [1, 1],
-  ]);
+  expect(
+    await db.prepare("SELECT board_visible,taken_by_discord_user_id FROM help_requests").raw(),
+  ).toEqual([[1, "guide"]]);
   expect(await repo.changeAssignment({ ...args, action: "release", revision: 1 })).toBe(true);
-  expect((await counts())[2]).toEqual([2, 1, 0, 0]);
+  expect((await counts())[2]).toEqual([2, 1, 0]);
 });
 
 it("keeps a retired account reachable through verified Discord until reset", async () => {
@@ -94,11 +94,11 @@ it("keeps a retired account reachable through verified Discord until reset", asy
   await db.exec(
     "UPDATE user_mappings SET twitch_login='retired-abcdef0123456789' WHERE twitch_user_id='viewer'",
   );
-  expect((await counts())[2]).toEqual([2, 1, 1, 0]);
+  expect((await counts())[2]).toEqual([2, 1, 1]);
   await db.exec(
     "UPDATE user_mappings SET discord_user_id=NULL,twitch_link_verified_at=NULL WHERE twitch_user_id='viewer'",
   );
-  expect((await counts())[2]).toEqual([2, 1, 0, 0]);
+  expect((await counts())[2]).toEqual([2, 1, 0]);
 });
 
 it("aborts a guarded removal when its counter write fails and rolls back a later batch failure", async () => {
@@ -132,9 +132,9 @@ it("aborts a guarded removal when its counter write fails and rolls back a later
   expect(await db.prepare("SELECT count(*) n FROM recent_activity").first("n")).toBe(1);
   expect(await remove()).toBe(true);
   expect(await counts()).toEqual([
-    [0, 0, 0, 0],
-    [1, 0, 0, 0],
-    [2, 0, 0, 0],
+    [0, 0, 0],
+    [1, 0, 0],
+    [2, 0, 0],
   ]);
 });
 
@@ -155,11 +155,11 @@ it("resolves concurrent Take and Remove exactly once, including a stale revision
   ]);
   expect([taken, removed].sort((a, b) => Number(a) - Number(b))).toEqual([false, true]);
   if (taken) {
-    expect((await counts())[2]).toEqual([2, 1, 0, 1]);
+    expect((await counts())[2]).toEqual([2, 1, 0]);
     expect(await repo.changeAssignment({ ...args, action: "release", revision: 1 })).toBe(true);
     expect(await remove()).toBe(false);
   }
-  expect((await counts())[2]).toEqual(taken ? [2, 1, 1, 0] : [2, 0, 0, 0]);
+  expect((await counts())[2]).toEqual(taken ? [2, 1, 1] : [2, 0, 0]);
 });
 
 it("compares mixed operations to a fresh count from bookings, live assignments and observations after each step", async () => {
@@ -213,7 +213,7 @@ it("compares mixed operations to a fresh count from bookings, live assignments a
       EXISTS(SELECT 1 FROM help_requests s WHERE s.state=1 AND s.twitch_user_id=r.twitch_user_id AND s.taken_by_discord_user_id IS NOT NULL) busy,
       EXISTS(SELECT 1 FROM recent_activity a WHERE a.platform=1 AND a.user_id=r.twitch_user_id AND a.last_active_at>? ) recent
      FROM help_requests r WHERE r.state IN(0,1))
-     SELECT b.game_mode,count(f.id),count(f.id) FILTER(WHERE NOT busy AND recent),count(f.id) FILTER(WHERE busy)
+     SELECT b.game_mode,count(f.id),count(f.id) FILTER(WHERE NOT busy AND recent)
      FROM activity_board_messages b LEFT JOIN facts f USING(game_mode) GROUP BY b.game_mode ORDER BY b.game_mode`)
       .bind(now - 3600000)
       .raw();
@@ -254,7 +254,7 @@ it("clears expiry on a renewal from the previous Worker and keeps independent so
     .bind(now)
     .run();
   await db.exec("UPDATE recent_activity SET expiry_processed=1");
-  expect((await counts())[2]).toEqual([2, 1, 0, 0]);
+  expect((await counts())[2]).toEqual([2, 1, 0]);
   await db
     .prepare(`INSERT INTO recent_activity(platform,user_id,last_active_at) VALUES(1,'viewer',?)
  ON CONFLICT(platform,user_id) DO UPDATE SET last_active_at=excluded.last_active_at`)
@@ -269,7 +269,7 @@ it("clears expiry on a renewal from the previous Worker and keeps independent so
     .run();
   expect(await db.prepare("SELECT platform FROM recent_activity").raw()).toEqual([[1]]);
   await db.exec("UPDATE recent_activity SET expiry_processed=1 WHERE expiry_processed IS NULL");
-  expect((await counts())[2]).toEqual([2, 1, 0, 0]);
+  expect((await counts())[2]).toEqual([2, 1, 0]);
   await db.exec("UPDATE help_requests SET state=3");
   expect(await db.prepare("SELECT platform FROM recent_activity").raw()).toEqual([]);
 });

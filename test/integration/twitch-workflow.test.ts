@@ -745,7 +745,7 @@ describe("Twitch private-pilot commands", () => {
     expect(await counts()).toEqual([[2, 1]]);
     expect(
       await env.DB.prepare(
-        "SELECT board_visible,last_active_at>0 FROM open_request_review JOIN recent_activity ON platform=1 AND user_id=twitch_user_id WHERE user_id='former'",
+        "SELECT board_visible,last_active_at>0 FROM help_requests JOIN recent_activity ON platform=1 AND user_id=twitch_user_id WHERE user_id='former'",
       ).raw(),
     ).toEqual([[null, 1]]);
     await expect(
@@ -813,9 +813,6 @@ describe("Twitch private-pilot commands", () => {
     await expect(
       env.DB.prepare(`SELECT state FROM help_requests WHERE id = ?`).bind(requestId).first(),
     ).resolves.toEqual({ state: 0 });
-    await expect(
-      env.DB.prepare(`SELECT count(*) AS count FROM raid_group_members`).first(),
-    ).resolves.toEqual({ count: 0 });
   });
 
   it("does not materialize unrelated waiting work for an already planned duplicate", async () => {
@@ -911,13 +908,6 @@ describe("Twitch private-pilot commands", () => {
     await env.DB.prepare(
       "UPDATE activity_board_messages SET message_id='pve-activity',version=1,rendered=1 WHERE game_mode=2",
     ).run();
-    await env.DB.prepare(
-      `INSERT INTO community_state
-         (community_id, staff_board_message_id, created_at, updated_at)
-       VALUES ('butcoffee', 'canonical-board', ?, ?)`,
-    )
-      .bind(Date.now(), Date.now())
-      .run();
     const outbound: string[] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
@@ -943,13 +933,9 @@ describe("Twitch private-pilot commands", () => {
     expect(outbound.filter((url) => url.includes("api.twitch.tv"))).toHaveLength(1);
     expect(outbound.filter((url) => url.includes("discord.test"))).toHaveLength(1);
     expect(outbound.filter((url) => url.endsWith("/pve-activity"))).toHaveLength(1);
-    expect(outbound.filter((url) => url.endsWith("/canonical-board"))).toHaveLength(0);
     await expect(
       env.DB.prepare(`SELECT count(*) AS count FROM help_requests`).first(),
     ).resolves.toEqual({ count: 1 });
-    await expect(
-      env.DB.prepare(`SELECT count(*) AS count FROM raid_group_members`).first(),
-    ).resolves.toEqual({ count: 0 });
     await expect(
       env.DB.prepare(`SELECT reply_attempts AS attempts FROM event_receipts`).first(),
     ).resolves.toEqual({ attempts: 1 });
@@ -985,9 +971,6 @@ describe("Twitch private-pilot commands", () => {
       await expect(
         env.DB.prepare(`SELECT count(*) AS count FROM help_requests`).first(),
       ).resolves.toEqual({ count: requesterCount });
-      await expect(
-        env.DB.prepare(`SELECT count(*) AS count FROM raid_group_members WHERE state = 0`).first(),
-      ).resolves.toEqual({ count: 0 });
     },
   );
 
@@ -1012,9 +995,6 @@ describe("Twitch private-pilot commands", () => {
     await expect(
       env.DB.prepare(`SELECT count(*) AS count FROM help_requests`).first(),
     ).resolves.toEqual({ count: 1 });
-    await expect(
-      env.DB.prepare(`SELECT count(*) AS count FROM raid_group_members WHERE state = 0`).first(),
-    ).resolves.toEqual({ count: 0 });
     expect(twitchFetch).toHaveBeenCalledTimes(6);
   });
 

@@ -4,8 +4,6 @@ type Platform = "discord" | "twitch";
 interface HelpRequestRecord {
   needsDiscordLink?: boolean;
   id: number;
-  reference: string;
-  queueSequence: number;
   state: RequestState;
 }
 
@@ -27,11 +25,10 @@ export interface CreateHelpRequest {
 }
 
 export type CreateHelpRequestOutcome =
-  | { outcome: "created"; queueChanged: true; request: HelpRequestRecord }
-  | { outcome: "duplicate_delivery"; queueChanged: boolean; request: HelpRequestRecord }
+  | { outcome: "created"; request: HelpRequestRecord }
+  | { outcome: "duplicate_delivery"; request: HelpRequestRecord }
   | {
       outcome: "already_active";
-      queueChanged: false;
       request: HelpRequestRecord;
       createdAt: number;
       unverifiedDiscordBooking?: boolean;

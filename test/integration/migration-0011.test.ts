@@ -19,7 +19,7 @@ it("removes old closed follow-up links and indexes future target cleanup", async
   await db
     .prepare(`UPDATE raid_groups SET state = 2, outcome = 1, completed_at = 20 WHERE id = 2`)
     .run();
-  await applyD1Migrations(db, bindings.TEST_MIGRATIONS.slice(10));
+  await applyD1Migrations(db, bindings.TEST_MIGRATIONS.slice(10, 11));
   expect(
     (await db.prepare(`SELECT target_group_id FROM raid_group_follow_ups`).all()).results,
   ).toEqual([{ target_group_id: 3 }]);

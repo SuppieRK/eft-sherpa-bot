@@ -41,8 +41,6 @@ interface RequestRow {
 interface SelectedRequestRow extends RequestRow {
   createdAt: number;
   linked: number;
-  reference: string;
-  queueSequence: number;
   sourceDeliveryId: string;
   sourcePlatform: number;
 }
@@ -118,7 +116,7 @@ function epoch(date: Date): number {
 }
 
 function requestProjection(): string {
-  return `id, 'C' || id AS reference, id AS queueSequence,
+  return `id,
           CASE state WHEN 0 THEN 'open' WHEN 1 THEN 'open'
                      WHEN 2 THEN 'completed' ELSE 'canceled' END AS state`;
 }
@@ -324,21 +322,18 @@ export class D1MvpRepository
     const inserted = (results[requestInsertIndex]?.results.length ?? 0) > 0;
     const record = {
       id: request.id,
-      reference: request.reference,
-      queueSequence: request.queueSequence,
       ...(platform === 1 && !request.linked ? { needsDiscordLink: true } : {}),
       state: request.state,
     };
-    if (inserted) return { outcome: "created", queueChanged: true, request: record };
+    if (inserted) return { outcome: "created", request: record };
     if (
       request.sourcePlatform === platform &&
       request.sourceDeliveryId === input.sourceDeliveryId
     ) {
-      return { outcome: "duplicate_delivery", queueChanged: false, request: record };
+      return { outcome: "duplicate_delivery", request: record };
     }
     return {
       outcome: "already_active",
-      queueChanged: false,
       request: record,
       ...(platform === 1 && request.sourcePlatform === 0 && !request.linked
         ? { unverifiedDiscordBooking: true }
@@ -468,7 +463,7 @@ export class D1MvpRepository
   private async releaseRequest(input: AssignmentChange) {
     const { actor, requestId, revision, now } = input;
     const result = await this.database
-      .prepare(`UPDATE help_requests SET taken_by_discord_user_id=NULL,
+      .prepare(`UPDATE help_requests SET taken_by_discord_user_id=NULL,board_visible=NULL,
         action_revision=coalesce(action_revision,0)+1,updated_at=?
         WHERE id=? AND state=1 AND coalesce(action_revision,0)=?
           AND taken_by_discord_user_id IS NOT NULL AND (taken_by_discord_user_id=? OR ?)`)
@@ -532,13 +527,11 @@ export class D1MvpRepository
                 credited_leader_count AS creditedLeaderCount
          FROM staff_statistics_summary WHERE singleton = 1`,
       ),
-      // DELETE_AFTER_RETIREMENT (#67) — use the existing covering index
-      // for ties until the request-only index replaces it.
       this.database.prepare(
         `SELECT discord_user_id AS discordUserId,
                 helped_requests AS helpedRequests
          FROM staff_leader_statistics
-         ORDER BY helped_requests DESC, successful_raids DESC, discord_user_id ASC
+         ORDER BY helped_requests DESC, discord_user_id ASC
          LIMIT 10`,
       ),
     ]);

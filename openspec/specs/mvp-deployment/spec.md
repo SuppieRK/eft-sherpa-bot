@@ -2,7 +2,9 @@
 
 ## Individual requests (issue #67)
 
-After Worker readiness, release old memberships with one authenticated application operation. Do not add a migration. Retry safely after failure. Remove legacy repair and board retries. Preserve receipt maintenance and activity leases. Benchmark retained operations against their existing limits.
+Save the D1 recovery bookmark and selected commit. Apply only migrations through 0019 before Worker activation. Verify that the selected commit serves all traffic on one Worker version. Then apply 0020. Stop on any failure. Support a fresh install, a skipped release and a retry. Preserve receipt maintenance and activity leases. Benchmark retained operations against their existing limits.
+
+Migration 0020 SHALL release remaining groups and check for live memberships before it removes group storage. Preserve bookings, identities, activity times, assignments and helped credit. Rebuild open and available totals and verify them before commit. Remove the temporary release operation. Use a forward fix after cleanup.
 
 This rule replaces all earlier requirements below for group raids, board controls and queue positions. Unrelated requirements still apply.
 

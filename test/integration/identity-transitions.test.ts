@@ -160,9 +160,6 @@ it("merges identity without duplicating an already active mode and map", async (
     discordUserId: "old-discord",
     inGameName: "Old PMC",
   });
-  await expect(
-    env.DB.prepare("SELECT count(*) AS count FROM raid_group_members WHERE state = 0").first(),
-  ).resolves.toEqual({ count: 0 });
 });
 
 it("rolls back the identity merge when request storage fails", async () => {

@@ -32,8 +32,8 @@ import {
   type SeedState,
   seedDatabase,
   seedExpiredReceiptBacklog,
-  seedOperationMapping,
   seedOperationBookings,
+  seedOperationMapping,
   signedDiscordRequest,
   signedTwitchRequest,
 } from "./support";
@@ -272,14 +272,9 @@ function operationDefinitions(input: {
             expect(response.status).toBe(200);
             expect(await responseText(response)).toContain("is open");
             const row = await env.DB.prepare(
-              `SELECT request.state, count(member.id) AS memberships
-               FROM help_requests AS request
-               LEFT JOIN raid_group_members AS member
-                 ON member.request_id = request.id AND member.state = 0
-               WHERE request.twitch_login = 'op_discord_created'
-               GROUP BY request.id`,
-            ).first<{ state: number; memberships: number }>();
-            expect(row).toEqual({ state: 1, memberships: 0 });
+              `SELECT state,taken_by_discord_user_id FROM help_requests WHERE twitch_login = 'op_discord_created'`,
+            ).first<{ state: number; taken_by_discord_user_id: string | null }>();
+            expect(row).toEqual({ state: 1, taken_by_discord_user_id: null });
           },
         };
       },
@@ -514,14 +509,9 @@ function operationDefinitions(input: {
             expect(response.status).toBe(204);
             expect(twitchCalls.at(-1)?.body).toContain("open for PvE · Customs");
             const row = await env.DB.prepare(
-              `SELECT request.state, count(member.id) AS memberships
-               FROM help_requests AS request
-               LEFT JOIN raid_group_members AS member
-                 ON member.request_id = request.id AND member.state = 0
-               WHERE request.twitch_login = 'op_twitch_created'
-               GROUP BY request.id`,
-            ).first<{ state: number; memberships: number }>();
-            expect(row).toEqual({ state: 1, memberships: 0 });
+              `SELECT state,taken_by_discord_user_id FROM help_requests WHERE twitch_login = 'op_twitch_created'`,
+            ).first<{ state: number; taken_by_discord_user_id: string | null }>();
+            expect(row).toEqual({ state: 1, taken_by_discord_user_id: null });
           },
         };
       },

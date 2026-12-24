@@ -36,7 +36,7 @@ async function clearDatabase(): Promise<void> {
     env.DB.prepare(
       `UPDATE staff_statistics_summary
        SET submitted_requests = 0, helped_requests = 0, open_requests = 0,
-           canceled_requests = 0, successful_raids = 0, credited_leader_count = 0
+           canceled_requests = 0, credited_leader_count = 0
        WHERE singleton = 1`,
     ),
     env.DB.prepare("DELETE FROM sqlite_sequence WHERE name='help_requests'"),

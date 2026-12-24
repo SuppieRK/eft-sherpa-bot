@@ -19,13 +19,9 @@ async function authoritativeStatistics() {
     canceledRequests: number;
   }>();
   const leaders = await env.DB.prepare(
-    `SELECT raid.leader_discord_user_id AS discordUserId,
-            count(member.id) AS helpedRequests
-     FROM raid_groups AS raid
-     JOIN raid_group_members AS member ON member.group_id = raid.id AND member.state = 1
-     WHERE raid.state = 2 AND raid.outcome = 0
-       AND raid.leader_discord_user_id IS NOT NULL
-     GROUP BY raid.leader_discord_user_id
+    `SELECT taken_by_discord_user_id AS discordUserId, count(*) AS helpedRequests
+      FROM help_requests WHERE state=2 AND taken_by_discord_user_id IS NOT NULL
+      GROUP BY taken_by_discord_user_id
      ORDER BY helpedRequests DESC, discordUserId ASC`,
   ).all<{ discordUserId: string; helpedRequests: number }>();
   return {
@@ -87,43 +83,13 @@ async function insertRequest(index: number, state: 0 | 1 | 2 | 3): Promise<numbe
   return Number(row?.id);
 }
 
-async function insertTerminalRaid(input: {
-  index: number;
-  leaderDiscordUserId?: string;
-  outcome: 0 | 1;
-  members: Array<{ requestId: number; state: 1 | 2 }>;
-}): Promise<number> {
-  const raid = await env.DB.prepare(
-    `INSERT INTO raid_groups
-     (is_priority, sort_key, game_mode, map_id, requester_capacity,
-      leader_discord_user_id, leader_type, state, outcome, completed_at, created_at, updated_at)
-     VALUES (0, ?, 2, 'customs', 4, ?, ?, 2, ?, ?, ?, ?) RETURNING id`,
-  )
-    .bind(
-      input.index * 1_000_000,
-      input.leaderDiscordUserId ?? null,
-      input.leaderDiscordUserId === undefined ? null : 1,
-      input.outcome,
-      now.getTime(),
-      now.getTime(),
-      now.getTime(),
-    )
-    .first<{ id: number }>();
-  const groupId = Number(raid?.id);
-  if (input.members.length > 0) {
-    await env.DB.batch(
-      input.members.map((member, position) =>
-        env.DB.prepare(
-          `INSERT INTO raid_group_members
-           (group_id, request_id, position, state, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?)`,
-        ).bind(groupId, member.requestId, position + 1, member.state, now.getTime(), now.getTime()),
-      ),
-    );
-  }
-  return groupId;
+async function help(index: number, leader: string) {
+  const id = await insertRequest(index, 1);
+  await env.DB.prepare("UPDATE help_requests SET taken_by_discord_user_id=?,state=2 WHERE id=?")
+    .bind(leader, id)
+    .run();
+  return id;
 }
-
 describe("staff statistics repository", () => {
   it("returns an empty read-only all-time snapshot", async () => {
     const metrics = new D1Metrics();
@@ -140,35 +106,12 @@ describe("staff statistics repository", () => {
     expect(metrics.snapshot()).toMatchObject({ statements: 2, rowsWritten: 0 });
   });
 
-  it("counts every state and credits only completed members in helped raids", async () => {
-    const completed = await insertRequest(1, 2);
-    const waiting = await insertRequest(2, 0);
+  it("counts all requests and credits only completions", async () => {
+    await help(1, "leader-a");
+    await insertRequest(2, 1);
     await insertRequest(3, 1);
     await insertRequest(4, 3);
-    const postponedThenCompleted = await insertRequest(5, 2);
-    await insertTerminalRaid({
-      index: 1,
-      leaderDiscordUserId: "leader-a",
-      outcome: 0,
-      members: [
-        { requestId: completed, state: 1 },
-        { requestId: postponedThenCompleted, state: 1 },
-      ],
-    });
-    await insertTerminalRaid({
-      index: 2,
-      leaderDiscordUserId: "leader-a",
-      outcome: 0,
-      members: [{ requestId: waiting, state: 2 }],
-    });
-    await insertTerminalRaid({
-      index: 3,
-      leaderDiscordUserId: "leader-b",
-      outcome: 1,
-      members: [{ requestId: waiting, state: 1 }],
-    });
-    await insertTerminalRaid({ index: 4, outcome: 0, members: [] });
-
+    await help(5, "leader-a");
     await expect(new D1MvpRepository(env.DB).getStaffStatistics()).resolves.toEqual({
       submittedRequests: 5,
       helpedRequests: 2,
@@ -181,13 +124,7 @@ describe("staff statistics repository", () => {
 
   it("ranks deterministically and reports leaders beyond the first ten", async () => {
     for (let index = 1; index <= 12; index += 1) {
-      const requestId = await insertRequest(index, 2);
-      await insertTerminalRaid({
-        index,
-        leaderDiscordUserId: `leader-${String(index).padStart(2, "0")}`,
-        outcome: 0,
-        members: [{ requestId, state: 1 }],
-      });
+      await help(index, `leader-${String(index).padStart(2, "0")}`);
     }
 
     // Tie across the tenth-place boundary with an individual completion.
@@ -199,103 +136,18 @@ describe("staff statistics repository", () => {
       .run();
     const statistics = await new D1MvpRepository(env.DB).getStaffStatistics();
     expect(statistics.leaders.map((leader) => leader.discordUserId)).toEqual(
-      Array.from({ length: 10 }, (_, index) => `leader-${String(index + 1).padStart(2, "0")}`),
+      Array.from({ length: 10 }, (_, index) => `leader-${String(index).padStart(2, "0")}`),
     );
     expect(statistics.leaders.every((leader) => leader.helpedRequests === 1)).toBe(true);
     expect(statistics.omittedLeaderCount).toBe(3);
   });
 
-  it("keeps rollups equal to source data across terminal corrections and deletions", async () => {
+  it("keeps all-time statistics consistent after a deletion", async () => {
     const repository = new D1MvpRepository(env.DB);
-    const first = await insertRequest(1, 2);
-    const second = await insertRequest(2, 2);
-    const third = await insertRequest(3, 3);
-    const groupId = await insertTerminalRaid({
-      index: 1,
-      leaderDiscordUserId: "leader-a",
-      outcome: 0,
-      members: [
-        { requestId: first, state: 1 },
-        { requestId: second, state: 1 },
-        { requestId: third, state: 2 },
-      ],
-    });
-    await expect(repository.getStaffStatistics()).resolves.toEqual(await authoritativeStatistics());
-
-    await env.DB.prepare(`UPDATE raid_groups SET leader_discord_user_id = 'leader-b' WHERE id = ?`)
-      .bind(groupId)
-      .run();
-    await expect(repository.getStaffStatistics()).resolves.toEqual(await authoritativeStatistics());
-
-    await env.DB.prepare(
-      `UPDATE raid_group_members SET state = 2 WHERE group_id = ? AND request_id = ?`,
-    )
-      .bind(groupId, first)
-      .run();
-    await expect(repository.getStaffStatistics()).resolves.toEqual(await authoritativeStatistics());
-
-    await env.DB.prepare(`DELETE FROM raid_group_members WHERE group_id = ? AND request_id = ?`)
-      .bind(groupId, second)
-      .run();
-    await expect(repository.getStaffStatistics()).resolves.toEqual(await authoritativeStatistics());
-
-    const fourth = await insertRequest(4, 2);
-    const plannedRaid = await env.DB.prepare(
-      `INSERT INTO raid_groups
-       (is_priority, sort_key, game_mode, map_id, requester_capacity,
-        leader_discord_user_id, leader_type, state, created_at, updated_at)
-       VALUES (0, 2000000, 2, 'customs', 4, 'leader-c', 1, 0, ?, ?)
-       RETURNING id`,
-    )
-      .bind(now.getTime(), now.getTime())
-      .first<{ id: number }>();
-    const plannedRaidId = Number(plannedRaid?.id);
-    await env.DB.prepare(
-      `INSERT INTO raid_group_members
-       (group_id, request_id, position, state, created_at, updated_at)
-       VALUES (?, ?, 1, 0, ?, ?)`,
-    )
-      .bind(plannedRaidId, fourth, now.getTime(), now.getTime())
-      .run();
-    await env.DB.prepare(
-      `UPDATE raid_group_members SET state = 1 WHERE group_id = ? AND request_id = ?`,
-    )
-      .bind(plannedRaidId, fourth)
-      .run();
-    await env.DB.prepare(
-      `UPDATE raid_groups
-       SET state = 2, outcome = 0, completed_at = ?, updated_at = ?
-       WHERE id = ?`,
-    )
-      .bind(now.getTime(), now.getTime(), plannedRaidId)
-      .run();
-    await expect(repository.getStaffStatistics()).resolves.toEqual(await authoritativeStatistics());
-
-    await env.DB.prepare(`UPDATE raid_groups SET outcome = 1 WHERE id = ?`)
-      .bind(plannedRaidId)
-      .run();
-    await expect(repository.getStaffStatistics()).resolves.toEqual(await authoritativeStatistics());
-    await env.DB.prepare(`UPDATE raid_groups SET outcome = 0 WHERE id = ?`)
-      .bind(plannedRaidId)
-      .run();
-    await expect(repository.getStaffStatistics()).resolves.toEqual(await authoritativeStatistics());
-
-    const fifth = await insertRequest(5, 2);
-    const transferSourceId = await insertTerminalRaid({
-      index: 3,
-      leaderDiscordUserId: "leader-d",
-      outcome: 0,
-      members: [{ requestId: fifth, state: 1 }],
-    });
-    await env.DB.prepare(
-      `UPDATE raid_group_members SET group_id = ?, position = 2
-       WHERE group_id = ? AND request_id = ?`,
-    )
-      .bind(plannedRaidId, transferSourceId, fifth)
-      .run();
-    await expect(repository.getStaffStatistics()).resolves.toEqual(await authoritativeStatistics());
-
-    await env.DB.prepare(`DELETE FROM raid_groups WHERE id = ?`).bind(groupId).run();
+    const first = await insertRequest(1, 1);
+    const second = await help(2, "sherpa");
+    await help(3, "sherpa");
+    await help(4, "other");
     await expect(repository.getStaffStatistics()).resolves.toEqual(await authoritativeStatistics());
 
     await env.DB.prepare(`UPDATE help_requests SET state = 3 WHERE id = ?`).bind(first).run();

@@ -1,5 +1,42 @@
-import { exports } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { createExecutionContext } from "cloudflare:test";
+import { env, exports } from "cloudflare:workers";
+import { describe, expect, it, vi } from "vitest";
+
+import { createWorker } from "../../src";
+import type { CloudflareEnvironment } from "../../src/infrastructure/cloudflare/environment";
+import { testCommunityConfig } from "../fixtures/community";
+
+it("reports the deployed revision only to the installer and has no retirement operation", async () => {
+  const worker = createWorker(testCommunityConfig);
+  const environment = {
+    ...(env as CloudflareEnvironment),
+    DEPLOYMENT_COMMIT: "selected",
+    WORKER_VERSION: { id: "served" },
+  };
+  const get = (path: string, init?: RequestInit) =>
+    worker.fetch(
+      new Request(`https://worker.test${path}`, init),
+      environment,
+      createExecutionContext(),
+    );
+  const headers = { Authorization: "Bearer test-diagnostics-token" };
+  expect((await get("/internal/retire-raid-board", { method: "POST", headers })).status).toBe(404);
+  expect((await get("/internal/status")).status).toBe(404);
+  const api = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(
+      Response.json({ client_id: testCommunityConfig.twitch.clientId, expires_in: 100 }),
+    );
+  try {
+    expect(await (await get("/internal/status", { headers })).json()).toMatchObject({
+      commit: "selected",
+      versionId: "served",
+      database: { tableCount: 9 },
+    });
+  } finally {
+    api.mockRestore();
+  }
+});
 
 describe("Worker health endpoint", () => {
   it("reports the configured environment", async () => {

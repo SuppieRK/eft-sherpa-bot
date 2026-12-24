@@ -15,15 +15,10 @@ beforeEach(async () => {
     ),
     testEnvironment.DB.prepare("DELETE FROM recent_activity"),
     testEnvironment.DB.prepare("DELETE FROM twitch_link_attempts"),
-    testEnvironment.DB.prepare("DELETE FROM raid_group_follow_ups"),
-    testEnvironment.DB.prepare("DELETE FROM raid_group_members"),
-    testEnvironment.DB.prepare("DELETE FROM raid_groups"),
     testEnvironment.DB.prepare("DELETE FROM help_requests"),
     testEnvironment.DB.prepare("DELETE FROM user_mappings"),
     testEnvironment.DB.prepare("DELETE FROM community_state"),
     testEnvironment.DB.prepare("DELETE FROM event_receipts"),
-    testEnvironment.DB.prepare(
-      "DELETE FROM sqlite_sequence WHERE name IN ('help_requests', 'raid_groups', 'raid_group_members')",
-    ),
+    testEnvironment.DB.prepare("DELETE FROM sqlite_sequence WHERE name='help_requests'"),
   ]);
 });
