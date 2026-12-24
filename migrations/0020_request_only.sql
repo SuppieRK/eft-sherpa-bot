@@ -226,13 +226,23 @@ END;
 CREATE TRIGGER activity_release AFTER UPDATE OF taken_by_discord_user_id,state ON help_requests
 WHEN OLD.state=1 AND OLD.taken_by_discord_user_id IS NOT NULL
   AND (NEW.state IN (2,3) OR NEW.taken_by_discord_user_id IS NULL)
+-- Every sibling has the same source account or its verified counterpart.
+-- Check freshness once, even when the last assigned booking just closed.
+AND EXISTS (
+  SELECT 1 FROM (
+    SELECT OLD.source_platform AS platform,iif(OLD.source_platform=0,OLD.discord_user_id,OLD.twitch_user_id) AS user_id
+    UNION ALL SELECT 1,twitch_user_id FROM user_mappings WHERE OLD.source_platform=0
+      AND discord_user_id=OLD.discord_user_id AND twitch_link_verified_at IS NOT NULL
+    UNION ALL SELECT 0,discord_user_id FROM user_mappings WHERE OLD.source_platform=1
+      AND twitch_user_id=OLD.twitch_user_id AND twitch_link_verified_at IS NOT NULL)
+    -- Keep the two source IDs outside the loop. The expiry index spans every active viewer.
+    CROSS JOIN recent_activity USING(platform,user_id)
+    WHERE expiry_processed IS NULL AND last_active_at>NEW.updated_at-3600000)
 BEGIN
-  UPDATE help_requests SET board_visible=(
-    SELECT 1 FROM open_request_sources s JOIN recent_activity a USING(platform,user_id)
-      WHERE s.request_id=help_requests.id AND a.expiry_processed IS NULL AND a.last_active_at>NEW.updated_at-3600000 LIMIT 1)
+  UPDATE help_requests SET board_visible=1
   WHERE id IN (SELECT request_id FROM open_request_sources WHERE platform=OLD.source_platform
-              AND user_id=iif(OLD.source_platform=0,OLD.discord_user_id,OLD.twitch_user_id))
-    AND taken_by_discord_user_id IS NULL;
+    AND user_id=iif(OLD.source_platform=0,OLD.discord_user_id,OLD.twitch_user_id))
+    AND board_visible IS NULL AND taken_by_discord_user_id IS NULL;
 END;
 
 CREATE TRIGGER activity_take AFTER UPDATE OF taken_by_discord_user_id ON help_requests

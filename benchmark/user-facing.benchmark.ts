@@ -161,12 +161,7 @@ function operationDefinitions(input: {
         },
       }),
     );
-  const component = async (details: {
-    id: string;
-    customId: string;
-    values?: string[];
-    messageId?: string;
-  }) =>
+  const component = async (details: { id: string; customId: string; messageId?: string }) =>
     signedDiscordRequest(
       privateKey,
       discordContext(config, {
@@ -175,7 +170,7 @@ function operationDefinitions(input: {
         userId: streamerId,
         staff: true,
         ...(details.messageId === undefined ? {} : { messageId: details.messageId }),
-        data: { custom_id: details.customId, values: details.values ?? [] },
+        data: { custom_id: details.customId },
       }),
     );
   const twitch = (details: {
@@ -189,6 +184,70 @@ function operationDefinitions(input: {
       eventSubSecret: "benchmark-eventsub-secret-is-long-enough",
       broadcasterUserId: config.twitch.broadcasterUserId,
     });
+  const allBookings = async (
+    scenario: "busy" | "return" | "take" | "release",
+    sample: number,
+  ): Promise<PreparedOperation> => {
+    await seedOperationMapping({
+      suffix: "busy",
+      discordUserId: "busy-discord",
+      twitchUserId: "busy-twitch",
+    });
+    const bookings =
+      await env.DB.prepare(`INSERT INTO help_requests(source_platform,source_delivery_id,discord_user_id,twitch_login,in_game_name,game_mode,map_id,objective,state,created_at,updated_at)
+      SELECT 0,'busy-'||m.value||'-'||modes.value,'busy-discord','op_busy','Player',modes.value,m.value,'Extract',1,1,1
+      FROM json_each(?) m CROSS JOIN json_each('[0,1,2]') modes RETURNING id,game_mode`)
+        .bind(JSON.stringify(TARKOV_MAPS.map((map) => map.id)))
+        .all<{ id: number; game_mode: number }>();
+    const selected = bookings.results.at(-1);
+    if (!selected) throw new Error("Missing bookings");
+    const assigned = scenario === "busy" || scenario === "release";
+    if (scenario === "take" || scenario === "release") {
+      await env.DB.prepare(
+        "INSERT INTO recent_activity(platform,user_id,last_active_at) VALUES(1,'busy-twitch',?)",
+      )
+        .bind(Date.now() - (scenario === "release" ? 3_660_000 : 0))
+        .run();
+    }
+    if (assigned) {
+      await env.DB.prepare("UPDATE help_requests SET taken_by_discord_user_id=? WHERE id=?")
+        .bind(streamerId, selected.id)
+        .run();
+    }
+    await env.DB.prepare(
+      "UPDATE activity_board_messages SET message_id='staff'||game_mode,version=1,rendered=1",
+    ).run();
+    const chat = scenario === "busy" || scenario === "return";
+    const deliveryId = `${OPERATION_PREFIX}all-${scenario}-${sample}`;
+    return {
+      request: chat
+        ? await twitch({
+            text: "hello",
+            deliveryId,
+            twitchUserId: "busy-twitch",
+            twitchLogin: "op_busy",
+          })
+        : await component({
+            id: deliveryId,
+            customId: `activity:${scenario}:${selected.id}:0`,
+            messageId: `staff${selected.game_mode}`,
+          }),
+      async verify(response) {
+        expect(response.status).toBe(chat ? 204 : 200);
+        const expected = {
+          busy: [1, 1, 1],
+          return: [TARKOV_MAPS.length * 3, 0, 3],
+          take: [1, 1, 0],
+          release: [0, 0, 0],
+        };
+        expect(
+          await env.DB.prepare(`SELECT count(board_visible),count(taken_by_discord_user_id),
+          (SELECT count(*) FROM activity_board_messages WHERE version>rendered)
+          FROM help_requests WHERE twitch_login='op_busy'`).raw(),
+        ).toEqual([expected[scenario]]);
+      },
+    };
+  };
   const queueDefinitions = (platform: "discord" | "twitch") =>
     ([10, 50, 90] as const).map<OperationDefinition>((percentile) => ({
       id: `${platform}.queue.p${percentile}`,
@@ -287,7 +346,7 @@ function operationDefinitions(input: {
         await seedOperationBookings({
           seed,
           suffix: "discord_already",
-          memberCount: 1,
+          bookingCount: 1,
         });
         return {
           request: await signedDiscordRequest(
@@ -312,7 +371,7 @@ function operationDefinitions(input: {
         await seedOperationBookings({
           seed,
           suffix: "discord_replay",
-          memberCount: 1,
+          bookingCount: 1,
         });
         return {
           request: await signedDiscordRequest(
@@ -378,7 +437,7 @@ function operationDefinitions(input: {
         const id = await seedOperationBookings({
           seed,
           suffix: "remove",
-          memberCount: 1,
+          bookingCount: 1,
         });
         return {
           request: await component({
@@ -398,7 +457,7 @@ function operationDefinitions(input: {
         const id = await seedOperationBookings({
           seed,
           suffix: "take",
-          memberCount: 3,
+          bookingCount: 3,
         });
         await env.DB.prepare(
           "UPDATE activity_board_messages SET message_id='activity',version=1,rendered=1 WHERE game_mode=2",
@@ -473,51 +532,18 @@ function operationDefinitions(input: {
         };
       },
     },
-    {
-      id: "twitch.activity.busy",
-      label: "Twitch activity with the final Discord booking assigned across all maps and modes",
-      async prepare(_seed, sample) {
-        await seedOperationMapping({
-          suffix: "busy",
-          discordUserId: "busy-discord",
-          twitchUserId: "busy-twitch",
-        });
-        await env.DB.batch([
-          env.DB.prepare(`INSERT INTO help_requests(source_platform,source_delivery_id,discord_user_id,twitch_login,in_game_name,game_mode,map_id,objective,state,created_at,updated_at)
-            SELECT 0,'busy-'||m.value||'-'||modes.value,'busy-discord','op_busy','Player',modes.value,m.value,'Extract',1,1,1
-            FROM json_each(?) m CROSS JOIN json_each('[0,1,2]') modes`).bind(
-            JSON.stringify(TARKOV_MAPS.map((map) => map.id)),
-          ),
-          env.DB.prepare(
-            "UPDATE help_requests SET taken_by_discord_user_id='guide' WHERE id=(SELECT max(id) FROM help_requests)",
-          ),
-          env.DB.prepare(
-            "UPDATE activity_board_messages SET message_id='staff',version=1,rendered=1 WHERE game_mode=2",
-          ),
-        ]);
-        return {
-          request: await twitch({
-            text: "hello",
-            deliveryId: `${OPERATION_PREFIX}busy-${sample}`,
-            twitchUserId: "busy-twitch",
-            twitchLogin: "op_busy",
-          }),
-          async verify(response) {
-            expect(response.status).toBe(204);
-            expect(
-              await env.DB.prepare(
-                "SELECT count(board_visible),count(taken_by_discord_user_id) FROM help_requests WHERE twitch_login='op_busy'",
-              ).raw(),
-            ).toEqual([[1, 1]]);
-            expect(
-              await env.DB.prepare(
-                "SELECT version>rendered FROM activity_board_messages WHERE game_mode=2",
-              ).raw(),
-            ).toEqual([[1]]);
-          },
-        };
-      },
-    },
+    ...(
+      [
+        ["twitch.activity.busy", "busy"],
+        ["twitch.activity.return", "return"],
+        ["discord.activity.take.all", "take"],
+        ["discord.activity.release.all", "release"],
+      ] as const
+    ).map<OperationDefinition>(([id, scenario]) => ({
+      id,
+      label: `All maps and modes · ${scenario}`,
+      prepare: (_seed, sample) => allBookings(scenario, sample),
+    })),
     {
       id: "discord.link.self",
       label: "Discord /link-twitch self-link",
@@ -628,7 +654,7 @@ function operationDefinitions(input: {
         await seedOperationBookings({
           seed,
           suffix: "twitch_already",
-          memberCount: 1,
+          bookingCount: 1,
         });
         return {
           request: await twitch({

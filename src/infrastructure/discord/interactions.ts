@@ -35,7 +35,6 @@ export interface DiscordApplicationCommandInteraction extends DiscordInteraction
   type: "application_command";
   commandName: string;
   options: Readonly<Record<string, string>>;
-  resolvedUserDisplayNames: Readonly<Record<string, string>>;
 }
 
 interface DiscordModalSubmitInteraction extends DiscordInteractionContext {
@@ -49,8 +48,6 @@ export interface DiscordMessageComponentInteraction extends DiscordInteractionCo
   customId: string;
   messageId?: string;
   values: readonly string[];
-  resolvedRoleIdsByUser: Readonly<Record<string, readonly string[]>>;
-  resolvedUserDisplayNames: Readonly<Record<string, string>>;
 }
 
 export type ParsedDiscordInteraction =
@@ -101,43 +98,6 @@ function parseContext(payload: Record<string, unknown>): DiscordInteractionConte
     ...(discordDisplayName === undefined ? {} : { discordDisplayName }),
     discordRoleIds,
   };
-}
-
-function parseResolvedUserDisplayNames(
-  data: Record<string, unknown>,
-): Readonly<Record<string, string>> {
-  if (!isRecord(data.resolved) || !isRecord(data.resolved.users)) {
-    return {};
-  }
-  const members = isRecord(data.resolved.members) ? data.resolved.members : {};
-  const result: Record<string, string> = {};
-  for (const [userId, user] of Object.entries(data.resolved.users)) {
-    if (!isRecord(user)) {
-      continue;
-    }
-    const member = members[userId];
-    const displayName =
-      (isRecord(member) ? requiredString(member, "nick") : undefined) ??
-      requiredString(user, "global_name") ??
-      requiredString(user, "username");
-    if (displayName !== undefined) {
-      result[userId] = displayName;
-    }
-  }
-  return result;
-}
-
-function parseResolvedRoleIds(data: Record<string, unknown>): Readonly<Record<string, string[]>> {
-  if (!isRecord(data.resolved) || !isRecord(data.resolved.members)) {
-    return {};
-  }
-  const result: Record<string, string[]> = {};
-  for (const [userId, member] of Object.entries(data.resolved.members)) {
-    if (isRecord(member) && Array.isArray(member.roles)) {
-      result[userId] = member.roles.filter((role): role is string => typeof role === "string");
-    }
-  }
-  return result;
 }
 
 function collectModalValues(component: unknown, values: Record<string, string>): void {
@@ -192,7 +152,6 @@ function parseApplicationCommand(
     ...context,
     commandName,
     options: parseCommandOptions(data),
-    resolvedUserDisplayNames: parseResolvedUserDisplayNames(data),
   };
 }
 
@@ -213,8 +172,6 @@ function parseMessageComponent(
     customId,
     ...(messageId === undefined ? {} : { messageId }),
     values,
-    resolvedRoleIdsByUser: parseResolvedRoleIds(data),
-    resolvedUserDisplayNames: parseResolvedUserDisplayNames(data),
   };
 }
 

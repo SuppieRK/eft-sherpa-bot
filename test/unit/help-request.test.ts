@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  canTransitionRequest,
-  supportedMapChoices,
-  validateRequestForm,
-} from "../../src/domain/help-request";
-import type { RequestState } from "../../src/domain/sherpa-repository";
+import { supportedMapChoices, validateRequestForm } from "../../src/domain/help-request";
 
 describe("help request form", () => {
   it("accepts the minimum form and resolves a map alias", () => {
@@ -110,20 +105,5 @@ describe("help request form", () => {
         { field: "notes", message: expect.stringContaining("250") },
       ],
     });
-  });
-});
-
-describe("help request lifecycle", () => {
-  const states: RequestState[] = ["open", "completed", "canceled"];
-  const allowed = new Set(["open:completed", "open:canceled"]);
-
-  it("defines every valid and invalid state pair", () => {
-    for (const from of states) {
-      for (const to of states) {
-        expect(canTransitionRequest(from, to), `${from} -> ${to}`).toBe(
-          allowed.has(`${from}:${to}`),
-        );
-      }
-    }
   });
 });

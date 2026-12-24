@@ -90,6 +90,18 @@
       "statements": 5,
       "rowsRead": 80,
       "rowsWritten": 0
+    },
+    "activity:return-all": {
+      "bindingCalls": 1,
+      "statements": 1,
+      "rowsRead": 410,
+      "rowsWritten": 119
+    },
+    "activity:take-all": {
+      "bindingCalls": 12,
+      "statements": 12,
+      "rowsRead": 320,
+      "rowsWritten": 94
     }
   },
   "databaseBytes": {

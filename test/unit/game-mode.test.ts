@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   formatModeMap,
-  gameModeChoices,
   gameModeCode,
   gameModeFromCode,
   resolveTwitchGameModePrefix,
@@ -21,12 +20,7 @@ describe("game modes", () => {
     expect(gameModeFromCode(3)).toBeUndefined();
   });
 
-  it("provides Discord choices and public labels", () => {
-    expect(gameModeChoices()).toEqual([
-      { label: "PvP Seasonal", value: "pvp-seasonal" },
-      { label: "PvP", value: "pvp" },
-      { label: "PvE", value: "pve" },
-    ]);
+  it("formats public mode and map labels", () => {
     expect(formatModeMap("pvp-seasonal", "Customs")).toBe("PvP Seasonal · Customs");
   });
 

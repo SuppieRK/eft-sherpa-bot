@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { D1Metrics, instrumentD1Database } from "../../src/infrastructure/cloudflare/d1-metrics";
 import { D1MvpRepository } from "../../src/infrastructure/cloudflare/d1-mvp-repository";
+import { seedUserMapping } from "../fixtures/user-mapping";
 
 const now = new Date("2096-08-15T21:00:00.000Z");
 
@@ -17,6 +18,39 @@ async function ensureCommunityState(): Promise<void> {
 }
 
 describe("requests, receipts and identities", () => {
+  it("replays the closed booking before a newer active match in one batch", async () => {
+    const input = {
+      sourcePlatform: "discord" as const,
+      sourceDeliveryId: "original",
+      discordUserId: "d",
+      twitchLogin: "viewer",
+      gameMode: "pve" as const,
+      mapId: "customs",
+      objective: "Task",
+      observedAt: now,
+    };
+    const repo = repository();
+    const first = await repo.createRequest(input);
+    await repo.changeAssignment({
+      action: "withdraw",
+      requestId: first.request.id,
+      actor: "d",
+      revision: 0,
+      streamer: false,
+      now: now.getTime() + 1,
+    });
+    const second = await repo.createRequest({ ...input, sourceDeliveryId: "later" });
+    expect(second.outcome).toBe("created");
+    const metrics = new D1Metrics();
+    const replay = await new D1MvpRepository(instrumentD1Database(env.DB, metrics)).createRequest(
+      input,
+    );
+    expect(replay).toMatchObject({
+      outcome: "duplicate_delivery",
+      request: { id: first.request.id },
+    });
+    expect(metrics.snapshot().statements).toBeLessThanOrEqual(6);
+  });
   it("allows the same viewer to request one map in different modes", async () => {
     const repo = repository();
     const base = {
@@ -301,7 +335,7 @@ describe("requests, receipts and identities", () => {
       observedAt: new Date(now.getTime() + 60_000),
     });
 
-    expect(metrics.snapshot()).toMatchObject({ statements: 3 });
+    expect(metrics.snapshot()).toMatchObject({ statements: 2 });
     await expect(
       env.DB.prepare(
         `SELECT twitch_user_id AS twitchUserId, updated_at AS updatedAt,
@@ -420,7 +454,7 @@ describe("requests, receipts and identities", () => {
 
   it("does not transfer profile data when a verified Twitch login is recycled", async () => {
     const repo = repository();
-    await repo.upsertUserMapping({
+    await seedUserMapping({
       twitchLogin: "original_login",
       twitchUserId: "stable-original",
       discordUserId: "discord-original",
@@ -428,7 +462,7 @@ describe("requests, receipts and identities", () => {
       inGameName: "Original PMC",
       observedAt: now,
     });
-    await repo.upsertUserMapping({
+    await seedUserMapping({
       twitchLogin: "recycled_login",
       twitchUserId: "stable-owner",
       discordUserId: "discord-owner",
@@ -490,7 +524,7 @@ describe("requests, receipts and identities", () => {
 
   it("keeps queue access and active uniqueness after a Twitch login rename", async () => {
     const repo = repository();
-    await repo.upsertUserMapping({
+    await seedUserMapping({
       twitchLogin: "before_rename",
       twitchUserId: "stable-rename-id",
       discordUserId: "rename-discord",
@@ -547,7 +581,7 @@ describe("requests, receipts and identities", () => {
 
   it("merges optional identity details when the renamed login already exists", async () => {
     const repo = repository();
-    await repo.upsertUserMapping({
+    await seedUserMapping({
       twitchLogin: "old_identity",
       twitchUserId: "merge-stable-id",
       discordUserId: "merge-discord",
@@ -590,7 +624,7 @@ describe("requests, receipts and identities", () => {
 
   it("uses a known stable Twitch ID for Discord request uniqueness", async () => {
     const repo = repository();
-    await repo.upsertUserMapping({
+    await seedUserMapping({
       twitchLogin: "discord_stable_viewer",
       twitchUserId: "discord-stable-id",
       discordUserId: "discord-stable-user",
@@ -634,43 +668,39 @@ describe("requests, receipts and identities", () => {
     ).resolves.toEqual({ twitchUserId: "discord-stable-id" });
   });
 
-  it("updates changed generic identity details but skips an unchanged rewrite", async () => {
+  it("updates Discord profile details once across repeated bookings", async () => {
     const repo = repository();
-    await repo.upsertUserMapping({
+    const booking = {
+      sourcePlatform: "discord" as const,
+      sourceDeliveryId: "first",
+      discordUserId: "d",
       twitchLogin: "linked_viewer",
-      twitchUserId: "linked-twitch-id",
-      discordUserId: "discord-one",
+      gameMode: "pve" as const,
+      mapId: "customs",
+      objective: "Task",
       discordDisplayName: "First name",
       inGameName: "First PMC",
       observedAt: now,
-    });
+    };
+    await repo.createRequest(booking);
     const changedAt = new Date(now.getTime() + 1);
-    await expect(
-      repo.upsertUserMapping({
-        twitchLogin: "linked_viewer",
-        twitchUserId: "linked-twitch-id",
-        discordUserId: "discord-one",
-        discordDisplayName: "Second name",
-        inGameName: "Second PMC",
-        observedAt: changedAt,
-      }),
-    ).resolves.toMatchObject({ discordDisplayName: "Second name", inGameName: "Second PMC" });
-    const metrics = new D1Metrics();
-    const measured = new D1MvpRepository(instrumentD1Database(env.DB, metrics));
-    await measured.upsertUserMapping({
-      twitchLogin: "linked_viewer",
-      twitchUserId: "linked-twitch-id",
-      discordUserId: "discord-one",
+    const changed = {
+      ...booking,
+      sourceDeliveryId: "second",
       discordDisplayName: "Second name",
       inGameName: "Second PMC",
+      observedAt: changedAt,
+    };
+    await repo.createRequest(changed);
+    await repo.createRequest({
+      ...changed,
+      sourceDeliveryId: "third",
       observedAt: new Date(now.getTime() + 2),
     });
-
-    expect(metrics.snapshot().rowsWritten).toBe(0);
-    await expect(
-      env.DB.prepare(
-        `SELECT updated_at AS updatedAt FROM user_mappings WHERE twitch_login = 'linked_viewer'`,
-      ).first(),
-    ).resolves.toEqual({ updatedAt: changedAt.getTime() });
+    expect(
+      await env.DB.prepare(
+        "SELECT discord_display_name,in_game_name,updated_at FROM user_mappings WHERE twitch_login='linked_viewer'",
+      ).raw(),
+    ).toEqual([["Second name", "Second PMC", changedAt.getTime()]]);
   });
 });

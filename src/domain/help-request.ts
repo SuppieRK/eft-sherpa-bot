@@ -1,6 +1,5 @@
 import type { GameMode } from "./game-mode";
 import { resolveTarkovMap, TARKOV_MAPS } from "./maps/catalog";
-import type { RequestState } from "./sherpa-repository";
 import { normalizeTwitchLogin } from "./user-identity";
 
 type RequestFormField = "twitchLogin" | "inGameName" | "map" | "objective" | "notes";
@@ -33,12 +32,6 @@ interface RequestFormIssue {
 
 export type RequestFormValidation =
   { valid: true; value: ValidatedRequestForm } | { valid: false; issues: RequestFormIssue[] };
-
-const requestTransitions: Readonly<Record<RequestState, readonly RequestState[]>> = {
-  open: ["completed", "canceled"],
-  completed: [],
-  canceled: [],
-};
 
 function optionalTrimmed(value: string | undefined): string | undefined {
   const trimmed = value?.trim();
@@ -93,8 +86,4 @@ export function validateRequestForm(input: RequestFormInput): RequestFormValidat
 
 export function supportedMapChoices(): ReadonlyArray<{ label: string; value: string }> {
   return TARKOV_MAPS.map((map) => ({ label: map.name, value: map.id }));
-}
-
-export function canTransitionRequest(from: RequestState, to: RequestState): boolean {
-  return requestTransitions[from].includes(to);
 }

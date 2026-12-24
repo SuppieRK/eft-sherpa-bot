@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { expect, it } from "vitest";
 import { D1MvpRepository } from "../../src/infrastructure/cloudflare/d1-mvp-repository";
+import { seedUserMapping } from "../fixtures/user-mapping";
 
 const originalTime = new Date("2096-08-15T21:00:00Z");
 const observedAt = new Date(originalTime.getTime() + 1_000);
@@ -8,7 +9,7 @@ const paths = ["observation", "request"] as const;
 
 async function seedIdentity(targetDetails: boolean) {
   const repository = new D1MvpRepository(env.DB);
-  await repository.upsertUserMapping({
+  await seedUserMapping({
     twitchLogin: "old_name",
     twitchUserId: "stable-viewer",
     discordUserId: "old-discord",

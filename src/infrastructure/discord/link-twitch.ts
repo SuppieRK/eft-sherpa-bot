@@ -180,7 +180,7 @@ function verificationFailure(error: unknown) {
     );
   if (error instanceof Error && error.message.includes("assignment conflict"))
     return outcome(
-      "Both accounts have reserved or assigned requests. Ask the streamer to resolve them before linking.",
+      "Both accounts have assigned requests. Ask the streamer to release one before linking.",
       409,
     );
   if (error instanceof Error && error.message.includes("malformed JSON"))

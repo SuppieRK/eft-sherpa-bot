@@ -34,3 +34,13 @@ Keep one observation per authoritative source while the person has open requests
 - Check migration rollback with an incorrect total. Check more than 1,000 requests, saved messages, historical rows and dormant modes.
 - Compare totals with independent counts across mixed transitions. Test concurrent Take and Remove, rollback, renewed activity, linked identities and expiry.
 - Check all open requests in creation order, including ties. Remove an assigned booking and check the remaining bookings. Reject stale confirmation. Verify read-only volunteer pages and the last removal on a page. Measure page reads and removal at all four scales.
+
+## D1 cost checks
+
+Run `npm run benchmark:d1` with local D1. Test one verified viewer with a booking for each map in each mode. Use the same creation time for all 39 bookings.
+
+- When the viewer returns to chat, show all 39 bookings. When the viewer has an assignment, update only the assigned mode.
+- When a sherpa selects **Take**, hide the other 38 bookings. Keep the assigned booking visible.
+- When a sherpa selects **Release** after one hour of inactivity, keep all bookings hidden. Check the two account IDs once. Do not write to the other 38 bookings.
+
+The return and Take tests have separate limits because they change visibility across all three modes. Keep the existing limits for ordinary chat, assignment and release. Compare binding calls, SQL statements, reads and writes at each scale.

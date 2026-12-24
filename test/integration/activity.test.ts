@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createWorker } from "../../src";
+import { D1Metrics, instrumentD1Database } from "../../src/infrastructure/cloudflare/d1-metrics";
 import { D1MvpRepository } from "../../src/infrastructure/cloudflare/d1-mvp-repository";
 import { testCommunityConfig } from "../fixtures/community";
 
@@ -191,6 +192,25 @@ it("releases without changing age or activity, fences old controls and rolls bac
   expect(await db.prepare("SELECT board_visible FROM help_requests").first()).toEqual({
     board_visible: null,
   });
+});
+
+it("releases an idle viewer without scanning other viewers' recent activity", async () => {
+  await book("viewer", now - 3_600_000);
+  const input = { requestId: 1, streamer: true, actor: "leader", now };
+  expect(await repo.changeAssignment({ ...input, action: "take", revision: 0 })).toBe(true);
+  await db
+    .prepare(`INSERT INTO recent_activity(platform,user_id,last_active_at)
+    WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<500)
+    SELECT 0,'other-'||i,? FROM n`)
+    .bind(now)
+    .run();
+  const metrics = new D1Metrics();
+  const measured = new D1MvpRepository(instrumentD1Database(db, metrics));
+  expect(await measured.changeAssignment({ ...input, action: "release", revision: 1 })).toBe(true);
+  expect(await db.prepare("SELECT board_visible FROM help_requests").first()).toEqual({
+    board_visible: null,
+  });
+  expect(metrics.snapshot().rowsRead).toBeLessThan(40);
 });
 
 it("limits each sherpa to four active requesters across modes even when two Take clicks race", async () => {

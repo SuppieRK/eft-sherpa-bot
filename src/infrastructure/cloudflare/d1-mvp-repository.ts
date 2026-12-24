@@ -5,7 +5,6 @@ import {
   type CreateHelpRequest,
   type CreateHelpRequestOutcome,
   RepositoryInvariantError,
-  type UserMapping,
 } from "../../domain/sherpa-repository";
 import type {
   StaffLeaderStatistic,
@@ -33,12 +32,8 @@ const RECEIPT_CLEANUP_BATCH_SIZE = 100;
 const RECEIPT_CLEANUP_INTERVAL_MS = 15 * 60 * 1_000;
 const DISCORD_MUTATION_CLAIM_MS = 5 * 60 * 1_000;
 const TWITCH_COMMAND_CLAIM_MS = 2 * 60 * 1_000;
-interface RequestRow {
+interface SelectedRequestRow {
   id: number;
-  state: "open" | "completed" | "canceled";
-}
-
-interface SelectedRequestRow extends RequestRow {
   createdAt: number;
   linked: number;
   sourceDeliveryId: string;
@@ -113,12 +108,6 @@ interface ValidatedCreateRequest {
 
 function epoch(date: Date): number {
   return date.getTime();
-}
-
-function requestProjection(): string {
-  return `id,
-          CASE state WHEN 0 THEN 'open' WHEN 1 THEN 'open'
-                     WHEN 2 THEN 'completed' ELSE 'canceled' END AS state`;
 }
 
 export interface TwitchReplyReceipt {
@@ -201,7 +190,7 @@ export class D1MvpRepository
         AND twitch_link_verified_at IS NOT NULL) THEN '$' ELSE 'discord_link_conflict' END)`)
           .bind(twitchLogin, input.discordUserId ?? null, input.verifiedTwitchId),
       );
-    } else if (input.discordUserId !== undefined && input.canReplaceDiscordLink !== true) {
+    } else if (input.discordUserId !== undefined) {
       statements.unshift(this.identities.discordAttachmentGuard(twitchLogin, input.discordUserId));
     }
     return { twitchLogin, statements };
@@ -223,7 +212,7 @@ export class D1MvpRepository
              THEN json_extract('{}','identity_changed') ELSE twitch_user_id END,
            twitch_login,coalesce(?,in_game_name,twitch_login), ?, ?, ?, ?, 1, ?, ?, iif(iif(?1=0,?3,?4) IS NOT NULL,1,NULL)
          FROM user_mappings WHERE twitch_login=?
-         RETURNING ${requestProjection()}`,
+         RETURNING id`,
         )
         .bind(
           platform,
@@ -255,7 +244,7 @@ export class D1MvpRepository
           input.sourceDeliveryId,
         ),
     );
-    const requestFields = `${requestProjection()}, created_at AS createdAt, source_platform AS sourcePlatform,
+    const requestFields = `id, created_at AS createdAt, source_platform AS sourcePlatform,
       source_delivery_id AS sourceDeliveryId${
         platform === 1
           ? `,
@@ -264,66 +253,34 @@ export class D1MvpRepository
         AND (help_requests.source_platform=1 OR u.discord_user_id=help_requests.discord_user_id)) AS linked`
           : ""
       }`;
-    const deliverySelectedIndex = statements.length;
+    // Resolve replays first, even if the viewer has since booked the same map again.
+    // Each fallback has a unique index and runs only if the previous lookup missed.
+    const selectedIndex = statements.length;
     statements.push(
       this.database
-        .prepare(
-          `SELECT ${requestFields}
-           FROM help_requests
-           WHERE source_platform = ? AND source_delivery_id = ?`,
-        )
-        .bind(platform, input.sourceDeliveryId),
-    );
-    const stableSelectedIndex = statements.length;
-    statements.push(
-      this.database
-        .prepare(
-          `SELECT ${requestFields}
-           FROM help_requests
-           WHERE twitch_user_id = coalesce(?, (
-                   SELECT twitch_user_id FROM user_mappings WHERE twitch_login = ?
-                 ))
-             AND game_mode = ? AND map_id = ? AND state IN (0, 1)
-             AND NOT (source_platform = ? AND source_delivery_id = ?)
-           ORDER BY id LIMIT 1`,
-        )
+        .prepare(`SELECT ${requestFields} FROM help_requests WHERE id=coalesce(
+          (SELECT id FROM help_requests WHERE source_platform=?1 AND source_delivery_id=?2),
+          (SELECT id FROM help_requests
+           WHERE twitch_user_id=coalesce(?3,(SELECT twitch_user_id FROM user_mappings WHERE twitch_login=?4))
+             AND game_mode=?5 AND map_id=?6 AND state IN (0,1)),
+          (SELECT id FROM help_requests
+           WHERE twitch_login=?4 AND game_mode=?5 AND map_id=?6 AND (CASE WHEN state IN (0,1) THEN 1 END)=1))`)
         .bind(
+          platform,
+          input.sourceDeliveryId,
           input.twitchUserId ?? null,
           twitchLogin,
           gameModeCode(input.gameMode),
           input.mapId,
-          platform,
-          input.sourceDeliveryId,
-        ),
-    );
-    const loginSelectedIndex = statements.length;
-    statements.push(
-      this.database
-        .prepare(
-          `SELECT ${requestFields}
-           FROM help_requests
-           WHERE twitch_login = ? AND game_mode = ? AND map_id = ? AND (CASE WHEN state IN (0,1) THEN 1 END)=1
-             AND NOT (source_platform = ? AND source_delivery_id = ?)
-           ORDER BY id LIMIT 1`,
-        )
-        .bind(
-          twitchLogin,
-          gameModeCode(input.gameMode),
-          input.mapId,
-          platform,
-          input.sourceDeliveryId,
         ),
     );
     const results = await this.database.batch(statements).catch(rethrowDiscordAttachmentConflict);
-    const request = (results[deliverySelectedIndex]?.results[0] ??
-      results[stableSelectedIndex]?.results[0] ??
-      results[loginSelectedIndex]?.results[0]) as SelectedRequestRow | undefined;
+    const request = results[selectedIndex]?.results[0] as SelectedRequestRow | undefined;
     if (request === undefined) throw new RepositoryInvariantError("request was not stored");
     const inserted = (results[requestInsertIndex]?.results.length ?? 0) > 0;
     const record = {
       id: request.id,
       ...(platform === 1 && !request.linked ? { needsDiscordLink: true } : {}),
-      state: request.state,
     };
     if (inserted) return { outcome: "created", request: record };
     if (
@@ -470,51 +427,6 @@ export class D1MvpRepository
       .bind(now, requestId, revision, actor, Number(input.streamer))
       .run();
     return result.meta.changes > 0;
-  }
-
-  async upsertUserMapping(input: {
-    twitchLogin: string;
-    twitchUserId?: string;
-    discordUserId?: string;
-    discordDisplayName?: string;
-    inGameName?: string;
-    observedAt: Date;
-  }): Promise<UserMapping> {
-    const twitchLogin = normalizeTwitchLogin(input.twitchLogin);
-    if (twitchLogin === undefined) throw new RepositoryInvariantError("Enter a valid Twitch name.");
-    if (input.twitchUserId === undefined && input.discordUserId === undefined)
-      throw new RepositoryInvariantError("A user mapping requires a Twitch or Discord caller ID.");
-    const timestamp = epoch(input.observedAt);
-    if (input.twitchUserId !== undefined) {
-      await this.identities.assertNoStableIdentityCollision(twitchLogin, input.twitchUserId);
-    }
-    const statements = this.identities.mappingStatements({
-      twitchLogin,
-      ...(input.twitchUserId === undefined ? {} : { twitchUserId: input.twitchUserId }),
-      ...(input.discordUserId === undefined ? {} : { discordUserId: input.discordUserId }),
-      ...(input.discordDisplayName === undefined
-        ? {}
-        : { discordDisplayName: input.discordDisplayName }),
-      ...(input.inGameName === undefined ? {} : { inGameName: input.inGameName }),
-      timestamp,
-    });
-    await this.database.batch(statements);
-    const row = await this.database
-      .prepare(
-        `SELECT twitch_login AS twitchLogin, twitch_user_id AS twitchUserId,
-              discord_user_id AS discordUserId, discord_display_name AS discordDisplayName,
-              in_game_name AS inGameName FROM user_mappings WHERE twitch_login = ?`,
-      )
-      .bind(twitchLogin)
-      .first<UserMappingRow>();
-    if (row === null) throw new RepositoryInvariantError("User mapping was not stored.");
-    return {
-      twitchLogin: row.twitchLogin,
-      ...(row.twitchUserId === null ? {} : { twitchUserId: row.twitchUserId }),
-      ...(row.discordUserId === null ? {} : { discordUserId: row.discordUserId }),
-      ...(row.discordDisplayName === null ? {} : { discordDisplayName: row.discordDisplayName }),
-      ...(row.inGameName === null ? {} : { inGameName: row.inGameName }),
-    };
   }
 
   async getStaffStatistics(): Promise<StaffStatistics> {

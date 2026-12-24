@@ -6,6 +6,7 @@ import { type CommunityConfig, validateCommunityConfig } from "../../src/config/
 import { D1MvpRepository } from "../../src/infrastructure/cloudflare/d1-mvp-repository";
 import type { CloudflareEnvironment } from "../../src/infrastructure/cloudflare/environment";
 import { testCommunityConfig } from "../fixtures/community";
+import { seedUserMapping } from "../fixtures/user-mapping";
 
 const callbackUrl = "https://example.com/webhooks/discord/interactions";
 const timestamp = String(Math.floor(Date.now() / 1_000));
@@ -354,7 +355,7 @@ describe("Discord request workflow", () => {
 it.each(["request", "link-twitch"])(
   "requires authorization despite a manual mapping for %s",
   async (name) => {
-    await new D1MvpRepository(env.DB).upsertUserMapping({
+    await seedUserMapping({
       twitchLogin: "manual",
       discordUserId: "requester",
       observedAt: changedAt,
@@ -1228,14 +1229,22 @@ it("keeps /cancel private and checks the owner", async () => {
   expect(await env.DB.prepare("SELECT state FROM help_requests").first("state")).toBe(3);
 });
 
-it.each(["new", "retired", "conflict", "occupied"])(
-  "activity list booking verifies Discord before Twitch and handles a %s login",
+it.each(["new", "retired", "conflict", "occupied", "assigned"])(
+  "activity list booking verifies Discord before Twitch and handles the %s login case",
   async (scenario) => {
     if (scenario === "occupied")
       await env.DB.exec(
         "INSERT INTO user_mappings(twitch_login,twitch_user_id,created_at,updated_at) VALUES('occupied','third',1,1)",
       );
-    if (scenario !== "new")
+    if (scenario === "assigned") {
+      await env.DB.batch([
+        env.DB.prepare(`INSERT INTO user_mappings(twitch_login,twitch_user_id,discord_user_id,created_at,updated_at)
+            VALUES('manual',NULL,'requester',1,1),('twitchviewer','stable-twitch',NULL,1,1)`),
+        env.DB.prepare(`INSERT INTO help_requests(source_platform,source_delivery_id,discord_user_id,twitch_user_id,twitch_login,in_game_name,map_id,objective,state,created_at,updated_at,taken_by_discord_user_id)
+            VALUES(0,'first','requester',NULL,'manual','PMC','woods','Help',1,1,1,'lead'),
+                  (1,'second',NULL,'stable-twitch','twitchviewer','PMC','customs','Help',1,1,1,'other')`),
+      ]);
+    } else if (scenario !== "new")
       await env.DB.exec(
         "INSERT INTO user_mappings(twitch_login,twitch_user_id,discord_user_id,in_game_name,created_at,updated_at,twitch_link_verified_at) VALUES('twitchviewer','former','other','Old PMC',1,1,1)",
       );
@@ -1303,6 +1312,18 @@ it.each(["new", "retired", "conflict", "occupied"])(
     expect((await get(callback(start), cookie)).status).toBe(400);
     const result = await get(callback(twitch), cookie);
     expect((await get(callback(twitch), cookie)).status).toBe(400);
+    if (scenario === "assigned") {
+      expect(result.status).toBe(409);
+      expect(await result.text()).toContain(
+        "Both accounts have assigned requests. Ask the streamer to release one",
+      );
+      expect(
+        await env.DB.prepare(
+          "SELECT taken_by_discord_user_id FROM help_requests ORDER BY id",
+        ).raw(),
+      ).toEqual([["lead"], ["other"]]);
+      return;
+    }
     if (scenario === "conflict" || scenario === "occupied") {
       expect(result.status).toBe(409);
       expect(await result.text()).toContain("separate");

@@ -41,10 +41,6 @@ export function gameModeFromCode(code: number): GameMode | undefined {
   return GAME_MODES.find((mode) => GAME_MODE_CODES[mode] === code);
 }
 
-export function gameModeChoices(): ReadonlyArray<{ label: string; value: GameMode }> {
-  return GAME_MODES.map((mode) => ({ label: gameModeLabel(mode), value: mode }));
-}
-
 export function formatModeMap(mode: GameMode, mapName: string): string {
   return `${gameModeLabel(mode)} · ${mapName}`;
 }

@@ -127,27 +127,7 @@ export class D1IdentityTransitions {
       .bind(twitchLogin, discordUserId);
   }
 
-  async assertNoStableIdentityCollision(twitchLogin: string, twitchUserId: string): Promise<void> {
-    const target = await this.database
-      .prepare(`SELECT twitch_user_id AS twitchUserId FROM user_mappings WHERE twitch_login = ?`)
-      .bind(twitchLogin)
-      .first<{ twitchUserId: string | null }>();
-    if (target?.twitchUserId != null && target.twitchUserId !== twitchUserId) {
-      throw new StableTwitchIdentityConflictError(
-        "That Twitch login belongs to another verified Twitch identity. Staff must resolve it.",
-      );
-    }
-  }
-
-  mappingStatements(input: {
-    twitchLogin: string;
-    twitchUserId?: string;
-    discordUserId?: string;
-    discordDisplayName?: string;
-    inGameName?: string;
-    timestamp: number;
-    twitchObservationTimestamp?: number;
-  }): D1PreparedStatement[] {
+  private mappingStatements(input: MappingInput): D1PreparedStatement[] {
     const statements: D1PreparedStatement[] = [];
     const twitchObservationTimestamp = input.twitchObservationTimestamp ?? 0;
     if (input.twitchUserId !== undefined) {
@@ -333,28 +313,31 @@ export class D1IdentityTransitions {
     ];
   }
 
+  // The two unique keys resolve to at most two rows in one consistent snapshot.
+  private async lookup(twitchUserId: string, twitchLogin: string) {
+    const { results } = await this.database
+      .prepare(`SELECT ${mappingProjection} FROM user_mappings WHERE twitch_user_id=?1
+       UNION ALL SELECT ${mappingProjection} FROM user_mappings WHERE twitch_login=?2 AND twitch_user_id IS NOT ?1`)
+      .bind(twitchUserId, twitchLogin)
+      .all<UserMappingRow>();
+    return {
+      stable: results.find((row) => row.twitchUserId === twitchUserId),
+      target: results.find((row) => row.twitchLogin === twitchLogin),
+    };
+  }
+
   async prepareRequestMapping(
     input: MappingInput,
   ): Promise<{ twitchLogin: string; statements: D1PreparedStatement[] }> {
     if (input.twitchUserId === undefined) {
       return { twitchLogin: input.twitchLogin, statements: this.mappingStatements(input) };
     }
-    const stable =
-      (await this.database
-        .prepare(`SELECT ${mappingProjection} FROM user_mappings WHERE twitch_user_id = ?`)
-        .bind(input.twitchUserId)
-        .first<UserMappingRow>()) ?? undefined;
+    const { stable, target } = await this.lookup(input.twitchUserId, input.twitchLogin);
     const observation = {
       twitchLogin: input.twitchLogin,
       twitchUserId: input.twitchUserId,
       timestamp: input.twitchObservationTimestamp ?? 0,
     };
-    const target = isOlderObservation(stable, observation.timestamp)
-      ? undefined
-      : ((await this.database
-          .prepare(`SELECT ${mappingProjection} FROM user_mappings WHERE twitch_login = ?`)
-          .bind(input.twitchLogin)
-          .first<UserMappingRow>()) ?? undefined);
     const resolution = await resolveObservation(observation, stable, target, this.resolveLogin);
     if (resolution.kind === "stale" && isRetiredLogin(resolution.twitchLogin))
       throw new StableTwitchIdentityConflictError(
@@ -390,16 +373,7 @@ export class D1IdentityTransitions {
     const twitchLogin = normalizeTwitchLogin(input.twitchLogin);
     if (twitchLogin === undefined) throw new RepositoryInvariantError("Enter a valid Twitch name.");
     const timestamp = input.observedAt.getTime();
-    const [stableResult, targetResult] = await this.database.batch<UserMappingRow>([
-      this.database
-        .prepare(`SELECT ${mappingProjection} FROM user_mappings WHERE twitch_user_id = ?`)
-        .bind(input.twitchUserId),
-      this.database
-        .prepare(`SELECT ${mappingProjection} FROM user_mappings WHERE twitch_login = ?`)
-        .bind(twitchLogin),
-    ]);
-    const stable = stableResult?.results[0];
-    const target = targetResult?.results[0];
+    const { stable, target } = await this.lookup(input.twitchUserId, twitchLogin);
     const observation = { twitchLogin, twitchUserId: input.twitchUserId, timestamp };
     const resolution = await resolveObservation(observation, stable, target, this.resolveLogin);
     if (resolution.kind === "stale") return;

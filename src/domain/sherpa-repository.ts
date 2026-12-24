@@ -1,10 +1,10 @@
-export type RequestState = "open" | "completed" | "canceled";
+import type { GameMode } from "./game-mode";
+
 type Platform = "discord" | "twitch";
 
 interface HelpRequestRecord {
   needsDiscordLink?: boolean;
   id: number;
-  state: RequestState;
 }
 
 export interface CreateHelpRequest {
@@ -20,7 +20,6 @@ export interface CreateHelpRequest {
   objective: string;
   notes?: string;
   observedAt: Date;
-  canReplaceDiscordLink?: boolean;
   verifiedTwitchId?: string;
 }
 
@@ -62,5 +61,3 @@ export function isTwitchIdentityConflict(error: unknown) {
 export class DiscordIdentityConflictError extends RepositoryInvariantError {
   override readonly name = "DiscordIdentityConflictError";
 }
-
-import type { GameMode } from "./game-mode";

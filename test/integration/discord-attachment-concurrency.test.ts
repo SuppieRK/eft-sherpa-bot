@@ -1,16 +1,17 @@
 import { env } from "cloudflare:workers";
 import { expect, it } from "vitest";
 import { D1MvpRepository } from "../../src/infrastructure/cloudflare/d1-mvp-repository";
+import { seedUserMapping } from "../fixtures/user-mapping";
 
 it("allows only one competing public attachment and preserves the losing caller's old link", async () => {
   const repo = new D1MvpRepository(env.DB);
   const at = new Date();
-  await repo.upsertUserMapping({
+  await seedUserMapping({
     twitchLogin: "first",
     discordUserId: "first-discord",
     observedAt: at,
   });
-  await repo.upsertUserMapping({
+  await seedUserMapping({
     twitchLogin: "second",
     discordUserId: "second-discord",
     observedAt: at,

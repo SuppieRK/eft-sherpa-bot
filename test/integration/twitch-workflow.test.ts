@@ -9,6 +9,7 @@ import type { CloudflareEnvironment } from "../../src/infrastructure/cloudflare/
 import { createTwitchEventSubSignature } from "../../src/infrastructure/twitch/eventsub";
 import { beforeBatch } from "../fixtures/before-batch";
 import { testCommunityConfig } from "../fixtures/community";
+import { seedUserMapping } from "../fixtures/user-mapping";
 
 const testEnvironment = env as CloudflareEnvironment;
 const worker = createWorker(testCommunityConfig);
@@ -110,9 +111,8 @@ async function seedLegacyWaitingRequest(input: {
   twitchLogin: string;
   twitchUserId: string;
 }): Promise<number> {
-  const repo = new D1MvpRepository(testEnvironment.DB);
   const observedAt = new Date("2096-08-15T20:00:00.000Z");
-  await repo.upsertUserMapping({
+  await seedUserMapping({
     twitchLogin: input.twitchLogin,
     twitchUserId: input.twitchUserId,
     observedAt,
@@ -423,8 +423,7 @@ describe("Twitch private-pilot commands", () => {
   });
 
   it("uses the saved EFT name for Twitch bookings", async () => {
-    const repo = new D1MvpRepository(env.DB);
-    await repo.upsertUserMapping({
+    await seedUserMapping({
       twitchLogin: "viewer",
       twitchUserId: "twitch-viewer",
       inGameName: "Real PMC",

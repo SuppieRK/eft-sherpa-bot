@@ -206,10 +206,10 @@ export async function seedOperationMapping(input: {
 export async function seedOperationBookings(input: {
   seed: SeedState;
   suffix: string;
-  memberCount: number;
+  bookingCount: number;
 }): Promise<number> {
   const timestamp = Date.now();
-  const requestRows = Array.from({ length: input.memberCount }, (_, index) => ({
+  const requestRows = Array.from({ length: input.bookingCount }, (_, index) => ({
     id: input.seed.scale + index + 1,
     position: index + 1,
   }));
