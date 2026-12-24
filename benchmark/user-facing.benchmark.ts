@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { expect, it, vi } from "vitest";
 import { createWorker } from "../src";
 import type { CommunityConfig } from "../src/config/community";
+import { TARKOV_MAPS } from "../src/domain/maps/catalog";
 import {
   D1Metrics,
   type D1StatementUsage,
@@ -468,6 +469,51 @@ function operationDefinitions(input: {
                 "SELECT board_visible visible FROM help_requests WHERE id=1",
               ).first("visible"),
             ).toBe(1);
+          },
+        };
+      },
+    },
+    {
+      id: "twitch.activity.busy",
+      label: "Twitch activity with the final Discord booking assigned across all maps and modes",
+      async prepare(_seed, sample) {
+        await seedOperationMapping({
+          suffix: "busy",
+          discordUserId: "busy-discord",
+          twitchUserId: "busy-twitch",
+        });
+        await env.DB.batch([
+          env.DB.prepare(`INSERT INTO help_requests(source_platform,source_delivery_id,discord_user_id,twitch_login,in_game_name,game_mode,map_id,objective,state,created_at,updated_at)
+            SELECT 0,'busy-'||m.value||'-'||modes.value,'busy-discord','op_busy','Player',modes.value,m.value,'Extract',1,1,1
+            FROM json_each(?) m CROSS JOIN json_each('[0,1,2]') modes`).bind(
+            JSON.stringify(TARKOV_MAPS.map((map) => map.id)),
+          ),
+          env.DB.prepare(
+            "UPDATE help_requests SET taken_by_discord_user_id='guide' WHERE id=(SELECT max(id) FROM help_requests)",
+          ),
+          env.DB.prepare(
+            "UPDATE activity_board_messages SET message_id='staff',version=1,rendered=1 WHERE game_mode=2",
+          ),
+        ]);
+        return {
+          request: await twitch({
+            text: "hello",
+            deliveryId: `${OPERATION_PREFIX}busy-${sample}`,
+            twitchUserId: "busy-twitch",
+            twitchLogin: "op_busy",
+          }),
+          async verify(response) {
+            expect(response.status).toBe(204);
+            expect(
+              await env.DB.prepare(
+                "SELECT count(board_visible),count(taken_by_discord_user_id) FROM help_requests WHERE twitch_login='op_busy'",
+              ).raw(),
+            ).toEqual([[1, 1]]);
+            expect(
+              await env.DB.prepare(
+                "SELECT version>rendered FROM activity_board_messages WHERE game_mode=2",
+              ).raw(),
+            ).toEqual([[1]]);
           },
         };
       },

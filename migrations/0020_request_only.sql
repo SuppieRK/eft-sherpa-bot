@@ -106,11 +106,39 @@ END;
 
 -- Invalidate old reservation controls only. Keep individual Manage revisions.
 UPDATE help_requests SET state=1,action_revision=coalesce(action_revision,0)+1
-  WHERE state=0 OR (state=1 AND protected=1 AND taken_by_discord_user_id IS NULL
-    AND NOT EXISTS(SELECT 1 FROM individually_busy WHERE request_id=help_requests.id));
+  WHERE state IN (0,1) AND (state=0 OR (protected=1 AND taken_by_discord_user_id IS NULL
+    AND NOT EXISTS(SELECT 1 FROM individually_busy WHERE request_id=help_requests.id)));
 ALTER TABLE help_requests DROP COLUMN is_priority;
 ALTER TABLE help_requests DROP COLUMN protected;
 ALTER TABLE activity_board_messages DROP COLUMN protected_count;
+
+-- A busy viewer can have a booking on every map in every mode. Look up
+-- the one assigned mode before visiting any of their hidden siblings.
+CREATE INDEX assigned_discord ON help_requests(discord_user_id,game_mode)
+  WHERE state=1 AND source_platform=0 AND taken_by_discord_user_id IS NOT NULL;
+CREATE INDEX assigned_twitch ON help_requests(twitch_user_id,game_mode)
+  WHERE state=1 AND source_platform=1 AND taken_by_discord_user_id IS NOT NULL;
+CREATE VIEW assigned_sources AS
+SELECT 0 platform,discord_user_id user_id,game_mode FROM help_requests
+  WHERE state=1 AND source_platform=0 AND taken_by_discord_user_id IS NOT NULL
+UNION ALL
+SELECT 1,twitch_user_id,game_mode FROM help_requests
+  WHERE state=1 AND source_platform=1 AND taken_by_discord_user_id IS NOT NULL
+UNION ALL
+SELECT 1,u.twitch_user_id,r.game_mode FROM user_mappings u JOIN help_requests r USING(discord_user_id)
+  WHERE u.twitch_link_verified_at IS NOT NULL AND r.state=1 AND r.source_platform=0 AND r.taken_by_discord_user_id IS NOT NULL
+UNION ALL
+SELECT 0,u.discord_user_id,r.game_mode FROM user_mappings u JOIN help_requests r USING(twitch_user_id)
+  WHERE u.twitch_link_verified_at IS NOT NULL AND r.state=1 AND r.source_platform=1 AND r.taken_by_discord_user_id IS NOT NULL;
+
+-- An indexed lookup by the booking's authoritative source also covers
+-- assignments made through a verified link on the other platform.
+DROP VIEW individually_busy;
+CREATE VIEW individually_busy AS
+SELECT r.id AS request_id FROM help_requests r
+  WHERE r.state IN (0,1) AND EXISTS(
+    SELECT 1 FROM assigned_sources s WHERE s.platform=r.source_platform
+      AND s.user_id=iif(r.source_platform=0,r.discord_user_id,r.twitch_user_id));
 
 -- Use one clock for the whole cutover, even for large backlogs.
 UPDATE recent_activity SET expiry_processed=1
@@ -123,7 +151,7 @@ WHERE r.state=1 AND r.taken_by_discord_user_id IS NULL
   AND NOT EXISTS(SELECT 1 FROM individually_busy WHERE request_id=r.id);
 UPDATE help_requests SET board_visible=iif(taken_by_discord_user_id IS NOT NULL
   OR EXISTS(SELECT 1 FROM ready_requests WHERE id=help_requests.id),1,NULL)
-WHERE state=1 AND board_visible IS NOT iif(taken_by_discord_user_id IS NOT NULL
+WHERE state IN (0,1) AND board_visible IS NOT iif(taken_by_discord_user_id IS NOT NULL
   OR EXISTS(SELECT 1 FROM ready_requests WHERE id=help_requests.id),1,NULL);
 DROP VIEW ready_requests;
 UPDATE activity_board_messages AS b SET
@@ -142,9 +170,9 @@ UPDATE cutover_checks SET valid=
   AND (SELECT count(*) FROM activity_board_messages)=3
   AND NOT EXISTS(
     SELECT 1 FROM activity_board_messages b
-    WHERE b.open_count<>(SELECT count(*) FROM help_requests WHERE game_mode=b.game_mode AND state=1)
+    WHERE b.open_count<>(SELECT count(*) FROM help_requests WHERE game_mode=b.game_mode AND state IN (0,1))
     OR b.available_count<>(
-      SELECT count(*) FROM help_requests r WHERE r.game_mode=b.game_mode AND r.state=1
+      SELECT count(*) FROM help_requests r WHERE r.game_mode=b.game_mode AND r.state IN (0,1)
         AND r.taken_by_discord_user_id IS NULL
         AND EXISTS(SELECT 1 FROM open_request_sources s JOIN recent_activity a USING(platform,user_id)
           WHERE s.request_id=r.id AND a.expiry_processed IS NULL)
@@ -217,6 +245,15 @@ BEGIN
 END;
 
 CREATE TRIGGER activity_arrival AFTER INSERT ON recent_activity
+WHEN EXISTS(SELECT 1 FROM help_requests WHERE state=1 AND taken_by_discord_user_id IS NOT NULL)
+BEGIN
+  UPDATE activity_board_messages SET version=version+1
+    WHERE version>0 AND (version=rendered OR lease_token IS NOT NULL)
+    AND game_mode IN (SELECT game_mode FROM assigned_sources WHERE platform=NEW.platform AND user_id=NEW.user_id);
+END;
+CREATE TRIGGER available_arrival AFTER INSERT ON recent_activity
+WHEN NOT EXISTS(SELECT 1 FROM help_requests WHERE state=1 AND taken_by_discord_user_id IS NOT NULL)
+  OR NOT EXISTS(SELECT 1 FROM assigned_sources WHERE platform=NEW.platform AND user_id=NEW.user_id)
 BEGIN
   UPDATE activity_board_messages SET version=version+1
     WHERE version>0 AND (version=rendered OR lease_token IS NOT NULL) AND game_mode IN (SELECT game_mode FROM help_requests
@@ -225,16 +262,20 @@ BEGIN
   UPDATE help_requests SET board_visible=1
   WHERE id IN (SELECT request_id FROM open_request_sources
                WHERE platform=NEW.platform AND user_id=NEW.user_id)
-    AND board_visible IS NULL
-    AND (NOT EXISTS(SELECT 1 FROM help_requests WHERE state=1 AND taken_by_discord_user_id IS NOT NULL)
-      OR NOT EXISTS(SELECT 1 FROM individually_busy WHERE request_id=help_requests.id));
+    AND board_visible IS NULL;
 END;
 
 CREATE TRIGGER activity_renewal AFTER UPDATE OF last_active_at ON recent_activity
+WHEN EXISTS(SELECT 1 FROM help_requests WHERE state=1 AND taken_by_discord_user_id IS NOT NULL)
 BEGIN
-  -- The 0016 Worker updates only the time during a rolling upgrade.
-  UPDATE recent_activity SET expiry_processed=NULL
-    WHERE NEW.expiry_processed IS 1 AND platform=NEW.platform AND user_id=NEW.user_id;
+  UPDATE activity_board_messages SET version=version+1
+    WHERE version>0 AND (version=rendered OR lease_token IS NOT NULL)
+    AND game_mode IN (SELECT game_mode FROM assigned_sources WHERE platform=NEW.platform AND user_id=NEW.user_id);
+END;
+CREATE TRIGGER available_renewal AFTER UPDATE OF last_active_at ON recent_activity
+WHEN NOT EXISTS(SELECT 1 FROM help_requests WHERE state=1 AND taken_by_discord_user_id IS NOT NULL)
+  OR NOT EXISTS(SELECT 1 FROM assigned_sources WHERE platform=NEW.platform AND user_id=NEW.user_id)
+BEGIN
   UPDATE activity_board_messages SET version=version+1
     WHERE version>0 AND (version=rendered OR lease_token IS NOT NULL) AND game_mode IN (SELECT game_mode FROM help_requests
       WHERE board_visible=1 AND id IN (
@@ -242,9 +283,7 @@ BEGIN
   UPDATE help_requests SET board_visible=1
   WHERE id IN (SELECT request_id FROM open_request_sources
                WHERE platform=NEW.platform AND user_id=NEW.user_id)
-    AND board_visible IS NULL
-    AND (NOT EXISTS(SELECT 1 FROM help_requests WHERE state=1 AND taken_by_discord_user_id IS NOT NULL)
-      OR NOT EXISTS(SELECT 1 FROM individually_busy WHERE request_id=help_requests.id));
+    AND board_visible IS NULL;
 END;
 
 CREATE TRIGGER revoke_link AFTER UPDATE OF twitch_user_id,discord_user_id ON user_mappings

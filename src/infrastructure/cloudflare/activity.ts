@@ -2,7 +2,7 @@ import { discoverActivityChannels, readChannelActivity } from "../discord/messag
 import { logDiagnostic } from "./diagnostics";
 import type { CloudflareEnvironment } from "./environment";
 
-export const ACTIVITY_WINDOW_MS = 60 * 60_000;
+const ACTIVITY_WINDOW_MS = 60 * 60_000;
 
 export async function recordActivity(
   db: D1Database,

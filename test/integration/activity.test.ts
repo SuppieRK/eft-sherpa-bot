@@ -130,7 +130,12 @@ it("seeks by open owner and request ID even with retained booking history", asyn
     expect(details).not.toMatch(
       /SCAN (?:help_requests|r |user_mappings)|autoindex_help_requests_1|MATERIALIZE open_request_sources/,
     );
-    expect(details).toContain("help_requests_one_active_mode_map_per_twitch_id");
+    if (predicate.startsWith("individually_busy")) {
+      expect(details).toContain("assigned_twitch");
+      expect(details).toContain("assigned_discord");
+    } else {
+      expect(details).toContain("help_requests_one_active_mode_map_per_twitch_id");
+    }
   }
 });
 

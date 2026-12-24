@@ -31,7 +31,7 @@ it("reports the deployed revision only to the installer and has no retirement op
     expect(await (await get("/internal/status", { headers })).json()).toMatchObject({
       commit: "selected",
       versionId: "served",
-      database: { tableCount: 9 },
+      database: { tableCount: 9, requestOnly: true },
     });
   } finally {
     api.mockRestore();

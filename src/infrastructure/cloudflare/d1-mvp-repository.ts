@@ -953,12 +953,16 @@ export class D1MvpRepository
 
   async getDiagnostics(): Promise<{
     tableCount: number;
+    requestOnly: boolean;
     requestCount: number;
     stableIdentityRepairCount: number;
   }> {
     const results = await this.database.batch([
       this.database.prepare(
-        `SELECT count(*) AS count FROM pragma_table_list WHERE schema='main' AND type = 'table'
+        `SELECT count(*) FILTER(WHERE type='table') AS count,
+          count(*) FILTER(WHERE type='view' AND name='assigned_sources')=1
+          AND count(*) FILTER(WHERE name='raid_groups')=0 AS requestOnly
+          FROM pragma_table_list WHERE schema='main'
          AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name <> 'd1_migrations'`,
       ),
       this.database.prepare(
@@ -973,6 +977,8 @@ export class D1MvpRepository
       Number((results[index]?.results[0] as { count?: number } | undefined)?.count ?? 0);
     return {
       tableCount: count(0),
+      requestOnly:
+        (results[0]?.results[0] as { requestOnly?: number } | undefined)?.requestOnly === 1,
       requestCount: count(1),
       stableIdentityRepairCount: Number(
         (results[1]?.results[0] as { stableIdentityRepairCount?: number } | undefined)

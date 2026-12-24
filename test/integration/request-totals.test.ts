@@ -243,7 +243,7 @@ it("uses the partial indexes for tied timestamps, later dates and the expiration
   }
 });
 
-it("clears expiry on a renewal from the previous Worker and keeps independent sources on reset", async () => {
+it("clears expiry on a renewal and keeps independent sources on reset", async () => {
   await book("old");
   await db
     .prepare("UPDATE user_mappings SET discord_user_id='other',twitch_link_verified_at=?")
@@ -257,7 +257,7 @@ it("clears expiry on a renewal from the previous Worker and keeps independent so
   expect((await counts())[2]).toEqual([2, 1, 0]);
   await db
     .prepare(`INSERT INTO recent_activity(platform,user_id,last_active_at) VALUES(1,'viewer',?)
- ON CONFLICT(platform,user_id) DO UPDATE SET last_active_at=excluded.last_active_at`)
+ ON CONFLICT(platform,user_id) DO UPDATE SET last_active_at=excluded.last_active_at,expiry_processed=NULL`)
     .bind(now + 1)
     .run();
   expect(
@@ -310,4 +310,27 @@ it("credits a completion only if it wins against streamer removal", async () => 
   expect(stats.canceledRequests).toBe(Number(removed));
   expect(stats.helpedRequests).toBe(Number(completed));
   expect(stats.leaders).toHaveLength(Number(completed));
+});
+
+it("commits either a viewer withdrawal or a simultaneous Take", async () => {
+  const requestId = (await book("withdraw")).request.id;
+  await book("other", "customs", "pvp");
+  await db
+    .prepare("UPDATE user_mappings SET discord_user_id='caller',twitch_link_verified_at=?")
+    .bind(now)
+    .run();
+  const args = { requestId, streamer: false, revision: 1, now: now + 1 };
+  const [withdrawn, taken] = await Promise.all([
+    repo.changeAssignment({ ...args, actor: "caller", action: "withdraw" }),
+    repo.changeAssignment({ ...args, actor: "staff", action: "take" }),
+  ]);
+  expect([withdrawn, taken].filter(Boolean)).toHaveLength(1);
+  expect(await counts()).toEqual([
+    [0, 0, 0],
+    [1, 1, Number(withdrawn)],
+    [2, Number(taken), 0],
+  ]);
+  expect(await db.prepare("SELECT count(*) FROM recent_activity WHERE platform=0").raw()).toEqual([
+    [Number(withdrawn)],
+  ]);
 });

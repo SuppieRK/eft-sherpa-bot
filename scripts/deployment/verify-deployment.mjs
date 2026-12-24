@@ -40,7 +40,7 @@ if (!["created", "reused"].includes(twitch.action)) {
 if (
   status.commit !== required("GITHUB_SHA") ||
   !status.versionId ||
-  status.database.tableCount !== 9
+  status.database.requestOnly !== true
 )
   throw new Error("Check Worker revision and request-only schema");
 const bookmark = d1.bookmark;
