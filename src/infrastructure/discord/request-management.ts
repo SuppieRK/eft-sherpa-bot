@@ -55,10 +55,10 @@ async function readPage(db: D1Database, mode: number, cursor: Cursor) {
     : ["1"];
   const keys =
     ranges
-      .map(
-        (range) =>
-          `SELECT * FROM (${requestRows(`game_mode=?1 AND state IN (0,1) AND ${range}`)}${order})`,
-      )
+      .map((range) => {
+        const where = `game_mode=?1 AND state IN (0,1) AND ${range}`;
+        return `SELECT * FROM (${requestRows(where)}${order})`;
+      })
       .join(" UNION ALL ") + order;
   const [counts, page] = await db.batch<{ open_count: number } & ActivityRow>([
     db.prepare("SELECT open_count FROM activity_board_messages WHERE game_mode=?").bind(mode),

@@ -161,10 +161,10 @@ async function page(db: D1Database, board: Board) {
         ];
   const ids =
     ranges
-      .map(
-        (range) =>
-          `SELECT * FROM (${requestRows(`game_mode=?1 AND board_visible=1 AND ${range}`)}${order})`,
-      )
+      .map((range) => {
+        const where = `game_mode=?1 AND board_visible=1 AND ${range}`;
+        return `SELECT * FROM (${requestRows(where)}${order})`;
+      })
       .join(" UNION ALL ") + order;
   const { results } = await db
     .prepare(`${requestDetails(ids)}
