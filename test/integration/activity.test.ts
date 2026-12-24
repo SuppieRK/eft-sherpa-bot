@@ -624,14 +624,18 @@ it("updates the activity time on a clean board and drains a burst of expired obs
     .prepare(
       "INSERT INTO recent_activity(platform,user_id,last_active_at) SELECT 0,key,1 FROM json_each(?)",
     )
-    .bind(JSON.stringify(Array(101).fill(1)))
+    .bind(JSON.stringify(Array(1001).fill(1)))
     .run();
   await createWorker(testCommunityConfig).scheduled({ scheduledTime: now }, env);
   expect(
     await db
       .prepare("SELECT count(*) n FROM recent_activity WHERE expiry_processed IS NULL")
       .first("n"),
-  ).toBe(1);
+  ).toBe(2); // One current viewer and one expired observation beyond the sweep limit.
+  await createWorker(testCommunityConfig).scheduled({ scheduledTime: now + 60_000 }, env);
+  expect(
+    await db.prepare("SELECT count(*) FROM recent_activity WHERE expiry_processed IS NULL").raw(),
+  ).toEqual([[1]]);
 });
 
 it("restores independently active Twitch bookings after resetting an assigned Discord owner", async () => {

@@ -3,6 +3,7 @@ import {
   StableTwitchIdentityConflictError,
 } from "../../domain/sherpa-repository";
 import { isRetiredLogin, normalizeTwitchLogin, retiredLogin } from "../../domain/user-identity";
+import { openBookings } from "./viewer-sql";
 
 export const verifiedMapping =
   "twitch_link_verified_at IS NOT NULL AND twitch_user_id IS NOT NULL AND twitch_login NOT GLOB 'retired-*'";
@@ -98,11 +99,10 @@ export class D1IdentityTransitions {
       // Two equality seeks avoid a source-wide scan through the union view.
       this.database
         .prepare(`UPDATE activity_board_messages SET version=version+1
-        WHERE version>0 AND game_mode IN (SELECT game_mode FROM help_requests
-          WHERE id IN (SELECT request_id FROM open_request_sources WHERE platform=1 AND user_id=?
-            UNION ALL SELECT request_id FROM open_request_sources WHERE platform=1 AND user_id=?
-            UNION ALL SELECT id FROM help_requests WHERE source_platform=0 AND state IN (0,1)
-              AND discord_user_id=(SELECT discord_user_id FROM user_mappings WHERE twitch_login=?)))`)
+        WHERE version>0 AND game_mode IN (${openBookings("game_mode", "1", "?1")}
+          UNION ALL ${openBookings("game_mode", "1", "?2")}
+          UNION ALL SELECT game_mode FROM help_requests WHERE source_platform=0 AND state IN (0,1)
+            AND discord_user_id=(SELECT discord_user_id FROM user_mappings WHERE twitch_login=?3))`)
         .bind(former, input.twitchUserId, manual),
     ];
   }

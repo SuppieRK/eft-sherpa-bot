@@ -19,6 +19,7 @@ import {
   type UserDirectoryDirection,
 } from "../../domain/staff-user-directory";
 import { directoryKey, isRetiredLogin } from "../../domain/user-identity";
+import { bookingContact, hasOpenBooking, openBookings, seenSince } from "./viewer-sql";
 import {
   D1IdentityTransitions,
   type LoginResolver,
@@ -135,7 +136,7 @@ export class D1MvpRepository
     const db = this.database;
     // Resolve the verified owner inside the batch. A reset after the form opened
     // must prevent every write, including the activity update.
-    const [, inserted, , selected] = await db.batch<SelectedRequestRow>([
+    const [, inserted, selected] = await db.batch<SelectedRequestRow>([
       db
         .prepare(`UPDATE user_mappings
         SET discord_display_name=coalesce(?1,discord_display_name),in_game_name=?2,updated_at=max(updated_at,?3)
@@ -157,6 +158,19 @@ export class D1MvpRepository
           timestamp,
           discordUserId,
         ),
+      // Skip the lookup after a successful insert. SELECT preserves changes() for the activity write.
+      // A replay of a closed booking wins over a newer booking on the same map.
+      // Keep both indexed fallbacks for bookings made before account verification.
+      db
+        .prepare(`SELECT created_at AS createdAt,source_platform AS sourcePlatform,
+          source_delivery_id AS sourceDeliveryId FROM help_requests WHERE id=iif(changes()=0,(SELECT coalesce(
+          (SELECT id FROM help_requests WHERE source_platform=0 AND source_delivery_id=?1),
+          (SELECT id FROM help_requests WHERE twitch_user_id=u.twitch_user_id
+            AND game_mode=?2 AND map_id=?3 AND state IN (0,1)),
+          (SELECT id FROM help_requests WHERE twitch_login=u.twitch_login
+            AND game_mode=?2 AND map_id=?3 AND (CASE WHEN state IN (0,1) THEN 1 END)=1))
+        FROM user_mappings u WHERE discord_user_id=?4 AND ${verifiedMapping}),NULL)`)
+        .bind(sourceDeliveryId, mode, mapId, discordUserId),
       db
         .prepare(`INSERT INTO recent_activity(platform,user_id,last_active_at)
         SELECT 0,?1,?2 WHERE changes()=1 OR (
@@ -165,22 +179,10 @@ export class D1MvpRepository
         ON CONFLICT(platform,user_id) DO UPDATE SET last_active_at=excluded.last_active_at,expiry_processed=NULL
         WHERE last_active_at<=excluded.last_active_at`)
         .bind(discordUserId, timestamp, sourceDeliveryId),
-      // A replay of a closed booking wins over a newer booking on the same map.
-      // Keep both indexed fallbacks for bookings made before account verification.
-      db
-        .prepare(`SELECT created_at AS createdAt,source_platform AS sourcePlatform,
-          source_delivery_id AS sourceDeliveryId FROM help_requests WHERE id=(SELECT coalesce(
-          (SELECT id FROM help_requests WHERE source_platform=0 AND source_delivery_id=?1),
-          (SELECT id FROM help_requests WHERE twitch_user_id=u.twitch_user_id
-            AND game_mode=?2 AND map_id=?3 AND state IN (0,1)),
-          (SELECT id FROM help_requests WHERE twitch_login=u.twitch_login
-            AND game_mode=?2 AND map_id=?3 AND (CASE WHEN state IN (0,1) THEN 1 END)=1))
-        FROM user_mappings u WHERE discord_user_id=?4 AND ${verifiedMapping})`)
-        .bind(sourceDeliveryId, mode, mapId, discordUserId),
     ]);
+    if (inserted?.meta.changes) return { outcome: "created" };
     const request = selected?.results[0];
     if (!request) return undefined;
-    if (inserted?.meta.changes) return { outcome: "created" };
     if (request.sourcePlatform === 0 && request.sourceDeliveryId === sourceDeliveryId)
       return { outcome: "duplicate_delivery" };
     return { outcome: "already_active", createdAt: request.createdAt };
@@ -192,8 +194,7 @@ export class D1MvpRepository
       SELECT r.map_id AS mapId, r.taken_by_discord_user_id AS leaderDiscordUserId,
         CASE WHEN ?1=1 AND r.taken_by_discord_user_id IS NOT NULL THEN (SELECT twitch_login FROM user_mappings WHERE discord_user_id=r.taken_by_discord_user_id AND twitch_link_verified_at IS NOT NULL) END AS leaderLogin,
         CASE r.game_mode WHEN 0 THEN 'pvp-seasonal' WHEN 1 THEN 'pvp' ELSE 'pve' END AS gameMode
-      FROM help_requests r
-      WHERE r.id IN (SELECT request_id FROM open_request_sources WHERE platform=?1 AND user_id=?2)
+      FROM (${openBookings("id,map_id,game_mode,created_at,taken_by_discord_user_id", "?1", "?2")}) r
       ORDER BY r.taken_by_discord_user_id IS NULL,r.created_at,r.id LIMIT 39`)
       .bind(PLATFORM[caller.platform], caller.userId)
       .all<QueueSelectionRow>();
@@ -241,8 +242,7 @@ export class D1MvpRepository
     const { actor, requestId, revision, now, action } = input;
     if (action !== "withdraw" && action !== "cancel") return false;
     const permission = {
-      withdraw:
-        "id IN (SELECT request_id FROM open_request_sources WHERE platform=0 AND user_id=?4)",
+      withdraw: `${bookingContact("help_requests")}=?4`,
       cancel: "taken_by_discord_user_id IS NOT NULL AND (taken_by_discord_user_id=?4 OR ?5)",
     }[action];
     const change = this.database
@@ -262,8 +262,7 @@ export class D1MvpRepository
       statements.push(
         this.database
           .prepare(`INSERT INTO recent_activity(platform,user_id,last_active_at)
-          SELECT 0,?1,?2 WHERE changes()=1 AND EXISTS(
-            SELECT 1 FROM open_request_sources WHERE platform=0 AND user_id=?1)
+          SELECT 0,?1,?2 WHERE changes()=1 AND ${hasOpenBooking("0", "?1")}
           ON CONFLICT(platform,user_id) DO UPDATE SET last_active_at=excluded.last_active_at,expiry_processed=NULL
           WHERE last_active_at<excluded.last_active_at`)
           .bind(actor, now),
@@ -289,10 +288,9 @@ export class D1MvpRepository
     }
     const change = this.database
       .prepare(`/* d1:assignment.take */ UPDATE help_requests SET taken_by_discord_user_id=?,
-      action_revision=coalesce(action_revision,0)+1, state=1,updated_at=?
+      action_revision=coalesce(action_revision,0)+1,state=1,updated_at=?
       WHERE id=? AND state IN (0,1) AND coalesce(action_revision,0)=?
-        AND EXISTS(SELECT 1 FROM open_request_sources WHERE request_id=help_requests.id AND (platform=0 OR
-          (? AND help_requests.twitch_login NOT GLOB 'retired-*')))
+        AND (${bookingContact("help_requests")} IS NOT NULL OR (? AND twitch_login NOT GLOB 'retired-*'))
         AND NOT EXISTS(SELECT 1 FROM individually_busy WHERE request_id=help_requests.id)
         AND EXISTS(SELECT 1 FROM activity_board_messages b WHERE b.game_mode=help_requests.game_mode AND b.message_id IS coalesce(?,b.message_id))`)
       .bind(actor, now, requestId, revision, Number(input.streamer), input.messageId ?? null);
@@ -309,8 +307,9 @@ export class D1MvpRepository
   private async releaseRequest(input: AssignmentChange) {
     const { actor, requestId, revision, now } = input;
     const result = await this.database
-      .prepare(`UPDATE help_requests SET taken_by_discord_user_id=NULL,board_visible=NULL,
-        action_revision=coalesce(action_revision,0)+1,updated_at=?
+      .prepare(`UPDATE help_requests SET taken_by_discord_user_id=NULL,
+        board_visible=iif(${seenSince("help_requests", "?1-3600000")},1,NULL),
+        action_revision=coalesce(action_revision,0)+1,updated_at=?1
         WHERE id=? AND state=1 AND coalesce(action_revision,0)=?
           AND taken_by_discord_user_id IS NOT NULL AND (taken_by_discord_user_id=? OR ?)`)
       .bind(now, requestId, revision, actor, Number(input.streamer))
@@ -711,10 +710,10 @@ export class D1MvpRepository
     if (lease === null) return { ran: false, deleted: 0 };
     const result = await this.database
       .prepare(
-        `DELETE FROM event_receipts WHERE (platform, delivery_id) IN (
-           SELECT platform, delivery_id FROM event_receipts WHERE received_at < ?
-           ORDER BY received_at, platform, delivery_id LIMIT ?
-         )`,
+        `DELETE FROM event_receipts WHERE (received_at,platform,delivery_id)<=(
+           SELECT * FROM (SELECT received_at,platform,delivery_id FROM event_receipts WHERE received_at<?1
+             ORDER BY received_at,platform,delivery_id LIMIT 1 OFFSET ?2-1)
+           UNION ALL SELECT ?1,-1,'' LIMIT 1)`,
       )
       .bind(timestamp - RECEIPT_TTL_MS, RECEIPT_CLEANUP_BATCH_SIZE)
       .run();

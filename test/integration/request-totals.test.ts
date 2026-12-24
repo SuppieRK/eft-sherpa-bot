@@ -357,3 +357,24 @@ it("commits either a viewer withdrawal or a simultaneous Take", async () => {
     [Number(withdrawn)],
   ]);
 });
+
+it("rolls back grouped visibility when a mode counter update is skipped", async () => {
+  await book("one");
+  await db.prepare("UPDATE recent_activity SET expiry_processed=1").run();
+  await db
+    .prepare(
+      "CREATE TRIGGER lost_counter BEFORE UPDATE OF available_count ON activity_board_messages BEGIN SELECT RAISE(IGNORE); END",
+    )
+    .run();
+  try {
+    await expect(
+      db
+        .prepare("UPDATE recent_activity SET last_active_at=last_active_at+1,expiry_processed=NULL")
+        .run(),
+    ).rejects.toThrow("missing mode counts");
+  } finally {
+    await db.exec("DROP TRIGGER lost_counter");
+  }
+  expect(await db.prepare("SELECT board_visible FROM help_requests").raw()).toEqual([[null]]);
+  expect(await db.prepare("SELECT expiry_processed FROM recent_activity").raw()).toEqual([[1]]);
+});

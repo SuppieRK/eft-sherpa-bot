@@ -3,6 +3,7 @@ import { appendRaidBringSuffix } from "../../domain/raid-call";
 import { isRetiredLogin, twitchName } from "../../domain/user-identity";
 import type { DiscordInteractionDependencies } from "../../index";
 import { recordActivity } from "../cloudflare/activity";
+import { bookingContact, openBookings } from "../cloudflare/viewer-sql";
 import { sendTwitchChatMessage } from "../twitch/twitch-api";
 import { button, modeTitle, publishActivity, safeText } from "./activity-board";
 import type {
@@ -100,7 +101,7 @@ async function pingRequester(
   const consumed = await environment.DB.prepare(`INSERT OR IGNORE INTO event_receipts
       (platform,delivery_id,event_type,received_at,discord_mutation_status)
       SELECT 0,?,'activity:ping',?,1 FROM help_requests r WHERE r.id=? AND r.state=1 AND r.action_revision=?
-        AND r.taken_by_discord_user_id=? AND (SELECT user_id FROM open_request_sources WHERE request_id=r.id AND platform=0 LIMIT 1) IS ?`)
+        AND r.taken_by_discord_user_id=? AND ${bookingContact("r")} IS ?`)
     .bind(`ping:${panel}`, changedAt.getTime(), requestId, revision, row.leader, row.contact)
     .run();
   if (!consumed.meta.changes)
@@ -215,7 +216,7 @@ export async function activityAction(
     (r.source_platform=1 OR u.twitch_link_verified_at IS NOT NULL) AND coalesce(u.twitch_login,r.twitch_login) NOT GLOB 'retired-*' twitch_contact,
     r.taken_by_discord_user_id leader,b.message_id,
     (SELECT twitch_login FROM user_mappings WHERE discord_user_id=r.taken_by_discord_user_id AND twitch_link_verified_at IS NOT NULL AND twitch_login NOT GLOB 'retired-*') leader_login,
-    (SELECT user_id FROM open_request_sources WHERE request_id=r.id AND platform=0 LIMIT 1) contact
+    ${bookingContact("r")} contact
     FROM help_requests r JOIN activity_board_messages b USING(game_mode)
     LEFT JOIN user_mappings u ON (r.source_platform=1 AND u.twitch_user_id=r.twitch_user_id)
        OR (r.source_platform=0 AND u.discord_user_id=r.discord_user_id AND u.twitch_link_verified_at IS NOT NULL)
@@ -349,8 +350,8 @@ export async function withdrawRequest(
   const update = interaction.type === "message_component";
   const [, verb, id, version] = update ? interaction.customId.split(":") : [];
   const { results } =
-    await environment.DB.prepare(`SELECT r.id,r.game_mode,r.map_id,r.objective,coalesce(r.action_revision,0) revision FROM help_requests r WHERE r.id IN
-      (SELECT request_id FROM open_request_sources WHERE platform=0 AND user_id=?) ORDER BY r.id LIMIT 39`)
+    await environment.DB.prepare(`SELECT r.id,r.game_mode,r.map_id,r.objective,coalesce(r.action_revision,0) revision FROM
+      (${openBookings("id,game_mode,map_id,objective,action_revision", "0", "?1")}) r ORDER BY +r.id LIMIT 39`)
       .bind(actor)
       .all<Withdrawal>();
   if (!results.length) return privateReply("You have no open requests.", [], update);

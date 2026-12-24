@@ -127,12 +127,18 @@ interface Board {
   first_page?: string | null;
 }
 
-export function requestDetails(ids: string) {
+// Select the page rows themselves. D1 bills a second lookup by ID.
+const DETAIL_COLUMNS =
+  "id,map_id,created_at,objective,twitch_login,action_revision,taken_by_discord_user_id,source_platform,discord_user_id,twitch_user_id";
+export const requestRows = (where: string) =>
+  `SELECT ${DETAIL_COLUMNS} FROM help_requests WHERE ${where}`;
+
+export function requestDetails(rows: string) {
   return `SELECT r.id,r.map_id,r.created_at,r.objective,coalesce(t.twitch_login,d.twitch_login,r.twitch_login) twitch_login,
     coalesce(r.action_revision,0) revision,r.taken_by_discord_user_id leader,
     iif(r.source_platform=0,r.discord_user_id,t.discord_user_id) contact,
     nullif(max(coalesce(discord.last_active_at,0),coalesce(twitch.last_active_at,0)),0) active
-    FROM (${ids}) p CROSS JOIN help_requests r ON r.id=p.id
+    FROM (${rows}) r
     LEFT JOIN user_mappings t ON r.source_platform=1 AND t.twitch_user_id=r.twitch_user_id AND t.twitch_link_verified_at IS NOT NULL
     LEFT JOIN user_mappings d ON r.source_platform=0 AND d.discord_user_id=r.discord_user_id AND d.twitch_link_verified_at IS NOT NULL
     LEFT JOIN recent_activity discord ON discord.platform=0 AND discord.user_id=iif(r.source_platform=0,r.discord_user_id,t.discord_user_id)
@@ -156,13 +162,13 @@ async function page(db: D1Database, board: Board) {
   const ids =
     ranges
       .map(
-        (range) => `SELECT * FROM (SELECT id,map_id,created_at FROM help_requests
-    WHERE game_mode=?1 AND board_visible=1 AND ${range}${order})`,
+        (range) =>
+          `SELECT * FROM (${requestRows(`game_mode=?1 AND board_visible=1 AND ${range}`)}${order})`,
       )
       .join(" UNION ALL ") + order;
   const { results } = await db
     .prepare(`${requestDetails(ids)}
-    ORDER BY p.map_id ${dir},p.created_at ${dir},p.id ${dir}`)
+    ORDER BY r.map_id ${dir},r.created_at ${dir},r.id ${dir}`)
     .bind(
       board.game_mode,
       ...(board.anchor_id === null ? [] : [board.anchor_map, board.anchor_time, board.anchor_id]),
@@ -173,11 +179,11 @@ async function page(db: D1Database, board: Board) {
 
 // The lease claim also returns the first page, from the same snapshot as its version.
 const firstPageRows =
-  requestDetails(`SELECT id,map_id,created_at FROM help_requests WHERE game_mode=activity_board_messages.game_mode
-    AND board_visible=1 ORDER BY map_id,created_at,id LIMIT 11`);
+  requestDetails(`${requestRows("game_mode=activity_board_messages.game_mode AND board_visible=1")}
+    ORDER BY map_id,created_at,id LIMIT 11`);
 const firstPage = `iif(anchor_id IS NULL,(SELECT json_group_array(json_object('id',id,'map_id',map_id,'created_at',created_at,
   'objective',objective,'twitch_login',twitch_login,'revision',revision,'leader',leader,'contact',contact,'active',active))
-  FROM (${firstPageRows} ORDER BY p.map_id,p.created_at,p.id)),NULL) first_page`;
+  FROM (${firstPageRows} ORDER BY r.map_id,r.created_at,r.id)),NULL) first_page`;
 
 function fitPage(board: Board, results: ActivityRow[]) {
   const reverse = board.direction < 0;
@@ -348,8 +354,10 @@ export async function publishActivity(
       const post = await writePost(environment, channel, board, leaseUntil);
       if (post.created) created = post.id;
       const saved = await db
-        .prepare(`UPDATE activity_board_messages SET message_id=?,rendered=iif(rendered=0 AND version<>?2,0,?2),lease_until=NULL,lease_token=NULL,
-        direction=CASE WHEN version=?2 THEN ? ELSE direction END,anchor_id=CASE WHEN version=?2 THEN ? ELSE anchor_id END WHERE game_mode=? AND lease_token=? RETURNING version`)
+        // Naming message_id rewrites its unique index, so do that only for a new post.
+        .prepare(`UPDATE activity_board_messages SET ${post.created ? "message_id=?1," : ""}rendered=iif(rendered=0 AND version<>?2,0,?2),lease_until=NULL,lease_token=NULL,
+        direction=CASE WHEN version=?2 THEN ?3 ELSE direction END,anchor_id=CASE WHEN version=?2 THEN ?4 ELSE anchor_id END
+        WHERE game_mode=?5 AND lease_token=?6 AND ?1 IS NOT NULL RETURNING version`)
         .bind(post.id, board.version, board.direction, board.anchor_id, board.game_mode, token)
         .first<number>("version");
       if (saved === null) throw new Error("Lost publication lease");

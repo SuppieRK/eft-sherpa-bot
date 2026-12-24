@@ -1,4 +1,4 @@
-import { D1MvpRepository } from "../cloudflare/d1-mvp-repository";
+import type { D1MvpRepository } from "../cloudflare/d1-mvp-repository";
 
 export async function executeDiscordMutation<T>(
   input: {

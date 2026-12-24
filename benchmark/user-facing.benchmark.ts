@@ -399,7 +399,9 @@ function operationDefinitions(input: {
       id: "discord.activity.open",
       label: "Discord /activity with ten visible requests",
       async prepare(_seed, sample) {
-        await env.DB.prepare("UPDATE help_requests SET board_visible=1 WHERE id<=10").run();
+        await env.DB.prepare(
+          "UPDATE help_requests SET board_visible=1,updated_at=updated_at WHERE id<=10",
+        ).run();
         return {
           request: await command({
             id: `${OPERATION_PREFIX}activity-${sample}`,

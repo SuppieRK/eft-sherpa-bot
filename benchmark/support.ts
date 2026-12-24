@@ -120,7 +120,9 @@ export async function resetOperationFixture(seed: SeedState): Promise<void> {
     env.DB.prepare(
       "UPDATE activity_board_messages SET message_id=NULL,version=0,rendered=0,anchor_map=NULL,anchor_time=NULL,anchor_id=NULL,direction=1,lease_token=NULL,lease_until=NULL",
     ),
-    env.DB.prepare("UPDATE help_requests SET board_visible=NULL WHERE id<=10 AND board_visible=1"),
+    env.DB.prepare(
+      "UPDATE help_requests SET board_visible=NULL,updated_at=updated_at WHERE id<=10 AND board_visible=1",
+    ),
     env.DB.prepare("DELETE FROM recent_activity"),
     env.DB.prepare("DELETE FROM twitch_link_attempts"),
     env.DB.prepare("DELETE FROM event_receipts WHERE delivery_id LIKE 'bench-op-%'"),
