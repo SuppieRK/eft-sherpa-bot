@@ -675,6 +675,33 @@ describe("requests, receipts and identities", () => {
     ).resolves.toEqual({ twitchUserId: "discord-stable-id" });
   });
 
+  it("preserves saved names when omitted and rejects a verified booking without its Discord caller", async () => {
+    await env.DB.prepare(`INSERT INTO user_mappings(twitch_login,twitch_user_id,discord_user_id,discord_display_name,in_game_name,created_at,updated_at,twitch_link_verified_at)
+      VALUES('saved','t','d','Member','PMC',1,1,1)`).run();
+    const repo = repository();
+    const booking = {
+      sourcePlatform: "discord" as const,
+      sourceDeliveryId: "saved",
+      verifiedTwitchId: "t",
+      twitchLogin: "saved",
+      gameMode: "pve" as const,
+      mapId: "customs",
+      objective: "Task",
+      observedAt: now,
+    };
+    await expect(repo.createRequest({ ...booking, twitchUserId: "t" })).rejects.toThrow(
+      "linked to another Discord member",
+    );
+    expect(await repo.createRequest({ ...booking, discordUserId: "d" })).toMatchObject({
+      outcome: "created",
+    });
+    expect(
+      await env.DB.prepare(
+        "SELECT u.discord_display_name,u.in_game_name,r.in_game_name,u.updated_at FROM user_mappings u JOIN help_requests r USING(twitch_login)",
+      ).raw(),
+    ).toEqual([["Member", "PMC", "PMC", 1]]);
+  });
+
   it("updates verified Discord profiles without relinking and rejects a concurrent reset", async () => {
     const metrics = new D1Metrics();
     const repo = new D1MvpRepository(instrumentD1Database(env.DB, metrics));
