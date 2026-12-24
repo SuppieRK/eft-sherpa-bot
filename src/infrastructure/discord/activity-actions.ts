@@ -181,6 +181,10 @@ async function tryTake(
   return undefined;
 }
 
+function requiresRetiredContact(row: AssignmentDetails, verb: string | undefined) {
+  return !row.contact && isRetiredLogin(row.twitch_login) && (verb === "take" || verb === "ping");
+}
+
 export async function activityAction(
   interaction: DiscordMessageComponentInteraction,
   dependencies: DiscordInteractionDependencies,
@@ -220,13 +224,10 @@ export async function activityAction(
       .first<AssignmentDetails>();
   if (!row || ((verb === "take" || verb === "manage") && interaction.messageId !== row.message_id))
     return privateReply(stale);
-  if (isRetiredLogin(row.twitch_login)) {
-    row.twitch_login = twitchName(row.twitch_login);
-    if (!row.contact && (verb === "take" || verb === "ping"))
-      return privateReply("This Twitch account is retired. Use /requests to review the booking.");
-  }
+  if (requiresRetiredContact(row, verb))
+    return privateReply("This Twitch account is retired. Use /requests to review the booking.");
   const override = row.leader !== null && row.leader !== actor;
-  const title = `**${safeText(row.twitch_login, 55)}** · ${modeTitle(row.game_mode)} · ${resolveTarkovMap(row.map_id)?.name ?? "Unknown map"}`;
+  const title = `**${safeText(twitchName(row.twitch_login), 55)}** · ${modeTitle(row.game_mode)} · ${resolveTarkovMap(row.map_id)?.name ?? "Unknown map"}`;
   if (override && !streamer) return privateReply(`${title} is with <@${row.leader}>.`);
   const control = (name: string) => `activity:${name}:${requestId}:${revision}`;
   if (verb === "take" && !row.contact && !streamer)

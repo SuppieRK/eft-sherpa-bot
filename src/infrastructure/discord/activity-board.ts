@@ -172,10 +172,12 @@ async function page(db: D1Database, board: Board) {
 }
 
 // The lease claim also returns the first page, from the same snapshot as its version.
+const firstPageRows =
+  requestDetails(`SELECT id,map_id,created_at FROM help_requests WHERE game_mode=activity_board_messages.game_mode
+    AND board_visible=1 ORDER BY map_id,created_at,id LIMIT 11`);
 const firstPage = `iif(anchor_id IS NULL,(SELECT json_group_array(json_object('id',id,'map_id',map_id,'created_at',created_at,
   'objective',objective,'twitch_login',twitch_login,'revision',revision,'leader',leader,'contact',contact,'active',active))
-  FROM (${requestDetails(`SELECT id,map_id,created_at FROM help_requests WHERE game_mode=activity_board_messages.game_mode
-    AND board_visible=1 ORDER BY map_id,created_at,id LIMIT 11`)} ORDER BY p.map_id,p.created_at,p.id)),NULL) first_page`;
+  FROM (${firstPageRows} ORDER BY p.map_id,p.created_at,p.id)),NULL) first_page`;
 
 function fitPage(board: Board, results: ActivityRow[]) {
   const reverse = board.direction < 0;

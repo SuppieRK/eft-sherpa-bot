@@ -968,6 +968,34 @@ it("privately explains the four-person limit when the streamer tries to take a f
   ).toBeNull();
 });
 
+it("rejects stale Take and Ping controls after a Twitch-only account retires", async () => {
+  await createRepositoryRequest(new D1MvpRepository(env.DB), 1);
+  await activityInteraction("open");
+  const actor = config.discord.streamerUserId;
+  const take = activityButton(outbound.find((call) => call.method === "POST")?.body, "Take");
+  await env.DB.prepare("UPDATE user_mappings SET twitch_login='retired-0123456789abcdef'").run();
+  const refused = await activityInteraction("retired-take", take, actor);
+  expect(JSON.stringify(await refused.json())).toContain("Twitch account is retired");
+  expect(
+    await env.DB.prepare("SELECT taken_by_discord_user_id FROM help_requests").first(
+      "taken_by_discord_user_id",
+    ),
+  ).toBeNull();
+
+  // An older assignment can still be managed after its account or map leaves the catalog.
+  await env.DB.prepare(
+    "UPDATE help_requests SET taken_by_discord_user_id=?,action_revision=1,map_id='past-map'",
+  )
+    .bind(actor)
+    .run();
+  const manage = await activityInteraction("retired-manage", "activity:manage:1:1", actor);
+  const panel = JSON.stringify(await manage.json());
+  expect(panel).toContain("Retired account");
+  expect(panel).toContain("Unknown map");
+  const ping = await activityInteraction("retired-ping", "activity:ping:1:1:confirm:old", actor);
+  expect(JSON.stringify(await ping.json())).toContain("Twitch account is retired");
+});
+
 it("refuses a volunteer Take for Twitch-only bookings and explains lost assignment races", async ({
   onTestFinished,
 }) => {
