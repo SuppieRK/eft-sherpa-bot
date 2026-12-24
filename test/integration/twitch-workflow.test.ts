@@ -1,4 +1,4 @@
-import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
+import { applyD1Migrations, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createWorker } from "../../src";
@@ -66,6 +66,42 @@ async function eventSubRequest(
 }
 
 afterEach(() => vi.restoreAllMocks());
+
+it("keeps a signed booking and its delivery receipt across the Worker-first upgrade", async () => {
+  const { MIGRATION_DB: db, TEST_MIGRATIONS: migrations } = env as typeof env & {
+    MIGRATION_DB: D1Database;
+    TEST_MIGRATIONS: Parameters<typeof applyD1Migrations>[1];
+  };
+  await applyD1Migrations(db, migrations.slice(0, 19));
+  const api = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(Response.json({ data: [{ message_id: "sent", is_sent: true }] }));
+  const request = await eventSubRequest("!request pve customs pocket watch", "during-upgrade");
+  const deliver = async () => {
+    const context = createExecutionContext();
+    const response = await worker.fetch(request.clone(), { ...testEnvironment, DB: db }, context);
+    await waitOnExecutionContext(context);
+    expect(response.status).toBe(204);
+  };
+  await deliver();
+  const bookings = () =>
+    db
+      .prepare(
+        "SELECT id,source_delivery_id,twitch_user_id,objective,state,created_at FROM help_requests",
+      )
+      .raw();
+  const saved = await bookings();
+  expect(saved).toHaveLength(1);
+  await applyD1Migrations(db, migrations.slice(19, 20));
+  await deliver();
+  expect(await bookings()).toEqual(saved);
+  expect(
+    await db
+      .prepare("SELECT open_count,available_count FROM activity_board_messages WHERE game_mode=2")
+      .raw(),
+  ).toEqual([[1, 1]]);
+  expect(api).toHaveBeenCalledTimes(1);
+});
 
 async function seedLegacyWaitingRequest(input: {
   deliveryId: string;
