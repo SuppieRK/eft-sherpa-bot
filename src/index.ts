@@ -3,9 +3,9 @@ import {
   communityConfigFromEnvironment,
   validateCommunityConfig,
 } from "./config/community";
-import { formatModeMap, parseGameMode } from "./domain/game-mode";
+import { parseGameMode } from "./domain/game-mode";
 import { resolveTarkovMap } from "./domain/maps/catalog";
-import { DiscordIdentityConflictError, isTwitchIdentityConflict } from "./domain/sherpa-repository";
+import { isTwitchIdentityConflict } from "./domain/sherpa-repository";
 import { twitchName } from "./domain/user-identity";
 import { recordActivity, sweepActivity } from "./infrastructure/cloudflare/activity";
 import {
@@ -15,7 +15,6 @@ import {
 import { logDiagnostic } from "./infrastructure/cloudflare/diagnostics";
 import type { CloudflareEnvironment } from "./infrastructure/cloudflare/environment";
 import { requireEnvironmentValue } from "./infrastructure/cloudflare/environment";
-import { retireRaidBoard } from "./infrastructure/cloudflare/retire-raid-board";
 import {
   observeWorkerRequest,
   type TrackedExecutionContext,
@@ -79,10 +78,7 @@ import {
   parseTwitchChatMessageEvent,
   verifyTwitchEventSubRequest,
 } from "./infrastructure/twitch/eventsub";
-import {
-  type PreparedTwitchCommand,
-  prepareTwitchPublicCommand,
-} from "./infrastructure/twitch/public-commands";
+import { isTwitchQueueCommand } from "./infrastructure/twitch/public-commands";
 import {
   resolveReusedLogin,
   sendTwitchChatMessage,
@@ -463,33 +459,21 @@ async function handleDiscordRequestModal(
     }
     return new Response("Unsupported modal", { status: 400 });
   }
-  const profile = await verifiedProfile(dependencies.environment.DB, interaction.discordUserId);
-  if (!profile) return discordEphemeralMessage("Connect Twitch with /request before booking.");
-  const validation = validateDiscordRequestModal(
-    interaction.values,
-    gameMode,
-    profile.twitch_login,
-  );
+  const validation = validateDiscordRequestModal(interaction.values, gameMode);
   if (!validation.valid) {
     return discordEphemeralMessage(buildDiscordRequestValidationReply(validation));
   }
   const created = await repository.createRequest({
-    sourcePlatform: "discord",
-    verifiedTwitchId: profile.twitch_user_id,
     sourceDeliveryId: interaction.interactionId,
     discordUserId: interaction.discordUserId,
     ...(interaction.discordDisplayName === undefined
       ? {}
       : { discordDisplayName: interaction.discordDisplayName }),
-    twitchLogin: validation.value.twitchLogin,
-    gameMode: validation.value.gameMode,
-    inGameName: validation.value.inGameName,
-    mapId: validation.value.mapId,
-    objective: validation.value.objective,
-    ...(validation.value.notes === undefined ? {} : { notes: validation.value.notes }),
+    ...validation.value,
     observedAt: changedAt,
   });
-  if (created.queueChanged || created.outcome === "already_active") {
+  if (!created) return discordEphemeralMessage("Connect Twitch with /request before booking.");
+  if (created.outcome !== "duplicate_delivery") {
     context.waitUntilTask("discord.activity", (background) =>
       publishActivity(background, communityConfig),
     );
@@ -551,70 +535,12 @@ async function handleDiscordInteraction(
     repository: new D1MvpRepository(environment.DB),
   };
   if (interaction.type === "application_command") {
-    return handleDiscordApplicationCommand(interaction, dependencies).catch(
-      discordIdentityErrorResponse,
-    );
+    return handleDiscordApplicationCommand(interaction, dependencies);
   }
   if (interaction.type === "message_component") {
     return handleDiscordMessageComponent(interaction, dependencies);
   }
-  return handleDiscordModalSubmit(interaction, dependencies).catch(discordIdentityErrorResponse);
-}
-
-function discordIdentityErrorResponse(error: unknown): Response {
-  if (error instanceof DiscordIdentityConflictError) return discordEphemeralMessage(error.message);
-  throw error;
-}
-
-async function buildTwitchPublicReply(
-  command: PreparedTwitchCommand,
-  twitchUserId: string,
-  twitchLogin: string,
-  deliveryId: string,
-  observedAt: Date,
-  repository: D1MvpRepository,
-): Promise<{ replyText: string; activityChanged: boolean }> {
-  if (command.name === "request") {
-    const result = await repository.createRequest({
-      sourcePlatform: "twitch",
-      sourceDeliveryId: deliveryId,
-      twitchUserId,
-      twitchLogin,
-      gameMode: command.gameMode,
-      mapId: command.map.id,
-      objective: command.goal,
-      observedAt,
-    });
-    const raidName = formatModeMap(command.gameMode, command.map.name);
-    if (result.outcome === "already_active" && result.unverifiedDiscordBooking)
-      return {
-        replyText:
-          "No new request was created. Use /link-twitch on the original Discord account. If you already linked another account, ask the streamer for help.",
-        activityChanged: false,
-      };
-    return {
-      replyText:
-        (result.outcome === "already_active"
-          ? `You already have an open request for ${raidName}. No new request was created. Your original goal is unchanged. Use !queue to check it.`
-          : `Your request is open for ${raidName}. Use !queue to check it.`) +
-        (result.request.needsDiscordLink
-          ? " Use /link-twitch in Discord so sherpas can reach you."
-          : ""),
-      activityChanged: result.queueChanged,
-    };
-  }
-  await repository.observeTwitchIdentity({
-    twitchUserId,
-    twitchLogin,
-    observedAt,
-  });
-  return {
-    replyText: renderQueueFacts(
-      await repository.getQueueFacts({ platform: "twitch", userId: twitchUserId }),
-      "twitch",
-    ),
-    activityChanged: false,
-  };
+  return handleDiscordModalSubmit(interaction, dependencies);
 }
 
 type VerifiedEventSubHeaders = Extract<
@@ -667,31 +593,6 @@ function acceptedTwitchChatEvent(
     return new Response("Unexpected broadcaster", { status: 403 });
   }
   return event;
-}
-
-async function deliverBestEffortTwitchGuidance(input: {
-  environment: CloudflareEnvironment;
-  communityConfig: CommunityConfig;
-  message: string;
-  replyToMessageId: string;
-}): Promise<void> {
-  try {
-    await sendTwitchChatMessage(
-      input.environment,
-      {
-        clientId: input.communityConfig.twitch.clientId,
-        botUserId: input.communityConfig.twitch.botUserId,
-      },
-      {
-        broadcasterId: input.communityConfig.twitch.broadcasterUserId,
-        message: input.message,
-        replyParentMessageId: input.replyToMessageId,
-      },
-    );
-  } catch (error) {
-    const errorCode = error instanceof TwitchApiError ? error.code : "unexpected_error";
-    logDiagnostic("error", "twitch_guidance_failed", { errorCode });
-  }
 }
 
 async function deliverTwitchReply(input: {
@@ -772,32 +673,27 @@ async function handleExistingTwitchReceipt(input: {
   return new Response(null, { status: 204 });
 }
 
-async function buildClaimedTwitchCommandResult(input: {
-  command: PreparedTwitchCommand;
+async function buildTwitchQueueReply(input: {
   chatterUserId: string;
   chatterUserLogin: string;
   deliveryId: string;
   observedAt: Date;
   repository: D1MvpRepository;
   claimToken: string;
-}): Promise<{ replyText: string; activityChanged: boolean }> {
+}): Promise<string> {
   try {
-    return await buildTwitchPublicReply(
-      input.command,
-      input.chatterUserId,
-      input.chatterUserLogin,
-      input.deliveryId,
-      input.observedAt,
-      input.repository,
+    await input.repository.observeTwitchIdentity({
+      twitchUserId: input.chatterUserId,
+      twitchLogin: input.chatterUserLogin,
+      observedAt: input.observedAt,
+    });
+    return renderQueueFacts(
+      await input.repository.getQueueFacts({ platform: "twitch", userId: input.chatterUserId }),
+      "twitch",
     );
   } catch (error) {
-    if (isTwitchIdentityConflict(error)) {
-      return {
-        replyText:
-          "I could not verify that Twitch login. Your accounts were kept separate. Ask the streamer to check the conflicting profiles.",
-        activityChanged: false,
-      };
-    }
+    if (isTwitchIdentityConflict(error))
+      return "I could not verify that Twitch login. Your accounts were kept separate. Ask the streamer to check the conflicting profiles.";
     await input.repository.releaseTwitchCommand(input.deliveryId, input.claimToken);
     throw error;
   }
@@ -836,8 +732,7 @@ async function handleTwitchEventSub(
   const event = acceptedEvent;
   if (event.chatterUserId === communityConfig.twitch.botUserId)
     return new Response(null, { status: 204 });
-  const prepared = prepareTwitchPublicCommand(event.text);
-  if (prepared.kind === "ignored") {
+  if (!isTwitchQueueCommand(event.text)) {
     context.waitUntilTask("twitch.activity", async ({ DB }) => {
       await recordActivity(
         DB,
@@ -847,18 +742,6 @@ async function handleTwitchEventSub(
     });
     return new Response(null, { status: 204 });
   }
-  if (prepared.kind === "guidance") {
-    context.waitUntilTask("twitch.invalid_request_guidance", async (backgroundEnvironment) => {
-      await deliverBestEffortTwitchGuidance({
-        environment: backgroundEnvironment,
-        communityConfig,
-        message: prepared.message,
-        replyToMessageId: event.messageId,
-      });
-    });
-    return new Response(null, { status: 204 });
-  }
-  const command = prepared.command;
   const observedAt = new Date(verification.headers.messageTimestamp);
   const resolveLogin = resolveReusedLogin(environment, communityConfig.twitch.clientId);
   let recycledLogin = false;
@@ -869,7 +752,7 @@ async function handleTwitchEventSub(
   });
   const commandClaim = await repository.claimTwitchCommand({
     deliveryId: verification.headers.messageId,
-    eventType: `command:${command.name}`,
+    eventType: "command:queue",
     receivedAt: observedAt,
     claimedAt: new Date(),
   });
@@ -883,8 +766,7 @@ async function handleTwitchEventSub(
       communityConfig,
     });
   }
-  const commandResult = await buildClaimedTwitchCommandResult({
-    command,
+  const replyText = await buildTwitchQueueReply({
     chatterUserId: event.chatterUserId,
     chatterUserLogin: event.chatterUserLogin,
     deliveryId: verification.headers.messageId,
@@ -892,18 +774,14 @@ async function handleTwitchEventSub(
     repository,
     claimToken: commandClaim.claimToken,
   });
-  if (!commandResult.activityChanged)
-    context.waitUntilTask("twitch.activity", ({ DB }) =>
-      recordActivity(DB, 1, new Map([[event.chatterUserId, observedAt.getTime()]])),
-    );
+  context.waitUntilTask("twitch.activity", ({ DB }) =>
+    recordActivity(DB, 1, new Map([[event.chatterUserId, observedAt.getTime()]])),
+  );
   const delivery = await repository.completeTwitchCommand({
     deliveryId: verification.headers.messageId,
     claimToken: commandClaim.claimToken,
-    replyText: commandResult.replyText,
+    replyText,
     ...(replyToMessage ? { replyToMessageId: event.messageId } : {}),
-  });
-  context.waitUntilTask("twitch.receipt_cleanup", async (backgroundEnvironment) => {
-    await new D1MvpRepository(backgroundEnvironment.DB).maintainExpiredReceipts(observedAt);
   });
   context.waitUntilTask("twitch.reply_delivery", async (backgroundEnvironment) => {
     await deliverTwitchReply({
@@ -914,7 +792,7 @@ async function handleTwitchEventSub(
       delivery,
     });
   });
-  if (commandResult.activityChanged || recycledLogin) {
+  if (recycledLogin) {
     context.waitUntilTask("twitch.activity_board", (background) =>
       publishActivity(background, communityConfig),
     );
@@ -935,8 +813,7 @@ function hasDiagnosticsAccess(request: Request, environment: CloudflareEnvironme
   return mismatch === 0;
 }
 
-// DELETE_AFTER_RETIREMENT (#67) — remove the temporary retire route.
-type WorkerRoute = "health" | "twitch" | "discord" | "status" | "retire";
+type WorkerRoute = "health" | "twitch" | "discord" | "status";
 
 function workerRoute(request: Request, url: URL): WorkerRoute | undefined {
   if (request.method === "GET" && url.pathname === "/health") return "health";
@@ -945,9 +822,6 @@ function workerRoute(request: Request, url: URL): WorkerRoute | undefined {
     return "discord";
   }
   if (request.method === "GET" && url.pathname === "/internal/status") return "status";
-  if (request.method === "POST" && url.pathname === "/internal/retire-raid-board") {
-    return "retire";
-  }
   return undefined;
 }
 
@@ -966,6 +840,8 @@ async function handleInternalStatus(
   return Response.json({
     authorization,
     database,
+    commit: environment.DEPLOYMENT_COMMIT,
+    versionId: environment.WORKER_VERSION?.id,
     ...(recovery === undefined ? {} : { recovery }),
   });
 }
@@ -996,9 +872,7 @@ async function handleConfiguredWorkerRequest(input: {
   if (!hasDiagnosticsAccess(input.request, input.environment)) {
     return new Response("Not found", { status: 404 });
   }
-  return input.route === "retire"
-    ? Response.json({ released: await retireRaidBoard(input.environment.DB, Date.now()) })
-    : handleInternalStatus(input.environment, input.communityConfig);
+  return handleInternalStatus(input.environment, input.communityConfig);
 }
 
 async function handleWorkerRequest(input: {
@@ -1046,6 +920,9 @@ export function createWorker(communityConfigOverride?: CommunityConfig) {
       environment: CloudflareEnvironment,
     ) {
       const config = communityConfigOverride ?? communityConfigFromEnvironment(environment);
+      await new D1MvpRepository(environment.DB)
+        .maintainExpiredReceipts(new Date(scheduledTime))
+        .catch(() => logDiagnostic("warn", "receipt_cleanup_failed"));
       await sweepActivity(environment, scheduledTime, config.discord.guildId);
       await publishActivity(environment, config);
     },

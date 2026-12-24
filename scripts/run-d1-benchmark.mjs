@@ -160,7 +160,7 @@ function markdown(report) {
     "|---:|---|---:|---:|---:|",
   );
   for (const result of report.results) {
-    const processedItems = result.id === "twitch.queue.expired-receipts" ? 100 : undefined;
+    const processedItems = result.id === "scheduled.receipts" ? 100 : undefined;
     if (processedItems === undefined) continue;
     lines.push(
       `| ${result.scale.toLocaleString("en-US")} | ${result.label} | ${processedItems} | ${(result.aggregate.rowsRead.median / processedItems).toFixed(2)} | ${(result.aggregate.rowsWritten.median / processedItems).toFixed(2)} |`,
@@ -212,8 +212,7 @@ function markdown(report) {
     "- Discord Users page reads must be scale-independent and write zero rows.",
     "- Discord Users missing-detail completion must use bounded reads and writes.",
     "- Queue operations must perform no request-assignment writes.",
-    "- Invalid Twitch request guidance must perform no D1 work, even when receipt cleanup is due.",
-    "- One due valid-command receipt-cleanup operation must remove exactly 100 expired receipts.",
+    "- One due scheduled receipt-cleanup operation must remove exactly 100 expired receipts.",
     "- Closing one follow-up source must not read unrelated follow-up relationships.",
     "",
   );
@@ -281,10 +280,7 @@ for (const operationId of new Set(combined.results.map((result) => result.id))) 
   let queueRowLimit;
   if (operationId.startsWith("discord.queue.")) {
     queueRowLimit = 200;
-  } else if (
-    operationId.startsWith("twitch.queue.") &&
-    operationId !== "twitch.queue.expired-receipts"
-  ) {
+  } else if (operationId.startsWith("twitch.queue.")) {
     queueRowLimit = 220;
   }
   if (
@@ -339,23 +335,7 @@ for (const operationId of new Set(combined.results.map((result) => result.id))) 
   ) {
     fail(`${operationId} performed request-assignment work`);
   }
-  if (
-    operationId === "twitch.request.invalid" ||
-    operationId === "twitch.request.invalid.expired-receipts"
-  ) {
-    if (
-      operationResults.some(
-        (result) =>
-          result.aggregate.bindingCalls.max !== 0 ||
-          result.aggregate.statements.max !== 0 ||
-          result.aggregate.rowsRead.max !== 0 ||
-          result.aggregate.rowsWritten.max !== 0,
-      )
-    ) {
-      fail(`${operationId} touched D1 for invalid input`);
-    }
-  }
-  if (operationId === "twitch.queue.expired-receipts") {
+  if (operationId === "scheduled.receipts") {
     if (
       operationResults.some(
         (result) =>

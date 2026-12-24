@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   communityConfigFromEnvironment,
-  requireCommunityConfig,
   validateCommunityConfig,
 } from "../../src/config/community";
 import { testCommunityConfig } from "../fixtures/community";
@@ -9,7 +8,6 @@ import { testCommunityConfig } from "../fixtures/community";
 describe("fixed MVP community configuration", () => {
   it("accepts a complete single-community configuration", () => {
     expect(validateCommunityConfig(testCommunityConfig)).toEqual([]);
-    expect(requireCommunityConfig(testCommunityConfig)).toBe(testCommunityConfig);
   });
 
   it("loads a complete deployment environment", () => {

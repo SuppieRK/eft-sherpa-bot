@@ -1,14 +1,15 @@
-import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
+import { applyD1Migrations, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { seedLegacyBooking } from "../fixtures/booking";
 import { createWorker } from "../../src";
 import { TARKOV_MAPS } from "../../src/domain/maps/catalog";
 import { D1Metrics, instrumentD1Database } from "../../src/infrastructure/cloudflare/d1-metrics";
 import { D1MvpRepository } from "../../src/infrastructure/cloudflare/d1-mvp-repository";
 import type { CloudflareEnvironment } from "../../src/infrastructure/cloudflare/environment";
 import { createTwitchEventSubSignature } from "../../src/infrastructure/twitch/eventsub";
-import { beforeBatch } from "../fixtures/before-batch";
 import { testCommunityConfig } from "../fixtures/community";
+import { seedUserMapping } from "../fixtures/user-mapping";
 
 const testEnvironment = env as CloudflareEnvironment;
 const worker = createWorker(testCommunityConfig);
@@ -67,6 +68,55 @@ async function eventSubRequest(
 
 afterEach(() => vi.restoreAllMocks());
 
+it("preserves an existing Twitch booking and a signed queue receipt across the Worker-first upgrade", async () => {
+  const { MIGRATION_DB: db, TEST_MIGRATIONS: migrations } = env as typeof env & {
+    MIGRATION_DB: D1Database;
+    TEST_MIGRATIONS: Parameters<typeof applyD1Migrations>[1];
+  };
+  await applyD1Migrations(db, migrations.slice(0, 19));
+  const api = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(Response.json({ data: [{ message_id: "sent", is_sent: true }] }));
+  await seedLegacyBooking(
+    {
+      sourcePlatform: "twitch",
+      sourceDeliveryId: "prior",
+      twitchUserId: "twitch-viewer",
+      twitchLogin: "viewer",
+      gameMode: "pve",
+      mapId: "customs",
+      objective: "Pocket watch",
+      observedAt: new Date(Date.now() - 10000),
+    },
+    db,
+  );
+  const request = await eventSubRequest("!queue", "during-upgrade");
+  const deliver = async () => {
+    const context = createExecutionContext();
+    const response = await worker.fetch(request.clone(), { ...testEnvironment, DB: db }, context);
+    await waitOnExecutionContext(context);
+    expect(response.status).toBe(204);
+  };
+  await deliver();
+  const bookings = () =>
+    db
+      .prepare(
+        "SELECT id,source_delivery_id,twitch_user_id,objective,state,created_at FROM help_requests",
+      )
+      .raw();
+  const saved = await bookings();
+  expect(saved).toHaveLength(1);
+  await applyD1Migrations(db, migrations.slice(19, 20));
+  await deliver();
+  expect(await bookings()).toEqual(saved);
+  expect(
+    await db
+      .prepare("SELECT open_count,available_count FROM activity_board_messages WHERE game_mode=2")
+      .raw(),
+  ).toEqual([[1, 1]]);
+  expect(api).toHaveBeenCalledTimes(1);
+});
+
 async function seedLegacyWaitingRequest(input: {
   deliveryId: string;
   gameMode: number;
@@ -74,9 +124,8 @@ async function seedLegacyWaitingRequest(input: {
   twitchLogin: string;
   twitchUserId: string;
 }): Promise<number> {
-  const repo = new D1MvpRepository(testEnvironment.DB);
   const observedAt = new Date("2096-08-15T20:00:00.000Z");
-  await repo.upsertUserMapping({
+  await seedUserMapping({
     twitchLogin: input.twitchLogin,
     twitchUserId: input.twitchUserId,
     observedAt,
@@ -105,10 +154,9 @@ async function seedLegacyWaitingRequest(input: {
 
 describe("Twitch private-pilot commands", () => {
   it("delivers a bounded queue reply with every mode and map active", async () => {
-    const repo = new D1MvpRepository(env.DB);
     for (const gameMode of ["pve", "pvp", "pvp-seasonal"] as const) {
       for (const map of TARKOV_MAPS) {
-        await repo.createRequest({
+        await seedLegacyBooking({
           sourcePlatform: "twitch",
           sourceDeliveryId: `${gameMode}-${map.id}`,
           twitchUserId: "twitch-viewer",
@@ -134,130 +182,6 @@ describe("Twitch private-pilot commands", () => {
     expect(sent[0]?.length).toBeLessThanOrEqual(500);
     expect(sent[0]).toContain("Open request:");
     expect(sent[0]).toMatch(/\d+ more/);
-  });
-
-  it.each([
-    ["!request", "use !request [mode] [map] [goal]"],
-    ["!request customs task", "modes: seasonal, pvp, pve"],
-    ["!request pve", "use !request [mode] [map] [goal]"],
-    ["!request pve somewhere task", "i do not know that map"],
-    ["!request seasonal custms task", "try !request pvp-seasonal customs [goal]"],
-    [`!request pve customs ${"x".repeat(151)}`, "150 characters"],
-  ])("answers %s with the expected public guidance", async (command, expectedText) => {
-    const metrics = new D1Metrics();
-    const twitchFetch = vi
-      .spyOn(globalThis, "fetch")
-      .mockImplementation(() =>
-        Promise.resolve(Response.json({ data: [{ message_id: "sent-message", is_sent: true }] })),
-      );
-    const context = createExecutionContext();
-    expect(
-      (
-        await worker.fetch(
-          await eventSubRequest(command, `delivery-${command}`),
-          { ...testEnvironment, DB: instrumentD1Database(env.DB, metrics) },
-          context,
-        )
-      ).status,
-    ).toBe(204);
-    await waitOnExecutionContext(context);
-    expect(metrics.snapshot()).toMatchObject({
-      bindingCalls: 0,
-      statements: 0,
-      rowsRead: 0,
-      rowsWritten: 0,
-    });
-    const request = twitchFetch.mock.calls[0]?.[1] as RequestInit | undefined;
-    expect(requestBody(request?.body).toLowerCase()).toContain(expectedText);
-    await expect(
-      env.DB.prepare(`SELECT count(*) AS count FROM user_mappings`).first(),
-    ).resolves.toEqual({ count: 0 });
-    await expect(
-      env.DB.prepare(`SELECT count(*) AS count FROM event_receipts`).first(),
-    ).resolves.toEqual({ count: 0 });
-  });
-
-  it("does not run receipt maintenance for invalid request guidance", async () => {
-    const metrics = new D1Metrics();
-    const twitchFetch = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValue(Response.json({ data: [{ message_id: "sent-message", is_sent: true }] }));
-    await env.DB.prepare(
-      `INSERT INTO event_receipts (platform, delivery_id, event_type, received_at)
-       VALUES (1, 'expired-invalid-guidance', 'command:request', 0)`,
-    ).run();
-    const context = createExecutionContext();
-
-    await worker.fetch(
-      await eventSubRequest("!request pve", "invalid-with-expired-receipt"),
-      { ...testEnvironment, DB: instrumentD1Database(env.DB, metrics) },
-      context,
-    );
-    await waitOnExecutionContext(context);
-
-    expect(metrics.snapshot()).toMatchObject({
-      bindingCalls: 0,
-      statements: 0,
-      rowsRead: 0,
-      rowsWritten: 0,
-    });
-    expect(twitchFetch).toHaveBeenCalledTimes(1);
-    await expect(
-      env.DB.prepare(
-        `SELECT delivery_id AS deliveryId FROM event_receipts ORDER BY delivery_id`,
-      ).all(),
-    ).resolves.toMatchObject({ results: [{ deliveryId: "expired-invalid-guidance" }] });
-  });
-
-  it.each([
-    ["a Twitch API error", () => Promise.resolve(new Response("Unavailable", { status: 503 }))],
-    ["an unexpected transport error", () => Promise.reject(new Error("Network unavailable"))],
-  ])("keeps invalid request guidance best-effort after %s", async (_scenario, reply) => {
-    const twitchFetch = vi.spyOn(globalThis, "fetch").mockImplementation(reply);
-    const diagnostic = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const context = createExecutionContext();
-
-    expect(
-      (
-        await worker.fetch(
-          await eventSubRequest("!request pve", `invalid-guidance-${_scenario}`),
-          testEnvironment,
-          context,
-        )
-      ).status,
-    ).toBe(204);
-    await expect(waitOnExecutionContext(context)).resolves.toBeUndefined();
-
-    expect(twitchFetch).toHaveBeenCalledTimes(1);
-    expect(diagnostic).toHaveBeenCalledWith(expect.stringContaining("twitch_guidance_failed"));
-    await expect(
-      env.DB.prepare(`SELECT count(*) AS count FROM user_mappings`).first(),
-    ).resolves.toEqual({ count: 0 });
-    await expect(
-      env.DB.prepare(`SELECT count(*) AS count FROM event_receipts`).first(),
-    ).resolves.toEqual({ count: 0 });
-  });
-
-  it.each([
-    ["  !REQUEST PvP Seasonal big red Saving the Mole  ", 0, "Saving the Mole"],
-    ["!request pvp-seasonal customs", 0, "General raid help"],
-    ["!request seasonal customs Keep Case", 0, "Keep Case"],
-    ["!request pvp customs PvP goal", 1, "PvP goal"],
-  ] as const)("stores prepared mode, map, and goal for %s", async (text, gameMode, objective) => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      Response.json({ data: [{ message_id: "prepared-message", is_sent: true }] }),
-    );
-    const context = createExecutionContext();
-    const response = await worker.fetch(await eventSubRequest(text), testEnvironment, context);
-    await waitOnExecutionContext(context);
-    expect(response.status).toBe(204);
-    expect(
-      await env.DB.prepare(
-        `SELECT request.game_mode AS gameMode, request.map_id AS mapId, request.objective,
-              request.state
-       FROM help_requests AS request`,
-      ).first(),
-    ).toEqual({ gameMode, mapId: "customs", objective, state: 1 });
   });
 
   it.each(["hello", "!queue", "!request pve woods help"])(
@@ -287,6 +211,15 @@ describe("Twitch private-pilot commands", () => {
           expiry_processed: null,
         },
       ]);
+      if (text.startsWith("!request")) {
+        expect(globalThis.fetch).not.toHaveBeenCalled();
+        expect(await env.DB.prepare("SELECT count(*) FROM event_receipts").first("count(*)")).toBe(
+          0,
+        );
+        expect(await env.DB.prepare("SELECT objective FROM help_requests").raw()).toEqual([
+          ["Legacy task"],
+        ]);
+      }
       const delayed = createExecutionContext();
       await worker.fetch(older, testEnvironment, delayed);
       await waitOnExecutionContext(delayed);
@@ -299,7 +232,15 @@ describe("Twitch private-pilot commands", () => {
     },
   );
 
-  it.each(["ordinary chat", "!queue customs", "!position", "!stats"])(
+  it.each([
+    "!request",
+    "!request pve customs help",
+    "  !REQUEST seasonal woods  ",
+    "ordinary chat",
+    "!queue customs",
+    "!position",
+    "!stats",
+  ])(
     "discards %s from a non-requester with one guarded observation and no writes",
     async (text) => {
       const calls = vi
@@ -326,43 +267,9 @@ describe("Twitch private-pilot commands", () => {
     },
   );
 
-  it("creates a Twitch-native request and keeps one active request per mode and map", async () => {
-    const twitchFetch = vi
-      .spyOn(globalThis, "fetch")
-      .mockImplementation(() =>
-        Promise.resolve(Response.json({ data: [{ message_id: "sent-message", is_sent: true }] })),
-      );
-    for (const [deliveryId, text] of [
-      ["request-one", "!request pve customs pocket watch"],
-      ["request-two", "!request pve customs a different goal"],
-    ] as const) {
-      const context = createExecutionContext();
-      await worker.fetch(await eventSubRequest(text, deliveryId), testEnvironment, context);
-      await waitOnExecutionContext(context);
-    }
-    expect(twitchFetch).toHaveBeenCalledTimes(2);
-    expect(requestBody(twitchFetch.mock.calls[0]?.[1]?.body)).toContain("open for PvE · Customs");
-    expect(requestBody(twitchFetch.mock.calls[0]?.[1]?.body)).toContain("/link-twitch");
-    expect(requestBody(twitchFetch.mock.calls[1]?.[1]?.body)).toContain(
-      "already have an open request for PvE · Customs. No new request was created. Your original goal is unchanged.",
-    );
-    expect(
-      await env.DB.prepare(
-        `SELECT twitch_login AS twitchLogin, in_game_name AS inGameName
-         FROM user_mappings`,
-      ).first(),
-    ).toEqual({ twitchLogin: "viewer", inGameName: null });
-    expect(
-      await env.DB.prepare("SELECT in_game_name FROM help_requests").first("in_game_name"),
-    ).toBe("viewer");
-    expect(
-      await env.DB.prepare(`SELECT count(*) AS count, objective FROM help_requests`).first(),
-    ).toEqual({ count: 1, objective: "pocket watch" });
-  });
-
   it("lets staff replace an old Twitch placeholder once without changing other names", async () => {
     const repo = new D1MvpRepository(env.DB);
-    await repo.createRequest({
+    await seedLegacyBooking({
       sourcePlatform: "twitch",
       sourceDeliveryId: "old",
       twitchUserId: "owner",
@@ -386,32 +293,10 @@ describe("Twitch private-pilot commands", () => {
     ).toBe("stale");
   });
 
-  it("uses the saved EFT name for Twitch bookings", async () => {
-    const repo = new D1MvpRepository(env.DB);
-    await repo.upsertUserMapping({
-      twitchLogin: "viewer",
-      twitchUserId: "twitch-viewer",
-      inGameName: "Real PMC",
-      observedAt: new Date(),
-    });
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ data: [{ is_sent: true }] }));
-    const context = createExecutionContext();
-    await worker.fetch(
-      await eventSubRequest("!request pve customs pocket watch", "eft"),
-      testEnvironment,
-      context,
-    );
-    await waitOnExecutionContext(context);
-    expect(
-      await env.DB.prepare("SELECT in_game_name FROM help_requests").first("in_game_name"),
-    ).toBe("Real PMC");
-  });
-
   it.each([false, true])(
-    "directs Discord duplicates to the original account without promising !queue after relinking (%s)",
+    "keeps unverified Discord bookings out of !queue after relinking (%s)",
     async (relinked) => {
-      const repo = new D1MvpRepository(env.DB);
-      await repo.createRequest({
+      await seedLegacyBooking({
         sourcePlatform: "discord",
         sourceDeliveryId: "original",
         discordUserId: "discord-viewer",
@@ -432,19 +317,12 @@ describe("Twitch private-pilot commands", () => {
         .mockImplementation(() =>
           Promise.resolve(Response.json({ data: [{ message_id: "sent-message", is_sent: true }] })),
         );
-      for (const [id, text] of [
-        ["dup", "!request pve customs"],
-        ["check", "!queue"],
-      ] as const) {
-        const context = createExecutionContext();
-        await worker.fetch(await eventSubRequest(text, id), testEnvironment, context);
-        await waitOnExecutionContext(context);
-      }
+      const context = createExecutionContext();
+      await worker.fetch(await eventSubRequest("!queue"), testEnvironment, context);
+      await waitOnExecutionContext(context);
       const reply = requestBody(calls.mock.calls[0]?.[1]?.body);
-      expect(reply).toContain("/link-twitch");
-      expect(reply).not.toContain("!queue");
-      expect(reply).not.toContain("You already have");
-      expect(requestBody(calls.mock.calls[1]?.[1]?.body)).not.toContain("Customs");
+      expect(reply).toContain("/request in Discord");
+      expect(reply).not.toContain("Customs");
       expect(await env.DB.prepare("SELECT count(*) n FROM help_requests").first("n")).toBe(1);
     },
   );
@@ -455,15 +333,17 @@ describe("Twitch private-pilot commands", () => {
       .mockImplementation(() =>
         Promise.resolve(Response.json({ data: [{ message_id: "sent-message", is_sent: true }] })),
       );
-    for (const [deliveryId, text] of [
-      ["queue-request", "!request pve woods"],
-      ["queue-check", "!queue"],
-    ] as const) {
-      const context = createExecutionContext();
-      await worker.fetch(await eventSubRequest(text, deliveryId), testEnvironment, context);
-      await waitOnExecutionContext(context);
-    }
-    const reply = requestBody(twitchFetch.mock.calls[1]?.[1]?.body);
+    await seedLegacyWaitingRequest({
+      deliveryId: "legacy",
+      gameMode: 2,
+      mapId: "woods",
+      twitchLogin: "viewer",
+      twitchUserId: "twitch-viewer",
+    });
+    const context = createExecutionContext();
+    await worker.fetch(await eventSubRequest("!queue"), testEnvironment, context);
+    await waitOnExecutionContext(context);
+    const reply = requestBody(twitchFetch.mock.calls[0]?.[1]?.body);
     expect(reply).toContain("Woods");
     expect(reply).toContain("Open request:");
     expect(reply).not.toContain("ahead");
@@ -474,18 +354,16 @@ describe("Twitch private-pilot commands", () => {
     const twitchFetch = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValue(Response.json({ data: [{ message_id: "sent-message", is_sent: true }] }));
-    const requestContext = createExecutionContext();
-    await worker.fetch(
-      await eventSubRequest("!request pve customs renamed task", "rename-request", {
-        chatterUserId: "stable-rename-viewer",
-        chatterUserLogin: "old_viewer_name",
-        messageId: "rename-chat-request",
-      }),
-      testEnvironment,
-      requestContext,
-    );
-    await waitOnExecutionContext(requestContext);
-
+    await seedLegacyBooking({
+      sourcePlatform: "twitch",
+      sourceDeliveryId: "prior",
+      twitchUserId: "stable-rename-viewer",
+      twitchLogin: "old_viewer_name",
+      gameMode: "pve",
+      mapId: "customs",
+      objective: "Renamed task",
+      observedAt: new Date(1000),
+    });
     const queueContext = createExecutionContext();
     await worker.fetch(
       await eventSubRequest("!queue", "rename-queue", {
@@ -498,22 +376,7 @@ describe("Twitch private-pilot commands", () => {
     );
     await waitOnExecutionContext(queueContext);
 
-    const duplicateContext = createExecutionContext();
-    await worker.fetch(
-      await eventSubRequest("!request pve customs duplicate", "rename-duplicate", {
-        chatterUserId: "stable-rename-viewer",
-        chatterUserLogin: "new_viewer_name",
-        messageId: "rename-chat-duplicate",
-      }),
-      testEnvironment,
-      duplicateContext,
-    );
-    await waitOnExecutionContext(duplicateContext);
-
-    expect(requestBody(twitchFetch.mock.calls[1]?.[1]?.body)).toContain("Open request:");
-    expect(requestBody(twitchFetch.mock.calls[2]?.[1]?.body)).toContain(
-      "already have an open request for PvE · Customs",
-    );
+    expect(requestBody(twitchFetch.mock.calls[0]?.[1]?.body)).toContain("Open request:");
     await expect(
       env.DB.prepare(
         `SELECT count(*) AS count, min(twitch_login) AS twitchLogin
@@ -522,65 +385,62 @@ describe("Twitch private-pilot commands", () => {
     ).resolves.toEqual({ count: 1, twitchLogin: "new_viewer_name" });
   });
 
-  it.each(["!request pve customs new owner", "!queue"])(
-    "resolves a recycled login by ID without transferring the former profile for %s",
-    async (command) => {
-      const repo = new D1MvpRepository(env.DB);
-      await repo.createRequest({
-        sourcePlatform: "twitch",
-        sourceDeliveryId: "original",
-        twitchUserId: "former",
-        twitchLogin: "viewer",
-        discordUserId: "original-discord",
-        gameMode: "pve",
-        mapId: "customs",
-        objective: "Old goal",
-        inGameName: "Old PMC",
-        observedAt: new Date(1000),
-      });
-      await env.DB.exec("UPDATE user_mappings SET twitch_link_verified_at=1000");
-      await env.DB.exec(
-        "UPDATE activity_board_messages SET version=1,rendered=1,message_id='old' WHERE game_mode=2",
-      );
-      const calls = vi.spyOn(globalThis, "fetch").mockImplementation((url) => {
-        if (typeof url === "string" && url.endsWith("/messages/old"))
-          return Promise.resolve(Response.json({ id: "old" }));
-        if (typeof url === "string" && url.includes("/users?"))
-          return Promise.resolve(
-            Response.json({
-              data: [
-                { id: "former", login: "renamed" },
-                { id: "twitch-viewer", login: "viewer" },
-              ],
-            }),
-          );
-        return Promise.resolve(Response.json({ data: [{ is_sent: true, message_id: "sent" }] }));
-      });
-      const context = createExecutionContext();
-      await worker.fetch(await eventSubRequest(command, "reuse"), testEnvironment, context);
-      await waitOnExecutionContext(context);
-      expect(await repo.findUserMappingByTwitchLogin("renamed")).toMatchObject({
-        twitchUserId: "former",
-        discordUserId: "original-discord",
-        inGameName: "Old PMC",
-        linkVerified: true,
-      });
-      expect(await repo.findUserMappingByTwitchLogin("viewer")).toEqual({
-        twitchLogin: "viewer",
-        twitchUserId: "twitch-viewer",
-        twitchIdentityObserved: true,
-      });
-      expect(
-        calls.mock.calls.find(
-          ([url]) => typeof url === "string" && url.endsWith("/messages/old"),
-        )?.[1]?.body,
-      ).toContain("renamed");
-    },
-  );
+  it("resolves a recycled login by ID without transferring the former profile for !queue", async () => {
+    const repo = new D1MvpRepository(env.DB);
+    await seedLegacyBooking({
+      sourcePlatform: "twitch",
+      sourceDeliveryId: "original",
+      twitchUserId: "former",
+      twitchLogin: "viewer",
+      discordUserId: "original-discord",
+      gameMode: "pve",
+      mapId: "customs",
+      objective: "Old goal",
+      inGameName: "Old PMC",
+      observedAt: new Date(1000),
+    });
+    await env.DB.exec("UPDATE user_mappings SET twitch_link_verified_at=1000");
+    await env.DB.exec(
+      "UPDATE activity_board_messages SET version=1,rendered=1,message_id='old' WHERE game_mode=2",
+    );
+    const calls = vi.spyOn(globalThis, "fetch").mockImplementation((url) => {
+      if (typeof url === "string" && url.endsWith("/messages/old"))
+        return Promise.resolve(Response.json({ id: "old" }));
+      if (typeof url === "string" && url.includes("/users?"))
+        return Promise.resolve(
+          Response.json({
+            data: [
+              { id: "former", login: "renamed" },
+              { id: "twitch-viewer", login: "viewer" },
+            ],
+          }),
+        );
+      return Promise.resolve(Response.json({ data: [{ is_sent: true, message_id: "sent" }] }));
+    });
+    const context = createExecutionContext();
+    await worker.fetch(await eventSubRequest("!queue", "reuse"), testEnvironment, context);
+    await waitOnExecutionContext(context);
+    expect(await repo.findUserMappingByTwitchLogin("renamed")).toMatchObject({
+      twitchUserId: "former",
+      discordUserId: "original-discord",
+      inGameName: "Old PMC",
+      linkVerified: true,
+    });
+    expect(await repo.findUserMappingByTwitchLogin("viewer")).toEqual({
+      twitchLogin: "viewer",
+      twitchUserId: "twitch-viewer",
+      twitchIdentityObserved: true,
+    });
+    expect(
+      calls.mock.calls.find(
+        ([url]) => typeof url === "string" && url.endsWith("/messages/old"),
+      )?.[1]?.body,
+    ).toContain("renamed");
+  });
 
   it("separates a manual profile and its Discord booking before assigning a verified owner's new login", async () => {
     const repo = new D1MvpRepository(env.DB, () => Promise.resolve("renamed"));
-    await repo.createRequest({
+    await seedLegacyBooking({
       sourcePlatform: "discord",
       sourceDeliveryId: "manual",
       twitchLogin: "renamed",
@@ -668,49 +528,9 @@ describe("Twitch private-pilot commands", () => {
     ]);
   });
 
-  it("rolls back a booking when the login changes owners before the batch", async () => {
-    const repo = new D1MvpRepository(env.DB, () => Promise.resolve("retired-abcdef0123456789"));
-    await repo.observeTwitchIdentity({
-      twitchLogin: "viewer",
-      twitchUserId: "former",
-      observedAt: new Date(1000),
-    });
-    const racing = new D1MvpRepository(
-      beforeBatch(() =>
-        repo.observeTwitchIdentity({
-          twitchLogin: "viewer",
-          twitchUserId: "next",
-          observedAt: new Date(3000),
-        }),
-      ),
-    );
-    await expect(
-      racing.createRequest({
-        sourcePlatform: "twitch",
-        sourceDeliveryId: "race",
-        twitchUserId: "former",
-        twitchLogin: "viewer",
-        gameMode: "pve",
-        mapId: "woods",
-        objective: "Delayed",
-        observedAt: new Date(2000),
-      }),
-    ).rejects.toThrow("identity_changed");
-    expect(
-      await env.DB.prepare(
-        "SELECT twitch_user_id FROM user_mappings WHERE twitch_login='viewer'",
-      ).raw(),
-    ).toEqual([["next"]]);
-    expect(
-      await env.DB.prepare(
-        "SELECT sum(open_count),sum(available_count) FROM activity_board_messages",
-      ).raw(),
-    ).toEqual([[0, 0]]);
-  });
-
   it("keeps a retired account's booking separate and unreachable by the recycled Twitch name", async () => {
     const repo = new D1MvpRepository(env.DB);
-    await repo.createRequest({
+    await seedLegacyBooking({
       sourcePlatform: "twitch",
       sourceDeliveryId: "original",
       twitchUserId: "former",
@@ -728,39 +548,28 @@ describe("Twitch private-pilot commands", () => {
       ),
     );
     const context = createExecutionContext();
-    await worker.fetch(
-      await eventSubRequest("!request pve customs new owner", "recycled"),
-      testEnvironment,
-      context,
-    );
+    await worker.fetch(await eventSubRequest("!queue", "recycled"), testEnvironment, context);
     await waitOnExecutionContext(context);
     const counts = () =>
       env.DB.prepare(
         "SELECT open_count,available_count FROM activity_board_messages WHERE game_mode=2",
       ).raw();
-    expect(await counts()).toEqual([[2, 1]]);
+    expect(await counts()).toEqual([[1, 0]]);
     await env.DB.exec(
       "INSERT INTO recent_activity(platform,user_id,last_active_at) VALUES(1,'former',1000) ON CONFLICT(platform,user_id) DO UPDATE SET last_active_at=last_active_at+1000,expiry_processed=NULL",
     );
-    expect(await counts()).toEqual([[2, 1]]);
+    expect(await counts()).toEqual([[1, 0]]);
     expect(
       await env.DB.prepare(
-        "SELECT board_visible,last_active_at>0 FROM open_request_review JOIN recent_activity ON platform=1 AND user_id=twitch_user_id WHERE user_id='former'",
+        "SELECT board_visible,last_active_at>0 FROM help_requests JOIN recent_activity ON platform=1 AND user_id=twitch_user_id WHERE user_id='former'",
       ).raw(),
     ).toEqual([[null, 1]]);
-    await expect(
-      repo.createRequest({
-        sourcePlatform: "twitch",
-        sourceDeliveryId: "delayed",
-        twitchUserId: "former",
-        twitchLogin: "viewer",
-        gameMode: "pve",
-        mapId: "woods",
-        objective: "Delayed",
-        observedAt: new Date(1000),
-      }),
-    ).rejects.toMatchObject({ name: "StableTwitchIdentityConflictError" });
-    expect(await counts()).toEqual([[2, 1]]);
+    await repo.observeTwitchIdentity({
+      twitchUserId: "former",
+      twitchLogin: "viewer",
+      observedAt: new Date(1000),
+    });
+    expect(await counts()).toEqual([[1, 0]]);
     const directory = await repo.getUserDirectoryPage({ direction: "first" });
     const former = directory.entries.find((entry) => entry.twitchUserId === "former");
     expect(await repo.findUserMappingByTwitchLogin(former?.twitchLogin ?? "")).toEqual(former);
@@ -791,76 +600,6 @@ describe("Twitch private-pilot commands", () => {
     ).resolves.toEqual({ twitchUserId: "old-twitch-id" });
   });
 
-  it("keeps a legacy waiting request open on duplicate delivery", async () => {
-    const requestId = await seedLegacyWaitingRequest({
-      deliveryId: "recover-waiting",
-      twitchUserId: "twitch-viewer",
-      twitchLogin: "viewer",
-      gameMode: 2,
-      mapId: "customs",
-    });
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      Response.json({ data: [{ message_id: "sent-message", is_sent: true }] }),
-    );
-    const context = createExecutionContext();
-    await worker.fetch(
-      await eventSubRequest("!request pve customs pocket watch", "recover-waiting"),
-      testEnvironment,
-      context,
-    );
-    await waitOnExecutionContext(context);
-
-    await expect(
-      env.DB.prepare(`SELECT state FROM help_requests WHERE id = ?`).bind(requestId).first(),
-    ).resolves.toEqual({ state: 0 });
-    await expect(
-      env.DB.prepare(`SELECT count(*) AS count FROM raid_group_members`).first(),
-    ).resolves.toEqual({ count: 0 });
-  });
-
-  it("does not materialize unrelated waiting work for an already planned duplicate", async () => {
-    const repo = new D1MvpRepository(testEnvironment.DB);
-    const planned = await repo.createRequest({
-      sourcePlatform: "twitch",
-      sourceDeliveryId: "duplicate-planned",
-      twitchUserId: "twitch-viewer",
-      twitchLogin: "viewer",
-      gameMode: "pve",
-      inGameName: "viewer",
-      mapId: "customs",
-      objective: "Pocket watch",
-      observedAt: new Date("2096-08-15T20:00:00.000Z"),
-    });
-    const unrelatedRequestId = await seedLegacyWaitingRequest({
-      deliveryId: "unrelated-waiting",
-      twitchUserId: "other-twitch-viewer",
-      twitchLogin: "other_viewer",
-      gameMode: 1,
-      mapId: "woods",
-    });
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      Response.json({ data: [{ message_id: "sent-message", is_sent: true }] }),
-    );
-    const context = createExecutionContext();
-    await worker.fetch(
-      await eventSubRequest("!request pve customs pocket watch", "duplicate-planned"),
-      testEnvironment,
-      context,
-    );
-    await waitOnExecutionContext(context);
-
-    await expect(
-      env.DB.prepare(`SELECT state FROM help_requests WHERE id = ?`)
-        .bind(planned.request.id)
-        .first(),
-    ).resolves.toEqual({ state: 1 });
-    await expect(
-      env.DB.prepare(`SELECT state FROM help_requests WHERE id = ?`)
-        .bind(unrelatedRequestId)
-        .first(),
-    ).resolves.toEqual({ state: 0 });
-  });
-
   it("ignores the removed position command", async () => {
     const twitchFetch = vi.spyOn(globalThis, "fetch");
     const context = createExecutionContext();
@@ -875,6 +614,33 @@ describe("Twitch private-pilot commands", () => {
     ).toBe(204);
     await waitOnExecutionContext(context);
     expect(twitchFetch).not.toHaveBeenCalled();
+  });
+
+  it("releases a failed queue claim so the same signed delivery can retry", async () => {
+    const calls = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(Response.json({ data: [{ message_id: "sent-message", is_sent: true }] }));
+    const request = await eventSubRequest("!queue", "retry-queue");
+    const deliver = async () => {
+      const context = createExecutionContext();
+      try {
+        return await worker.fetch(request.clone(), testEnvironment, context);
+      } finally {
+        await waitOnExecutionContext(context);
+      }
+    };
+    await env.DB.prepare(
+      "CREATE TRIGGER reject_viewer BEFORE INSERT ON user_mappings BEGIN SELECT RAISE(ABORT,'storage unavailable'); END",
+    ).run();
+    try {
+      await expect(deliver()).rejects.toThrow("storage unavailable");
+      expect(await env.DB.prepare("SELECT count(*) FROM event_receipts").first("count(*)")).toBe(0);
+      expect(calls).not.toHaveBeenCalled();
+    } finally {
+      await env.DB.exec("DROP TRIGGER reject_viewer");
+    }
+    expect((await deliver()).status).toBe(204);
+    expect(calls).toHaveBeenCalledTimes(1);
   });
 
   it("answers !queue once when EventSub repeats a delivery", async () => {
@@ -907,31 +673,11 @@ describe("Twitch private-pilot commands", () => {
     ).toEqual({ twitchLogin: "viewer", twitchUserId: "twitch-viewer" });
   });
 
-  it("handles overlapping copies of one request delivery once", async () => {
-    await env.DB.prepare(
-      "UPDATE activity_board_messages SET message_id='pve-activity',version=1,rendered=1 WHERE game_mode=2",
-    ).run();
-    await env.DB.prepare(
-      `INSERT INTO community_state
-         (community_id, staff_board_message_id, created_at, updated_at)
-       VALUES ('butcoffee', 'canonical-board', ?, ?)`,
-    )
-      .bind(Date.now(), Date.now())
-      .run();
-    const outbound: string[] = [];
-    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      outbound.push(url);
-      return Promise.resolve(
-        url.includes("discord.test")
-          ? Response.json({ id: "canonical-board" })
-          : Response.json({ data: [{ message_id: "sent-message", is_sent: true }] }),
-      );
-    });
-    const request = await eventSubRequest(
-      "!request pve customs pocket watch",
-      "overlapping-request",
-    );
+  it("answers ten concurrent copies of one queue delivery once", async () => {
+    const calls = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(Response.json({ data: [{ message_id: "sent-message", is_sent: true }] }));
+    const request = await eventSubRequest("!queue", "overlap");
     const contexts = Array.from({ length: 10 }, () => createExecutionContext());
 
     const responses = await Promise.all(
@@ -940,82 +686,11 @@ describe("Twitch private-pilot commands", () => {
     await Promise.all(contexts.map((context) => waitOnExecutionContext(context)));
 
     expect(responses.map(({ status }) => status)).toEqual(Array.from({ length: 10 }, () => 204));
-    expect(outbound.filter((url) => url.includes("api.twitch.tv"))).toHaveLength(1);
-    expect(outbound.filter((url) => url.includes("discord.test"))).toHaveLength(1);
-    expect(outbound.filter((url) => url.endsWith("/pve-activity"))).toHaveLength(1);
-    expect(outbound.filter((url) => url.endsWith("/canonical-board"))).toHaveLength(0);
-    await expect(
-      env.DB.prepare(`SELECT count(*) AS count FROM help_requests`).first(),
-    ).resolves.toEqual({ count: 1 });
-    await expect(
-      env.DB.prepare(`SELECT count(*) AS count FROM raid_group_members`).first(),
-    ).resolves.toEqual({ count: 0 });
+    expect(calls).toHaveBeenCalledTimes(1);
+    expect(await env.DB.prepare("SELECT count(*) FROM help_requests").first("count(*)")).toBe(0);
     await expect(
       env.DB.prepare(`SELECT reply_attempts AS attempts FROM event_receipts`).first(),
     ).resolves.toEqual({ attempts: 1 });
-  });
-
-  it.each([
-    { mapId: "customs", requesterCount: 12 },
-    { mapId: "icebreaker", requesterCount: 6 },
-  ])(
-    "saves $requesterCount concurrent $mapId requests without grouping",
-    async ({ mapId, requesterCount }) => {
-      vi.spyOn(globalThis, "fetch").mockResolvedValue(
-        Response.json({ data: [{ message_id: "sent-message", is_sent: true }] }),
-      );
-      const contexts = Array.from({ length: requesterCount }, () => createExecutionContext());
-      const requests = await Promise.all(
-        contexts.map((_, index) =>
-          eventSubRequest(`!request pve ${mapId} task`, `concurrent-${index}`, {
-            chatterUserId: `twitch-viewer-${index}`,
-            chatterUserLogin: `viewer${index}`,
-            messageId: `chat-message-${index}`,
-          }),
-        ),
-      );
-
-      await Promise.all(
-        requests.map((request, index) =>
-          worker.fetch(request, testEnvironment, contexts[index] as ExecutionContext),
-        ),
-      );
-      await Promise.all(contexts.map((context) => waitOnExecutionContext(context)));
-
-      await expect(
-        env.DB.prepare(`SELECT count(*) AS count FROM help_requests`).first(),
-      ).resolves.toEqual({ count: requesterCount });
-      await expect(
-        env.DB.prepare(`SELECT count(*) AS count FROM raid_group_members WHERE state = 0`).first(),
-      ).resolves.toEqual({ count: 0 });
-    },
-  );
-
-  it("keeps one active request for concurrent commands from one identity", async () => {
-    const twitchFetch = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValue(Response.json({ data: [{ message_id: "sent-message", is_sent: true }] }));
-    const contexts = Array.from({ length: 6 }, () => createExecutionContext());
-    const requests = await Promise.all(
-      contexts.map((_, index) =>
-        eventSubRequest("!request pve customs task", `same-viewer-${index}`),
-      ),
-    );
-
-    await Promise.all(
-      requests.map((request, index) =>
-        worker.fetch(request, testEnvironment, contexts[index] as ExecutionContext),
-      ),
-    );
-    await Promise.all(contexts.map((context) => waitOnExecutionContext(context)));
-
-    await expect(
-      env.DB.prepare(`SELECT count(*) AS count FROM help_requests`).first(),
-    ).resolves.toEqual({ count: 1 });
-    await expect(
-      env.DB.prepare(`SELECT count(*) AS count FROM raid_group_members WHERE state = 0`).first(),
-    ).resolves.toEqual({ count: 0 });
-    expect(twitchFetch).toHaveBeenCalledTimes(6);
   });
 
   it("claims one retry after an overlapping Twitch reply failure", async () => {
@@ -1120,8 +795,6 @@ describe("Twitch private-pilot commands", () => {
     ).toBe(204);
     await waitOnExecutionContext(context);
     expect(twitchFetch).toHaveBeenCalledTimes(1);
-    expect(requestBody(twitchFetch.mock.calls[0]?.[1]?.body)).toContain(
-      "Use !request [mode] [map] [goal]",
-    );
+    expect(requestBody(twitchFetch.mock.calls[0]?.[1]?.body)).toContain("Use /request in Discord");
   });
 });

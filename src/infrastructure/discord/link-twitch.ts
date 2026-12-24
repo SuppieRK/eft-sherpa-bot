@@ -1,7 +1,7 @@
 import type { CommunityConfig } from "../../config/community";
 import { isTwitchIdentityConflict } from "../../domain/sherpa-repository";
 import { normalizeTwitchLogin } from "../../domain/user-identity";
-import { D1IdentityTransitions } from "../cloudflare/d1-identity-transitions";
+import { D1IdentityTransitions, verifiedMapping } from "../cloudflare/d1-identity-transitions";
 import type { CloudflareEnvironment } from "../cloudflare/environment";
 import { resolveReusedLogin } from "../twitch/twitch-api";
 import { discordReceipt } from "./mutation-lifecycle";
@@ -18,10 +18,10 @@ async function digest(value: string) {
 
 export function verifiedProfile(db: D1Database, actor: string) {
   return db
-    .prepare(`SELECT twitch_login,twitch_user_id,in_game_name FROM user_mappings
-    WHERE discord_user_id=? AND twitch_link_verified_at IS NOT NULL AND twitch_user_id IS NOT NULL AND twitch_login NOT GLOB 'retired-*'`)
+    .prepare(`SELECT twitch_login,in_game_name FROM user_mappings
+    WHERE discord_user_id=? AND ${verifiedMapping}`)
     .bind(actor)
-    .first<{ twitch_login: string; twitch_user_id: string; in_game_name: string | null }>();
+    .first<{ twitch_login: string; in_game_name: string | null }>();
 }
 
 export async function beginLink(env: CloudflareEnvironment, actor: string, interactionId: string) {
@@ -113,12 +113,11 @@ async function linkProfile(
   const mapping = await new D1IdentityTransitions(
     db,
     resolveReusedLogin(env, clientId),
-  ).prepareRequestMapping({
+  ).prepareVerifiedLink({
     discordUserId: actor,
     twitchUserId: profile.id,
     twitchLogin: login,
     timestamp: observed,
-    twitchObservationTimestamp: observed,
   });
   await db.batch([
     db
@@ -131,7 +130,7 @@ async function linkProfile(
             WHERE (discord_user_id=?1 OR twitch_user_id=?2) AND twitch_link_verified_at IS NOT NULL
               AND (discord_user_id IS NOT ?1 OR twitch_user_id IS NOT ?2)) THEN 'true' ELSE 'identity conflict' END)`)
       .bind(actor, profile.id),
-    ...mapping.statements,
+    ...mapping,
     db
       .prepare(
         "UPDATE user_mappings SET twitch_link_verified_at=? WHERE discord_user_id=? AND twitch_user_id=?",
@@ -180,7 +179,7 @@ function verificationFailure(error: unknown) {
     );
   if (error instanceof Error && error.message.includes("assignment conflict"))
     return outcome(
-      "Both accounts have reserved or assigned requests. Ask the streamer to resolve them before linking.",
+      "Both accounts have assigned requests. Ask the streamer to release one before linking.",
       409,
     );
   if (error instanceof Error && error.message.includes("malformed JSON"))

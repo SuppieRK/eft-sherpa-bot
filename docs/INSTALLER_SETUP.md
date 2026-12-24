@@ -151,20 +151,17 @@ The legacy word `SPIKE` remains in one secret name. It does not enable a spike c
 
 Use [Streamer setup](STREAMER_SETUP.md) to run the configuration check and deployment. Then use [Upstream and deployment verification](UPSTREAM_RELEASE.md) for the smoke test.
 
-## Upgrade to migrations 0017 through 0019
+## Upgrade to request-only storage
 
-**Warning** Workers before migration 0017 delete old activity times. A Worker rollback alone cannot restore these times or undo the database changes. Pause requests and scheduled work before a database restore. A restore can discard later changes.
+**Warning** Migration 0020 deletes group history. An older Worker cannot use the new database. Do not apply all migrations before you deploy the new Worker.
 
-1. Save a D1 Time Travel bookmark. Record the number of open requests, raids and accounts.
-2. Apply the pending migrations in order before you deploy the new Worker. Migration 0017 counts every open request by mode. It stops if the totals do not match. Migration 0018 replaces the page index, adds an index for raids without a leader and adds a view for all open requests. Migration 0019 indexes login history and updates activity times on assigned rows. It excludes retired accounts without a Discord contact from the ready count. It keeps the limit of one open request per login, mode and map. If a migration fails, stop the deployment and check the migration history.
-3. Check that the request, raid and account counts did not change. Check that the sum of `activity_board_messages.open_count` equals the number of requests in state 0 or 1. Run `PRAGMA foreign_key_check`. It must return no rows.
-4. Deploy the same revision and register the Discord commands again. Check `/activity` and `/requests` in the staff channel. No new setting is necessary. A previous activity time can be unavailable if the old Worker deleted it.
+Use **Deploy production** for new installations and upgrades. You can skip the previous release. No new secret, variable or manual SQL is necessary. Use one Worker per database. Stop other deployments and database writers before you start.
 
-## Release old group bookings
-
-**Warning** Save a D1 recovery bookmark and the deployed revision first. Do not return to a Worker that creates groups after the release.
-
-The normal workflow runs **Release old raid memberships** after Worker readiness. No new migration, setting or secret is necessary. For a manual deployment, run `node scripts/deployment/retire-raid-board.mjs` with the same `WORKER_BASE_URL` and `SPIKE_DIAGNOSTICS_TOKEN` after the new Worker is ready. Register commands again. Check that the open request count, individual assignments and helped totals match the values before deployment. Check all three activity messages after the next sweep. See [Recovery](RECOVERY.md) if the step fails.
+1. Record the current Worker version. Check the open request count, individual assignments and helped totals.
+2. Check **Record D1 recovery bookmark**. The workflow saves the bookmark and selected commit. It applies pending migrations through 0019.
+3. Check **Wait for Worker readiness**. The workflow checks the selected commit and confirms that the same Worker version serves all traffic.
+4. Check **Apply request-only migrations**. Migration 0020 releases old memberships, removes group storage and checks the requests, identities, assignments, helped credit, foreign keys and mode totals. The normal workflow registers the Discord commands again.
+5. Check the deployment evidence. Compare the counts and assignments with step 1. Check all three activity messages after the next sweep. See [Recovery](RECOVERY.md) if a step fails.
 
 ## Account links and staff activity
 
@@ -177,7 +174,7 @@ The technical installer must complete these steps before the first deployment wi
 3. In Twitch Developer Console, open **Applications** and **Manage**. Add the origin followed by `/oauth/twitch` to the redirect URLs. Keep the existing URLs. Save the change.
 4. Give the bot **View Channel** and **Read Message History** where activity should count. For voice channel chat, the bot also needs **Connect**. Keep the staff channel private. Tell members which channels count for activity. The Worker needs no Gateway connection or Message Content intent.
 5. Check the two client secrets in the production environment. Keep Worker invocation logs off to exclude callback URLs. The bot uses each grant once. It stores the verified IDs and discards the access tokens.
-6. Record a D1 Time Travel bookmark and the open request and raid counts. Apply the numbered migrations in order. Check that the counts stay the same. Existing manual links need verification before Discord booking. Migration 0014 checks the latest 1,000 bookings for initial activity.
+6. Record a D1 Time Travel bookmark and the open request and raid counts. Use the deployment order above. Check that the counts stay the same. Existing manual links need verification before Discord booking. Migration 0014 checks the latest 1,000 bookings for initial activity.
 
 Migration 0015 keeps all bookings and reservations. It restores eligible requests for viewers with activity in the last 45 minutes. It reuses existing staff messages in time order. After the next update, run `/activity` and check for PvE, PvP Seasonal and PvP in that order. Replace saved links. A Worker rollback alone keeps the new database rules and message assignments.
 

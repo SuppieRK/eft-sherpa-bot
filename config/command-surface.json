@@ -1,6 +1,23 @@
 {
   "public": [
     {
+      "name": "queue",
+      "description": "See your open requests and assigned sherpa.",
+      "type": 1
+    }
+  ],
+  "discordViewer": [
+    {
+      "name": "link-twitch",
+      "description": "Verify and connect your Twitch account.",
+      "type": 1
+    },
+    {
+      "name": "cancel",
+      "description": "Withdraw one of your open help requests.",
+      "type": 1
+    },
+    {
       "name": "request",
       "description": "Ask for help with an Escape from Tarkov raid.",
       "type": 1,
@@ -26,23 +43,6 @@
           ]
         }
       ]
-    },
-    {
-      "name": "queue",
-      "description": "See your open requests and assigned sherpa.",
-      "type": 1
-    }
-  ],
-  "discordViewer": [
-    {
-      "name": "link-twitch",
-      "description": "Verify and connect your Twitch account.",
-      "type": 1
-    },
-    {
-      "name": "cancel",
-      "description": "Withdraw one of your open help requests.",
-      "type": 1
     }
   ],
   "discordStaff": [

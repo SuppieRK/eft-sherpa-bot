@@ -8,6 +8,7 @@ import {
   modeTitle,
   openRequests,
   requestDetails,
+  requestRows,
   requestHeader,
   safeText,
 } from "./activity-board";
@@ -15,7 +16,6 @@ import type {
   DiscordApplicationCommandInteraction,
   DiscordMessageComponentInteraction,
 } from "./interactions";
-import { executeDiscordMutation } from "./mutation-lifecycle";
 
 function reply(
   update: boolean,
@@ -55,16 +55,16 @@ async function readPage(db: D1Database, mode: number, cursor: Cursor) {
     : ["1"];
   const keys =
     ranges
-      .map(
-        (range) => `SELECT * FROM (SELECT id,created_at FROM help_requests
-   WHERE game_mode=?1 AND state IN (0,1) AND ${range}${order})`,
-      )
+      .map((range) => {
+        const where = `game_mode=?1 AND state IN (0,1) AND ${range}`;
+        return `SELECT * FROM (${requestRows(where)}${order})`;
+      })
       .join(" UNION ALL ") + order;
   const [counts, page] = await db.batch<{ open_count: number } & ActivityRow>([
     db.prepare("SELECT open_count FROM activity_board_messages WHERE game_mode=?").bind(mode),
     db
       .prepare(
-        `/* d1:requests.page */ ${requestDetails(keys)} ORDER BY p.created_at ${dir},p.id ${dir}`,
+        `/* d1:requests.page */ ${requestDetails(keys)} ORDER BY r.created_at ${dir},r.id ${dir}`,
       )
       .bind(mode, ...(id ? [time, id] : [])),
   ]);
@@ -165,7 +165,7 @@ export async function reviewRequests(
     const row = await db
       .prepare(
         requestDetails(
-          "SELECT id FROM help_requests WHERE id=? AND game_mode=? AND coalesce(action_revision,0)=? AND state IN (0,1)",
+          requestRows("id=? AND game_mode=? AND coalesce(action_revision,0)=? AND state IN (0,1)"),
         ),
       )
       .bind(requestId, mode, revision)
@@ -177,19 +177,14 @@ export async function reviewRequests(
         [button("Remove", control.replace(":ask:", ":remove:"), false, 4), back],
       );
   } else {
-    const result = await executeDiscordMutation(
-      { ...dependencies, deliveryId: interaction.interactionId, eventType: "requests:remove" },
-      () =>
-        repository.removeOpenRequest({
-          mode,
-          requestId,
-          revision,
-          streamer,
-          now: changedAt.getTime(),
-        }),
-    );
-    if (result.outcome === "duplicate") return invalid();
-    if (result.value) {
+    const removed = await repository.removeOpenRequest({
+      mode,
+      requestId,
+      revision,
+      streamer,
+      now: changedAt.getTime(),
+    });
+    if (removed) {
       refreshAfterRequestChange(dependencies);
       notice = "\nRequest removed.";
     }

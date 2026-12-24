@@ -137,11 +137,9 @@ export function buildDiscordRequestModal(
 export function validateDiscordRequestModal(
   values: Readonly<Record<string, string>>,
   gameMode: GameMode,
-  twitchLogin: string,
 ): RequestFormValidation {
   return validateRequestForm({
     gameMode,
-    twitchLogin,
     inGameName: values[fields.inGameName] ?? "",
     map: values[fields.map] ?? "",
     objective: values[fields.objective] ?? "",

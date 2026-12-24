@@ -1,6 +1,8 @@
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { seedLegacyBooking } from "../fixtures/booking";
 import { createWorker } from "../../src";
+import { D1Metrics, instrumentD1Database } from "../../src/infrastructure/cloudflare/d1-metrics";
 import { D1MvpRepository } from "../../src/infrastructure/cloudflare/d1-mvp-repository";
 import { testCommunityConfig } from "../fixtures/community";
 
@@ -16,7 +18,7 @@ const db = env.DB;
 const repo = new D1MvpRepository(db);
 const now = Date.now();
 function book(id: string, at = now) {
-  return repo.createRequest({
+  return seedLegacyBooking({
     sourcePlatform: "twitch",
     sourceDeliveryId: id,
     twitchUserId: id,
@@ -86,7 +88,7 @@ it.each([403, 429])(
   },
 );
 
-it("lets exactly one leader Take, even after expiry, and keeps the assignment on intake replay", async () => {
+it("lets only one streamer take an unlinked Twitch booking after expiry", async () => {
   await book("viewer");
   const input = {
     requestId: 1,
@@ -103,7 +105,6 @@ it("lets exactly one leader Take, even after expiry, and keeps the assignment on
     repo.changeAssignment({ ...input, actor: "second" }),
   ]);
   expect([...claims].sort((a, b) => Number(a) - Number(b))).toEqual([false, true]);
-  await book("viewer");
   expect(
     await db
       .prepare(
@@ -116,15 +117,12 @@ it("lets exactly one leader Take, even after expiry, and keeps the assignment on
     board_visible: 1,
     state: 1,
   });
-  expect(
-    (await db.prepare("SELECT state,current_member_count FROM raid_groups").all()).results,
-  ).toEqual([]);
 });
 
 it("seeks by open owner and request ID even with retained booking history", async () => {
   for (const predicate of [
     "open_request_sources WHERE platform=1 AND user_id='viewer'",
-    "unavailable_requesters WHERE request_id=1",
+    "individually_busy WHERE request_id=1",
   ]) {
     const plan = await db
       .prepare(`EXPLAIN QUERY PLAN SELECT 1 FROM ${predicate}`)
@@ -133,7 +131,12 @@ it("seeks by open owner and request ID even with retained booking history", asyn
     expect(details).not.toMatch(
       /SCAN (?:help_requests|r |user_mappings)|autoindex_help_requests_1|MATERIALIZE open_request_sources/,
     );
-    expect(details).toContain("help_requests_one_active_mode_map_per_twitch_id");
+    if (predicate.startsWith("individually_busy")) {
+      expect(details).toContain("assigned_twitch");
+      expect(details).toContain("assigned_discord");
+    } else {
+      expect(details).toContain("help_requests_one_active_mode_map_per_twitch_id");
+    }
   }
 });
 
@@ -191,9 +194,28 @@ it("releases without changing age or activity, fences old controls and rolls bac
   });
 });
 
+it("releases an idle viewer without scanning other viewers' recent activity", async () => {
+  await book("viewer", now - 3_600_000);
+  const input = { requestId: 1, streamer: true, actor: "leader", now };
+  expect(await repo.changeAssignment({ ...input, action: "take", revision: 0 })).toBe(true);
+  await db
+    .prepare(`INSERT INTO recent_activity(platform,user_id,last_active_at)
+    WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<500)
+    SELECT 0,'other-'||i,? FROM n`)
+    .bind(now)
+    .run();
+  const metrics = new D1Metrics();
+  const measured = new D1MvpRepository(instrumentD1Database(db, metrics));
+  expect(await measured.changeAssignment({ ...input, action: "release", revision: 1 })).toBe(true);
+  expect(await db.prepare("SELECT board_visible FROM help_requests").first()).toEqual({
+    board_visible: null,
+  });
+  expect(metrics.snapshot().rowsRead).toBeLessThan(40);
+});
+
 it("limits each sherpa to four active requesters across modes even when two Take clicks race", async () => {
   for (let id = 1; id <= 6; id++) {
-    await repo.createRequest({
+    await seedLegacyBooking({
       sourcePlatform: "discord",
       sourceDeliveryId: `booking-${id}`,
       discordUserId: `d-${id}`,
@@ -258,13 +280,11 @@ it("credits the assigned sherpa once on streamer completion and drops the final 
       (results) => results.sort((a, b) => Number(a) - Number(b)),
     ),
   ).toEqual([false, true]);
-  expect(
-    await db
-      .prepare("SELECT helped_requests,successful_raids FROM staff_statistics_summary")
-      .first(),
-  ).toEqual({ helped_requests: 1, successful_raids: 0 });
+  expect(await db.prepare("SELECT helped_requests FROM staff_statistics_summary").first()).toEqual({
+    helped_requests: 1,
+  });
   expect((await db.prepare("SELECT * FROM staff_leader_statistics").all()).results).toEqual([
-    { discord_user_id: "leader", helped_requests: 1, successful_raids: 0 },
+    { discord_user_id: "leader", helped_requests: 1 },
   ]);
   expect(await db.prepare("SELECT 1 FROM recent_activity").first()).toBeNull();
   expect(await db.prepare("SELECT board_visible FROM help_requests").first()).toEqual({
@@ -276,7 +296,7 @@ it("credits the assigned sherpa once on streamer completion and drops the final 
 
 it("rolls back a withdrawal if the remaining request's activity cannot be saved", async () => {
   for (const mapId of ["woods", "customs"]) {
-    await repo.createRequest({
+    await seedLegacyBooking({
       sourcePlatform: "discord",
       sourceDeliveryId: mapId,
       discordUserId: "d",
@@ -348,7 +368,7 @@ it("allows only the verified requester to withdraw a booking", async () => {
 
 it("isolates a busy person across modes and keeps another viewer visible", async () => {
   await book("viewer");
-  await repo.createRequest({
+  await seedLegacyBooking({
     sourcePlatform: "twitch",
     sourceDeliveryId: "second",
     twitchUserId: "viewer",
@@ -371,7 +391,7 @@ it("isolates a busy person across modes and keeps another viewer visible", async
   expect(await db.prepare("SELECT board_visible FROM help_requests WHERE id=2").first()).toEqual({
     board_visible: null,
   });
-  await repo.createRequest({
+  await seedLegacyBooking({
     sourcePlatform: "twitch",
     sourceDeliveryId: "third",
     twitchUserId: "other",
@@ -393,7 +413,7 @@ it("isolates a busy person across modes and keeps another viewer visible", async
 
 it("shows the assigned leader and other bookings only to an authenticated owner", async () => {
   await book("viewer");
-  await repo.createRequest({
+  await seedLegacyBooking({
     sourcePlatform: "twitch",
     sourceDeliveryId: "next",
     twitchUserId: "viewer",
@@ -430,6 +450,7 @@ it("shows the assigned leader and other bookings only to an authenticated owner"
       "INSERT INTO user_mappings(twitch_login,twitch_user_id,discord_user_id,twitch_link_verified_at,created_at,updated_at) VALUES('guide','guide-id','leader',1,1,1)",
     )
     .run();
+  expect(await repo.getQueueFacts({ platform: "discord", userId: "manual" })).toEqual(facts);
   expect((await repo.getQueueFacts({ platform: "twitch", userId: "viewer" })).caller).toMatchObject(
     { leaderLogin: "guide" },
   );
@@ -523,9 +544,9 @@ it("discovers server text channels, announcements and active threads without ret
   ]);
 });
 
-it("resolves verified duplicate bookings by protection and age, deferring two live assignments", async () => {
-  for (const name of ["oldest", "protected", "both"]) {
-    await repo.createRequest({
+it("resolves verified duplicate bookings by assignment and age, deferring two live assignments", async () => {
+  for (const name of ["oldest", "assigned", "both"]) {
+    await seedLegacyBooking({
       sourcePlatform: "discord",
       sourceDeliveryId: `discord-${name}`,
       discordUserId: `d-${name}`,
@@ -562,7 +583,7 @@ it("resolves verified duplicate bookings by protection and age, deferring two li
         .bind(`d-${name}`, now, name),
     ]);
   await link("oldest");
-  await link("protected");
+  await link("assigned");
   await expect(link("both")).rejects.toThrow("assignment conflict");
   expect(
     (await db.prepare("SELECT id FROM help_requests WHERE state=3 ORDER BY id").all()).results,
@@ -603,14 +624,18 @@ it("updates the activity time on a clean board and drains a burst of expired obs
     .prepare(
       "INSERT INTO recent_activity(platform,user_id,last_active_at) SELECT 0,key,1 FROM json_each(?)",
     )
-    .bind(JSON.stringify(Array(101).fill(1)))
+    .bind(JSON.stringify(Array(1001).fill(1)))
     .run();
   await createWorker(testCommunityConfig).scheduled({ scheduledTime: now }, env);
   expect(
     await db
       .prepare("SELECT count(*) n FROM recent_activity WHERE expiry_processed IS NULL")
       .first("n"),
-  ).toBe(1);
+  ).toBe(2); // One current viewer and one expired observation beyond the sweep limit.
+  await createWorker(testCommunityConfig).scheduled({ scheduledTime: now + 60_000 }, env);
+  expect(
+    await db.prepare("SELECT count(*) FROM recent_activity WHERE expiry_processed IS NULL").raw(),
+  ).toEqual([[1]]);
 });
 
 it("restores independently active Twitch bookings after resetting an assigned Discord owner", async () => {
@@ -620,11 +645,8 @@ it("restores independently active Twitch bookings after resetting an assigned Di
     .bind(now)
     .run();
   await repo.createRequest({
-    sourcePlatform: "discord",
     sourceDeliveryId: "next",
     discordUserId: "discord",
-    twitchUserId: "viewer",
-    twitchLogin: "viewer",
     gameMode: "pvp",
     mapId: "woods",
     objective: "Help",
@@ -679,7 +701,7 @@ it("retains both source timestamps, expires only once, and restores availability
   await worker.scheduled({ scheduledTime: now + 3600001 }, env);
   expect(await totals()).toBe(0);
   await book("viewer2", now + 3600002);
-  await repo.createRequest({
+  await seedLegacyBooking({
     sourcePlatform: "twitch",
     sourceDeliveryId: "next",
     twitchUserId: "viewer",
@@ -694,4 +716,29 @@ it("retains both source timestamps, expires only once, and restores availability
   expect(
     await db.prepare("SELECT expiry_processed FROM recent_activity WHERE user_id='viewer'").first(),
   ).toEqual({ expiry_processed: null });
+});
+
+it("cleans expired receipts on schedule and isolates cleanup failures from publishing", async () => {
+  await db
+    .prepare(
+      "INSERT OR REPLACE INTO community_state(community_id,created_at,updated_at,receipt_cleanup_after) VALUES('butcoffee',1,1,0)",
+    )
+    .run();
+  await db
+    .prepare(
+      "INSERT INTO event_receipts(platform,delivery_id,event_type,received_at) VALUES(1,'old','queue',0),(0,'new','activity',?)",
+    )
+    .bind(now)
+    .run();
+  const worker = createWorker(testCommunityConfig);
+  await worker.scheduled({ scheduledTime: now }, env);
+  expect(await db.prepare("SELECT delivery_id FROM event_receipts").raw()).toEqual([["new"]]);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  await db
+    .prepare(
+      "CREATE TRIGGER block_cleanup BEFORE UPDATE OF receipt_cleanup_after ON community_state BEGIN SELECT RAISE(ABORT,'cleanup failed'); END",
+    )
+    .run();
+  await worker.scheduled({ scheduledTime: now + 900000 }, env);
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining("receipt_cleanup_failed"));
 });

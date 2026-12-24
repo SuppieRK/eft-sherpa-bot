@@ -45,8 +45,12 @@ describe("local user-facing benchmark contract", () => {
     expect(new Set(Object.values(OPERATION_FAMILY_BY_ID))).toEqual(
       new Set(BENCHMARK_OPERATION_FAMILIES),
     );
-    expect(surface.public.map((command) => command.name)).toEqual(["request", "queue"]);
-    expect(surface.discordViewer.map((command) => command.name)).toEqual(["link-twitch", "cancel"]);
+    expect(surface.public.map((command) => command.name)).toEqual(["queue"]);
+    expect(surface.discordViewer.map((command) => command.name)).toEqual([
+      "link-twitch",
+      "cancel",
+      "request",
+    ]);
     expect(surface.discordStaff.map((command) => command.name)).toEqual([
       "activity",
       "requests",
@@ -60,7 +64,6 @@ describe("local user-facing benchmark contract", () => {
       "discord:request",
       "discord:queue",
       "discord:link-twitch",
-      "twitch:request",
       "twitch:queue",
       "discord:stats",
       "discord:users-page",

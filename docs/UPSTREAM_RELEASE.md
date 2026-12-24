@@ -24,13 +24,7 @@ The original repository uses a `production` environment that points to maintaine
 
 The release workflow rejects a commit that does not have a successful upstream deployment.
 
-Migration `0002` sets all existing requests and raids to PvE. It also keeps old Worker writes compatible during deployment. After the bot accepts PvP Seasonal or PvP data, use a forward repair instead of a version that has no game-mode support.
-
-Migration `0004` backfills compact staff statistics from retained request and raid history. It then maintains the rollups in the same D1 transactions as source changes. After this migration is applied, preserve the source history and use a forward migration to repair a rollup defect.
-
-Migration `0006` repairs duplicate active requests that have the same stable Twitch user ID, mode, and map. It keeps the oldest request. It cancels later duplicates and removes their open memberships. Before deployment, record the value of `stableIdentityRepairCount` from `/internal/status`. Stop if the value is not expected.
-
-Apply migration `0010` before the Worker update that allows reserved pull sources. It replaces only the pull-source index. It preserves all requests, raids, leaders, and automatic-fill settings. The previous Worker query remains compatible with this index.
+**Warning** Migration 0020 removes the old raid tables. Use [the deployment order](INSTALLER_SETUP.md#upgrade-to-request-only-storage). Confirm the bookmark, Worker version and commit. Check the retained request counts, helped credit and assignments before you publish.
 
 The local benchmark is regression evidence. Cloudflare D1 Analytics is the source for billed D1 use. Compare both sources for the same Worker version and time period. Investigate a material difference. Do not change a local fixture only to make the values look equal.
 
@@ -43,9 +37,9 @@ Use only maintainer-owned test accounts and the disposable test D1 database.
 3. Run `/queue` in Discord.
 4. Confirm that the response shows the open modes, maps and any assigned sherpa.
 5. Run `/link-twitch` in Discord.
-6. Run `!request seasonal [map] [goal]` in Twitch.
-7. Run `!request pvp [map] [goal]` in Twitch.
-8. Run `!request pve [map] [goal]` in Twitch.
+6. Send `!request pve customs test` in Twitch. Confirm that the bot sends no reply.
+7. Check `/queue` in Discord. Confirm that the bookings did not change.
+8. Use `!queue` on a Twitch account with no bookings. Check that the reply directs you to Discord.
 9. Run `!queue` in Twitch.
 10. Run `/stats` as the streamer and as a volunteer sherpa. Confirm that each response is visible only to its caller.
 11. Run `/users` as the streamer and as a volunteer sherpa. Test the first, middle, and last pages.

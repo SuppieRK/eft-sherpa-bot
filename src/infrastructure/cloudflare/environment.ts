@@ -3,6 +3,8 @@ import type { CommunityEnvironment } from "../../config/community";
 export interface CloudflareEnvironment extends CommunityEnvironment {
   APP_ENV: "local" | "mvp";
   DB: D1Database;
+  WORKER_VERSION?: { id: string };
+  DEPLOYMENT_COMMIT?: string;
   DISCORD_API_BASE_URL?: string;
   DISCORD_API_FETCHER?: Pick<Fetcher, "fetch">;
   DISCORD_BOT_TOKEN?: string;

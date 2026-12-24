@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { checkedJson } from "./fetch-json.mjs";
 
@@ -10,7 +11,19 @@ function requireValue(environment, name) {
   return value;
 }
 
-function assertReady(health, status) {
+function assertReady(health, status, expected) {
+  if (expected) {
+    const versions = expected.deployment.versions;
+    if (
+      !status.versionId ||
+      status.commit !== expected.commit ||
+      versions?.length !== 1 ||
+      versions[0].percentage !== 100 ||
+      versions[0].version_id !== status.versionId
+    ) {
+      throw new Error("Worker revision does not serve all traffic");
+    }
+  }
   if (health.status !== "ok" || health.configuration !== "ready") {
     throw new Error("Worker health did not report ready configuration");
   }
@@ -25,6 +38,7 @@ function assertReady(health, status) {
 export async function waitForWorker({
   workerBaseUrl,
   diagnosticsToken,
+  expected,
   attempts = DEFAULT_ATTEMPTS,
   delayMs = DEFAULT_DELAY_MS,
   fetcher = fetch,
@@ -51,7 +65,7 @@ export async function waitForWorker({
           fetcher,
         ),
       ]);
-      assertReady(health, status);
+      assertReady(health, status, expected);
       return { attempt, health, status };
     } catch (error) {
       lastError = error;
@@ -68,7 +82,14 @@ export async function waitForWorker({
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const expected = process.argv.includes("--before-migrations")
+    ? {
+        commit: requireValue(process.env, "GITHUB_SHA"),
+        deployment: JSON.parse(await readFile(".artifacts/worker-version.json", "utf8")),
+      }
+    : undefined;
   const result = await waitForWorker({
+    expected,
     workerBaseUrl: requireValue(process.env, "WORKER_BASE_URL"),
     diagnosticsToken: requireValue(process.env, "SPIKE_DIAGNOSTICS_TOKEN"),
     onRetry: ({ attempt, attempts, error }) => {

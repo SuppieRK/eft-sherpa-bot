@@ -1,12 +1,8 @@
-import { D1MvpRepository } from "../cloudflare/d1-mvp-repository";
-import type { CloudflareEnvironment } from "../cloudflare/environment";
-import { scheduleBackground, type TrackedExecutionContext } from "../cloudflare/telemetry";
+import type { D1MvpRepository } from "../cloudflare/d1-mvp-repository";
 
 export async function executeDiscordMutation<T>(
   input: {
     repository: D1MvpRepository;
-    environment: CloudflareEnvironment;
-    context?: ExecutionContext | TrackedExecutionContext;
     changedAt: Date;
     deliveryId: string;
     eventType: string;
@@ -32,14 +28,6 @@ export async function executeDiscordMutation<T>(
 
   // The action succeeded. A completion error must leave its claim pending until lease expiry.
   await repository.completeDiscordMutation(deliveryId, token);
-  scheduleBackground(
-    input.context,
-    "discord.receipt_cleanup",
-    input.environment,
-    async (environment) => {
-      await new D1MvpRepository(environment.DB).maintainExpiredReceipts(changedAt);
-    },
-  );
   return { outcome: "completed", value };
 }
 

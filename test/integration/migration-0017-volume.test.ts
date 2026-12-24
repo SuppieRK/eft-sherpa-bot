@@ -41,5 +41,25 @@ it("backfills beyond a sweep batch and preserves history with no previously open
   expect(await db.prepare("SELECT count(*) n FROM help_requests WHERE state=2").first("n")).toBe(
     300,
   );
+  await applyD1Migrations(db, migrations.slice(17, 19));
+  const cleanup = migrations[19];
+  if (!cleanup) throw new Error("Missing migration 0020");
+  const invalid = {
+    ...cleanup,
+    queries: cleanup.queries.map((q) =>
+      q.replace("SELECT count(*),count(board_visible)", "SELECT count(*)+1,count(board_visible)"),
+    ),
+  };
+  await expect(applyD1Migrations(db, [invalid])).rejects.toThrow("CHECK constraint");
+  expect(await db.prepare("SELECT * FROM staff_statistics_summary").raw()).toEqual(before);
+  await applyD1Migrations(db, [cleanup]);
+  expect(
+    await db
+      .prepare("SELECT open_count,available_count,version FROM activity_board_messages")
+      .raw(),
+  ).toEqual(Array(3).fill([1100, 500, 0]));
+  expect(await db.prepare("SELECT count(*) FROM help_requests WHERE state=2").raw()).toEqual([
+    [300],
+  ]);
   expect(await db.prepare("PRAGMA foreign_key_check").raw()).toEqual([]);
 }, 20000);

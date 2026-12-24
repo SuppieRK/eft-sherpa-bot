@@ -2,7 +2,7 @@
 
 ## Individual requests (issue #67)
 
-Retire `/board`, grouping, group calls, reviews, ordering, results and every group action. Old controls have no effect. Use `/activity` to manage individual bookings and `/requests` to review all open bookings privately. Follow [the activity design](../../../docs/activity-board.md).
+Retire `/board`, grouping, group calls, reviews, ordering, results and every group action. Old controls have no effect. Remove group storage and protection flags. Track open and available counts in each mode. An assigned person has no available bookings. Use `/activity` to manage individual bookings and `/requests` to review all open bookings privately. Follow [the activity design](../../../docs/activity-board.md).
 
 This rule replaces all earlier requirements below for group raids, board controls and queue positions. Unrelated requirements still apply.
 

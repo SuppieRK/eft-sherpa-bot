@@ -1,6 +1,5 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { TARKOV_MAPS } from "../../src/domain/maps/catalog";
 
 const now = "2096-08-15T20:00:00.000Z";
 const nowEpoch = Date.parse(now);
@@ -15,7 +14,7 @@ async function insertMapping(login: string, id: string): Promise<void> {
     .run();
 }
 
-describe("raid ordering schema", () => {
+describe("help request schema", () => {
   it("keeps activity, publication and pending authorizations separate from bookings", async () => {
     const result = await env.DB.prepare(
       `SELECT name FROM sqlite_schema
@@ -30,9 +29,6 @@ describe("raid ordering schema", () => {
         "twitch_link_attempts",
         "event_receipts",
         "help_requests",
-        "raid_group_follow_ups",
-        "raid_group_members",
-        "raid_groups",
         "staff_leader_statistics",
         "staff_statistics_summary",
         "community_state",
@@ -55,14 +51,6 @@ describe("raid ordering schema", () => {
     expect(triggers.results.map((trigger) => trigger.name)).toEqual([
       "staff_statistics_leader_delete",
       "staff_statistics_leader_insert",
-      "staff_statistics_member_completed_delete",
-      "staff_statistics_member_completed_insert",
-      "staff_statistics_member_completed_update",
-      "staff_statistics_raid_success_delete",
-      "staff_statistics_raid_success_enter",
-      "staff_statistics_raid_success_insert",
-      "staff_statistics_raid_success_leave",
-      "staff_statistics_raid_success_reassign",
       "staff_statistics_request_delete",
       "staff_statistics_request_insert",
       "staff_statistics_request_state_update",
@@ -72,167 +60,14 @@ describe("raid ordering schema", () => {
   it("uses the ranking index for bounded staff leader reads", async () => {
     const plan = await env.DB.prepare(
       `EXPLAIN QUERY PLAN
-       SELECT discord_user_id, helped_requests, successful_raids
+       SELECT discord_user_id, helped_requests
        FROM staff_leader_statistics
-       ORDER BY helped_requests DESC, successful_raids DESC, discord_user_id ASC
+       ORDER BY helped_requests DESC, discord_user_id ASC
        LIMIT 10`,
     ).all<{ detail: string }>();
     const details = plan.results.map((row) => row.detail).join(" ");
     expect(details).toContain("staff_leader_statistics_rank_idx");
     expect(details).not.toContain("USE TEMP B-TREE");
-  });
-
-  it("stores compact queue, attempt, message, and call state without retry machinery", async () => {
-    const requestColumns = await env.DB.prepare(`PRAGMA table_info(help_requests)`).all<{
-      name: string;
-    }>();
-    const groupColumns = await env.DB.prepare(`PRAGMA table_info(raid_groups)`).all<{
-      name: string;
-    }>();
-    const stateColumns = await env.DB.prepare(`PRAGMA table_info(community_state)`).all<{
-      name: string;
-    }>();
-    expect(requestColumns.results.map((column) => column.name)).toContain("is_priority");
-    expect(requestColumns.results.map((column) => column.name)).toContain("game_mode");
-    expect(requestColumns.results.map((column) => column.name)).not.toContain(
-      "retry_source_group_id",
-    );
-    expect(groupColumns.results.map((column) => column.name)).toEqual(
-      expect.arrayContaining([
-        "attempt_count",
-        "automatic_fill",
-        "discord_call_status",
-        "twitch_call_status",
-        "staff_message_id",
-        "is_priority",
-        "sort_key",
-        "current_member_count",
-        "game_mode",
-      ]),
-    );
-    expect(stateColumns.results.map((column) => column.name)).toContain("staff_board_message_id");
-    expect(stateColumns.results.map((column) => column.name)).toEqual(
-      expect.arrayContaining([
-        "priority_open_raid_count",
-        "ordinary_open_raid_count",
-        "receipt_cleanup_after",
-        "board_dirty_version",
-        "board_rendered_version",
-        "board_lease_until",
-        "board_lease_token",
-        "stable_identity_repair_count",
-      ]),
-    );
-  });
-
-  it("has the required active-request and ordered-group indexes", async () => {
-    const indexes = await env.DB.prepare("SELECT name FROM sqlite_schema WHERE type='index'").all<{
-      name: string;
-    }>();
-    expect(indexes.results.map((index) => index.name)).toEqual(
-      expect.arrayContaining([
-        "help_requests_one_active_mode_map_per_twitch",
-        "help_requests_one_active_mode_map_per_twitch_id",
-        "help_requests_waiting_idx",
-        "raid_groups_service_order_idx",
-        "raid_groups_mode_service_order_idx",
-        "raid_groups_open_sort_key_idx",
-        "raid_groups_compatible_mode_idx",
-        "raid_groups_pull_source_idx",
-        "raid_group_members_group_idx",
-        "raid_group_members_one_open_request_idx",
-      ]),
-    );
-    const retired = await env.DB.prepare(
-      `SELECT name FROM sqlite_schema WHERE type = 'index' AND name IN (
-         'help_requests_map_queue_order_idx',
-         'help_requests_retry_source_idx',
-         'help_requests_discord_idx',
-         'help_requests_twitch_idx'
-         ,'help_requests_one_active_map_per_twitch'
-         ,'raid_groups_compatible_idx'
-         ,'help_requests_queue_order_idx'
-         ,'help_requests_twitch_login_idx'
-         ,'raid_groups_outstanding_idx'
-       )`,
-    ).all<{ name: string }>();
-    expect(retired.results).toEqual([]);
-  });
-
-  it("uses dedicated indexes for compatible raids and historical group membership", async () => {
-    const compatiblePlan = await env.DB.prepare(
-      `EXPLAIN QUERY PLAN
-       SELECT id FROM raid_groups
-       WHERE game_mode = 2 AND map_id = 'customs'
-         AND state = 0 AND automatic_fill = 1
-         AND current_member_count < requester_capacity
-       ORDER BY sort_key LIMIT 1`,
-    ).all<{ detail: string }>();
-    const membershipPlan = await env.DB.prepare(
-      `EXPLAIN QUERY PLAN
-       SELECT request_id FROM raid_group_members WHERE group_id = 1 ORDER BY position`,
-    ).all<{ detail: string }>();
-    expect(compatiblePlan.results.map((row) => row.detail).join(" ")).toContain(
-      "raid_groups_compatible_mode_idx",
-    );
-    expect(membershipPlan.results.map((row) => row.detail).join(" ")).toContain(
-      "raid_group_members_group_idx",
-    );
-  });
-
-  it("seeks the next same-mode/map raid without sorting or scanning other work", async () => {
-    const plan = await env.DB.prepare(`EXPLAIN QUERY PLAN
-      SELECT id FROM raid_groups WHERE game_mode=2 AND map_id='customs'
-        AND state IN (0,1) AND sort_key>1000000 ORDER BY sort_key LIMIT 1`).all<{
-      detail: string;
-    }>();
-    const details = plan.results.map((row) => row.detail).join("\n");
-    expect(details).toContain("raid_groups_mode_sort_order_idx");
-    expect(details).toContain("sort_key>?");
-    expect(details).not.toContain("TEMP B-TREE");
-  });
-
-  it("uses the ordered pull-source index for full planned raids", async () => {
-    const plan = await env.DB.prepare(
-      `EXPLAIN QUERY PLAN
-       SELECT id FROM raid_groups
-       WHERE game_mode = 2 AND map_id = 'customs'
-         AND state = 0 AND (automatic_fill = 1 OR leader_discord_user_id IS NOT NULL)
-         AND staff_message_id IS NULL
-         AND current_member_count > 0 AND service_key > 1000000
-       ORDER BY service_key LIMIT 1`,
-    ).all<{ detail: string }>();
-    const details = plan.results.map((row) => row.detail).join(" ");
-    expect(details).toContain("raid_groups_pull_source_idx");
-    expect(details).not.toContain("SCAN raid_groups");
-    expect(details).not.toContain("USE TEMP B-TREE");
-  });
-
-  it("uses ordered indexes for queue ranges and open-queue maxima", async () => {
-    const requestPlan = await env.DB.prepare(
-      `EXPLAIN QUERY PLAN SELECT id FROM help_requests WHERE state = 0 ORDER BY id LIMIT 81`,
-    ).all<{ detail: string }>();
-    const raidRangePlan = await env.DB.prepare(
-      `EXPLAIN QUERY PLAN
-       SELECT id FROM raid_groups
-       WHERE state IN (0, 1) AND game_mode = 2
-       ORDER BY service_lane, service_key, id LIMIT 51`,
-    ).all<{ detail: string }>();
-    const raidMaxPlan = await env.DB.prepare(
-      `EXPLAIN QUERY PLAN
-       SELECT sort_key FROM raid_groups
-       WHERE state IN (0, 1)
-       ORDER BY sort_key DESC LIMIT 1`,
-    ).all<{ detail: string }>();
-    expect(requestPlan.results.map((row) => row.detail).join(" ")).toContain(
-      "help_requests_waiting_idx",
-    );
-    expect(raidRangePlan.results.map((row) => row.detail).join(" ")).toContain(
-      "raid_groups_mode_service_order_idx",
-    );
-    expect(raidMaxPlan.results.map((row) => row.detail).join(" ")).toContain(
-      "raid_groups_open_sort_key_idx",
-    );
   });
 
   it("uses the login index for cascading a rename across open and closed requests", async () => {
@@ -242,56 +77,6 @@ describe("raid ordering schema", () => {
     const paths = plan.results.map((row) => row.detail).join(" ");
     expect(paths).not.toContain("SCAN help_requests");
     expect(paths).toContain("help_requests_one_active_mode_map_per_twitch");
-  });
-
-  it("uses dedicated indexes for bounded waiting recovery and caller selection", async () => {
-    const waitingFifoPlan = await env.DB.prepare(
-      `EXPLAIN QUERY PLAN
-       SELECT id FROM help_requests
-       WHERE state = 0 ORDER BY id LIMIT 80`,
-    ).all<{ detail: string }>();
-    const callerPlan = await env.DB.prepare(
-      `EXPLAIN QUERY PLAN
-       SELECT id FROM help_requests
-       WHERE twitch_login = 'viewer' AND state IN (0, 1)
-       ORDER BY id LIMIT 1`,
-    ).all<{ detail: string }>();
-    const activeDuplicatePlan = await env.DB.prepare(
-      `EXPLAIN QUERY PLAN
-       SELECT id FROM help_requests
-       WHERE twitch_login = 'viewer' AND game_mode = 2 AND map_id = 'customs'
-         AND (CASE WHEN state IN (0,1) THEN 1 END)=1
-       ORDER BY id LIMIT 1`,
-    ).all<{ detail: string }>();
-    const stableCallerPlan = await env.DB.prepare(
-      `EXPLAIN QUERY PLAN
-       SELECT id FROM help_requests
-       WHERE twitch_user_id = 'stable-viewer' AND state IN (0, 1)
-       ORDER BY id LIMIT 1`,
-    ).all<{ detail: string }>();
-    const stableDuplicatePlan = await env.DB.prepare(
-      `EXPLAIN QUERY PLAN
-       SELECT id FROM help_requests
-       WHERE twitch_user_id = 'stable-viewer' AND game_mode = 2 AND map_id = 'customs'
-         AND state IN (0, 1)
-       ORDER BY id LIMIT 1`,
-    ).all<{ detail: string }>();
-
-    expect(waitingFifoPlan.results.map((row) => row.detail).join(" ")).toContain(
-      "help_requests_waiting_idx",
-    );
-    expect(callerPlan.results.map((row) => row.detail).join(" ")).toContain(
-      "help_requests_one_active_mode_map_per_twitch",
-    );
-    expect(activeDuplicatePlan.results.map((row) => row.detail).join(" ")).toContain(
-      "help_requests_one_active_mode_map_per_twitch",
-    );
-    expect(stableCallerPlan.results.map((row) => row.detail).join(" ")).toContain(
-      "help_requests_one_active_mode_map_per_twitch_id",
-    );
-    expect(stableDuplicatePlan.results.map((row) => row.detail).join(" ")).toContain(
-      "help_requests_one_active_mode_map_per_twitch_id",
-    );
   });
 
   it("does not store derived request references or queue sequence", async () => {
@@ -322,19 +107,6 @@ describe("raid ordering schema", () => {
       stateType: "integer",
       timestampType: "integer",
     });
-  });
-
-  it("does not accept the removed Try Again outcome code", async () => {
-    await expect(
-      env.DB.prepare(
-        `INSERT INTO raid_groups
-           (is_priority, sort_key, map_id, requester_capacity, state, outcome,
-            completed_at, created_at, updated_at)
-         VALUES (0, 1000000, 'customs', 3, 2, 2, ?, ?, ?)`,
-      )
-        .bind(nowEpoch, nowEpoch, nowEpoch)
-        .run(),
-    ).rejects.toThrow();
   });
 
   it("rejects missing identity and out-of-range objective or notes", async () => {
@@ -401,239 +173,7 @@ describe("raid ordering schema", () => {
          FROM help_requests WHERE source_delivery_id = 'one'`,
       ).first(),
     ).toEqual({ gameMode: 2, storageType: "integer" });
-    await env.DB.prepare(
-      `INSERT INTO raid_groups
-         (is_priority, sort_key, map_id, requester_capacity, created_at, updated_at)
-       VALUES (0, 1000000, 'customs', 3, ?, ?)`,
-    )
-      .bind(nowEpoch, nowEpoch)
-      .run();
-    expect(
-      await env.DB.prepare(
-        `SELECT game_mode AS gameMode, typeof(game_mode) AS storageType FROM raid_groups`,
-      ).first(),
-    ).toEqual({ gameMode: 2, storageType: "integer" });
     await env.DB.prepare(`UPDATE help_requests SET state = 2 WHERE game_mode = 2`).run();
     await expect(insert("three")).resolves.toBeDefined();
-  });
-
-  it("rejects memberships with a different mode or map regardless of legacy flags", async () => {
-    await insertMapping("compatible", "compatible-id");
-    await env.DB.prepare(
-      `INSERT INTO help_requests
-         (id, source_platform, source_delivery_id, twitch_user_id, twitch_login,
-          in_game_name, game_mode, map_id, objective, state, created_at, updated_at)
-       VALUES (1, 1, 'compatible', 'compatible-id', 'compatible',
-               'PMC', 2, 'customs', 'Task', 1, ?, ?)`,
-    )
-      .bind(nowEpoch, nowEpoch)
-      .run();
-    await env.DB.prepare(
-      `INSERT INTO raid_groups
-         (id, is_priority, game_mode, sort_key, map_id, requester_capacity, created_at, updated_at)
-       VALUES (1, 0, 1, 1000000, 'customs', 3, ?, ?),
-              (2, 0, 2, 2000000, 'woods', 3, ?, ?),
-              (3, 1, 2, 4000000, 'customs', 3, ?, ?),
-              (4, 0, 2, 3000000, 'customs', 3, ?, ?)`,
-    )
-      .bind(nowEpoch, nowEpoch, nowEpoch, nowEpoch, nowEpoch, nowEpoch, nowEpoch, nowEpoch)
-      .run();
-    const insertMembership = (groupId: number) =>
-      env.DB.prepare(
-        `INSERT INTO raid_group_members
-           (group_id, request_id, position, created_at, updated_at)
-         VALUES (?, 1, 1, ?, ?)`,
-      )
-        .bind(groupId, nowEpoch, nowEpoch)
-        .run();
-    await expect(insertMembership(1)).rejects.toThrow("raid group membership is incompatible");
-    await expect(insertMembership(2)).rejects.toThrow("raid group membership is incompatible");
-    await expect(insertMembership(3)).resolves.toBeDefined();
-    await env.DB.prepare("DELETE FROM raid_group_members WHERE group_id = 3").run();
-    await expect(insertMembership(4)).resolves.toBeDefined();
-  });
-
-  it.each(TARKOV_MAPS)("enforces the $name requester capacity", async (map) => {
-    const requesterCapacity = map.id === "icebreaker" ? 2 : 4;
-    await env.DB.batch([
-      env.DB.prepare(
-        `INSERT INTO raid_groups
-           (id, is_priority, sort_key, map_id, requester_capacity, created_at, updated_at)
-         VALUES (1, 0, 1000000, ?, ?, ?, ?)`,
-      ).bind(map.id, requesterCapacity, nowEpoch, nowEpoch),
-    ]);
-    await expect(
-      env.DB.prepare(
-        `INSERT INTO raid_groups
-           (id, is_priority, sort_key, map_id, requester_capacity, created_at, updated_at)
-         VALUES (2, 0, 2000000, ?, ?, ?, ?)`,
-      )
-        .bind(map.id, requesterCapacity + 1, nowEpoch, nowEpoch)
-        .run(),
-    ).rejects.toThrow();
-    for (let id = 1; id <= requesterCapacity + 1; id += 1) {
-      await insertMapping(`viewer_${id}`, `twitch-${id}`);
-      await env.DB.prepare(
-        `INSERT INTO help_requests
-           (id, source_platform, source_delivery_id, twitch_user_id, twitch_login,
-            in_game_name, map_id, objective, state, created_at, updated_at)
-         VALUES (?, 1, ?, ?, ?, 'PMC', ?, 'Task', 1, ?, ?)`,
-      )
-        .bind(id, `request-${id}`, `twitch-${id}`, `viewer_${id}`, map.id, nowEpoch, nowEpoch)
-        .run();
-    }
-    for (let id = 1; id <= requesterCapacity; id += 1) {
-      await env.DB.prepare(
-        `INSERT INTO raid_group_members
-           (group_id, request_id, position, created_at, updated_at)
-         VALUES (1, ?, ?, ?, ?)`,
-      )
-        .bind(id, id, nowEpoch, nowEpoch)
-        .run();
-    }
-    await expect(
-      env.DB.prepare(
-        `INSERT INTO raid_group_members
-           (group_id, request_id, position, created_at, updated_at)
-         VALUES (1, ?, ?, ?, ?)`,
-      )
-        .bind(requesterCapacity + 1, requesterCapacity + 1, nowEpoch, nowEpoch)
-        .run(),
-    ).rejects.toThrow("raid group capacity exceeded");
-    expect(
-      await env.DB.prepare(
-        `SELECT current_member_count AS count FROM raid_groups WHERE id = 1`,
-      ).first<{ count: number }>(),
-    ).toEqual({ count: requesterCapacity });
-  });
-
-  it("rejects maps outside the committed catalog", async () => {
-    await expect(
-      env.DB.prepare(
-        `INSERT INTO raid_groups
-           (is_priority, sort_key, map_id, requester_capacity, created_at, updated_at)
-         VALUES (0, 1000000, 'unknown-map', 1, ?, ?)`,
-      )
-        .bind(nowEpoch, nowEpoch)
-        .run(),
-    ).rejects.toThrow();
-  });
-
-  it("keeps current membership counts synchronized across every membership transition", async () => {
-    await env.DB.prepare(
-      `INSERT OR IGNORE INTO community_state (community_id, created_at, updated_at)
-       VALUES ('butcoffee', ?, ?)`,
-    )
-      .bind(nowEpoch, nowEpoch)
-      .run();
-    await env.DB.prepare(
-      `INSERT INTO raid_groups
-         (id, is_priority, sort_key, map_id, requester_capacity, created_at, updated_at)
-       VALUES (1, 0, 1000000, 'customs', 3, ?, ?),
-              (2, 0, 2000000, 'customs', 3, ?, ?)`,
-    )
-      .bind(nowEpoch, nowEpoch, nowEpoch, nowEpoch)
-      .run();
-    for (let id = 1; id <= 2; id += 1) {
-      await insertMapping(`counter_${id}`, `counter-${id}`);
-      await env.DB.prepare(
-        `INSERT INTO help_requests
-           (id, source_platform, source_delivery_id, twitch_user_id, twitch_login,
-            in_game_name, map_id, objective, state, created_at, updated_at)
-         VALUES (?, 1, ?, ?, ?, 'PMC', 'customs', 'Task', 1, ?, ?)`,
-      )
-        .bind(id, `counter-request-${id}`, `counter-${id}`, `counter_${id}`, nowEpoch, nowEpoch)
-        .run();
-    }
-    await env.DB.prepare(
-      `INSERT INTO raid_group_members
-         (id, group_id, request_id, position, created_at, updated_at)
-       VALUES (1, 1, 1, 1, ?, ?), (2, 1, 2, 2, ?, ?)`,
-    )
-      .bind(nowEpoch, nowEpoch, nowEpoch, nowEpoch)
-      .run();
-
-    const counts = async () =>
-      (
-        await env.DB.prepare(
-          `SELECT id, current_member_count AS count FROM raid_groups ORDER BY id`,
-        ).all<{ id: number; count: number }>()
-      ).results;
-    expect(await counts()).toEqual([
-      { id: 1, count: 2 },
-      { id: 2, count: 0 },
-    ]);
-
-    await env.DB.prepare(`UPDATE raid_group_members SET group_id = 2 WHERE id = 2`).run();
-    expect(await counts()).toEqual([
-      { id: 1, count: 1 },
-      { id: 2, count: 1 },
-    ]);
-
-    await env.DB.prepare(`UPDATE raid_group_members SET state = 1 WHERE id = 1`).run();
-    expect(await counts()).toEqual([
-      { id: 1, count: 0 },
-      { id: 2, count: 1 },
-    ]);
-
-    await env.DB.prepare(
-      `UPDATE raid_group_members SET state = 0, group_id = 2 WHERE id = 1`,
-    ).run();
-    expect(await counts()).toEqual([
-      { id: 1, count: 0 },
-      { id: 2, count: 2 },
-    ]);
-
-    await env.DB.prepare(`DELETE FROM raid_group_members WHERE id = 2`).run();
-    expect(await counts()).toEqual([
-      { id: 1, count: 0 },
-      { id: 2, count: 1 },
-    ]);
-
-    await env.DB.prepare(`UPDATE raid_groups SET is_priority = 1 WHERE id = 1`).run();
-    await env.DB.prepare(`DELETE FROM raid_groups WHERE id = 2`).run();
-    expect(
-      await env.DB.prepare(
-        `SELECT priority_open_raid_count AS priorityCount,
-                ordinary_open_raid_count AS ordinaryCount
-         FROM community_state WHERE community_id = 'butcoffee'`,
-      ).first<{ priorityCount: number; ordinaryCount: number }>(),
-    ).toEqual({ priorityCount: 1, ordinaryCount: 0 });
-  });
-
-  it("moves a waiting request to planned atomically and accepts the previous explicit update", async () => {
-    await insertMapping("upgrade_viewer", "upgrade-twitch");
-    await env.DB.prepare(
-      `INSERT INTO help_requests
-         (id, source_platform, source_delivery_id, twitch_user_id, twitch_login,
-          in_game_name, map_id, objective, state, created_at, updated_at)
-       VALUES (1, 1, 'upgrade-request', 'upgrade-twitch', 'upgrade_viewer',
-               'PMC', 'customs', 'Task', 0, ?, ?)`,
-    )
-      .bind(nowEpoch, nowEpoch)
-      .run();
-    await env.DB.prepare(
-      `INSERT INTO raid_groups
-         (id, is_priority, sort_key, map_id, requester_capacity, created_at, updated_at)
-       VALUES (1, 0, 1000000, 'customs', 3, ?, ?)`,
-    )
-      .bind(nowEpoch, nowEpoch)
-      .run();
-    await env.DB.prepare(
-      `INSERT INTO raid_group_members
-         (group_id, request_id, position, created_at, updated_at)
-       VALUES (1, 1, 1, ?, ?)`,
-    )
-      .bind(nowEpoch, nowEpoch)
-      .run();
-    await expect(
-      env.DB.prepare(`SELECT state FROM help_requests WHERE id = 1`).first(),
-    ).resolves.toEqual({ state: 1 });
-    const repeated = await env.DB.prepare(
-      `UPDATE help_requests SET state = 1, updated_at = ? WHERE id = 1 AND state = 0`,
-    )
-      .bind(nowEpoch + 1)
-      .run();
-    expect(repeated.meta.changes).toBe(0);
   });
 });

@@ -96,11 +96,3 @@ export function validateCommunityConfig(config: CommunityConfig): string[] {
 
   return errors;
 }
-
-export function requireCommunityConfig(config: CommunityConfig): CommunityConfig {
-  const errors = validateCommunityConfig(config);
-  if (errors.length > 0) {
-    throw new Error(`Invalid community configuration: ${errors.join("; ")}`);
-  }
-  return config;
-}

@@ -9,6 +9,7 @@ coverage/
 !.dev.vars.example
 wrangler.*.local.jsonc
 config/wrangler.github.jsonc
+config/wrangler.github.bootstrap.jsonc
 config/staging-discord-private.pem
 *.log
 

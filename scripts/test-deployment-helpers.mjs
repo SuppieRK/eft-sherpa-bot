@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import { workerOrigin } from "./community-config.mjs";
 import { checkedJson } from "./deployment/fetch-json.mjs";
 import { WORKER_SECRET_NAMES, workerSecrets } from "./deployment/render-worker-secrets.mjs";
-import { retireRaidBoard } from "./deployment/retire-raid-board.mjs";
 import { waitForWorker } from "./deployment/wait-for-worker.mjs";
 import { ensureTwitchSubscription } from "./twitch/create-chat-subscription.mjs";
 
@@ -95,29 +94,38 @@ await assert.rejects(
 );
 
 {
-  const requests = [];
-  const result = await retireRaidBoard({
-    workerBaseUrl: "https://worker.example",
-    diagnosticsToken: "diagnostics-token",
-    fetcher: (url, init) => {
-      requests.push({ url: new URL(url).href, init });
-      return Response.json({ released: true });
-    },
-  });
-  assert.equal(result, true);
-  assert.equal(requests[0].url, "https://worker.example/internal/retire-raid-board");
-  assert.equal(requests[0].init.method, "POST");
-  assert.equal(requests[0].init.headers.Authorization, "Bearer diagnostics-token");
+  const deployment = { versions: [{ version_id: "served", percentage: 100 }] };
+  const status = {
+    authorization: { ok: true },
+    database: { tableCount: 12 },
+    commit: "selected",
+    versionId: "served",
+  };
+  const ready = (response, versions = deployment) =>
+    waitForWorker({
+      workerBaseUrl: environment.WORKER_BASE_URL,
+      diagnosticsToken: "token",
+      attempts: 1,
+      expected: { commit: "selected", deployment: versions },
+      fetcher: (url) =>
+        Response.json(
+          url.pathname === "/health" ? { status: "ok", configuration: "ready" } : response,
+        ),
+    });
+  await assert.rejects(ready({ ...status, commit: "previous" }), /revision/);
+  await assert.rejects(ready({ ...status, versionId: "previous" }), /revision/);
+  await assert.rejects(
+    ready(status, {
+      versions: [
+        { version_id: "served", percentage: 90 },
+        { version_id: "old", percentage: 10 },
+      ],
+    }),
+    /revision/,
+  );
+  await assert.rejects(ready({ ...status, versionId: undefined }, { versions: [] }), /revision/);
+  await ready(status);
 }
-
-await assert.rejects(
-  retireRaidBoard({
-    workerBaseUrl: "https://worker.example",
-    diagnosticsToken: "diagnostics-token",
-    fetcher: () => Response.json({ repaired: 80, hasMore: true }),
-  }),
-  /Unexpected retirement response/,
-);
 
 {
   const payload = await checkedJson("https://worker.example/health", undefined, () =>

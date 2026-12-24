@@ -1,8 +1,9 @@
 import { discoverActivityChannels, readChannelActivity } from "../discord/messages";
 import { logDiagnostic } from "./diagnostics";
 import type { CloudflareEnvironment } from "./environment";
+import { hasOpenBooking } from "./viewer-sql";
 
-export const ACTIVITY_WINDOW_MS = 60 * 60_000;
+const ACTIVITY_WINDOW_MS = 60 * 60_000;
 
 export async function recordActivity(
   db: D1Database,
@@ -13,7 +14,7 @@ export async function recordActivity(
   const result = await db
     .prepare(`/* d1:activity.observe */ INSERT INTO recent_activity(platform,user_id,last_active_at)
     SELECT ?1, item.key, item.value FROM json_each(?2) item
-    WHERE EXISTS (SELECT 1 FROM open_request_sources WHERE platform=?1 AND user_id=item.key)
+    WHERE ${hasOpenBooking("?1", "item.key")}
     ON CONFLICT(platform,user_id) DO UPDATE SET last_active_at=excluded.last_active_at,expiry_processed=NULL
     WHERE last_active_at<excluded.last_active_at`)
     .bind(platform, JSON.stringify(Object.fromEntries(observations)))

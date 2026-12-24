@@ -32,6 +32,7 @@ const configuration = {
   compatibility_date: "2026-08-14",
   account_id: accountId,
   workers_dev: true,
+  version_metadata: { binding: "WORKER_VERSION" },
   triggers: { crons: ["* * * * *"] },
   d1_databases: [
     {
@@ -43,6 +44,7 @@ const configuration = {
   ],
   vars: {
     APP_ENV: "mvp",
+    DEPLOYMENT_COMMIT: required("GITHUB_SHA"),
     OAUTH_ORIGIN: workerOrigin(),
     COMMUNITY_ID: community.communityId,
     TWITCH_BROADCASTER_USER_ID: community.twitch.broadcasterUserId,
@@ -70,5 +72,11 @@ await mkdir(new URL("../config/", import.meta.url), { recursive: true });
 await writeFile(
   new URL("../config/wrangler.github.jsonc", import.meta.url),
   `${JSON.stringify(configuration, null, 2)}\n`,
+);
+// Only compatible migrations can run before Worker activation.
+configuration.d1_databases[0].migrations_pattern = "../migrations/00[01][0-9]_*.sql";
+await writeFile(
+  new URL("../config/wrangler.github.bootstrap.jsonc", import.meta.url),
+  JSON.stringify(configuration),
 );
 console.log(`Created private deployment configuration for ${workerName}.`);

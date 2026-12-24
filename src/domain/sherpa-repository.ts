@@ -1,41 +1,14 @@
-export type RequestState = "open" | "completed" | "canceled";
-type Platform = "discord" | "twitch";
+import type { ValidatedRequestForm } from "./help-request";
 
-interface HelpRequestRecord {
-  needsDiscordLink?: boolean;
-  id: number;
-  reference: string;
-  queueSequence: number;
-  state: RequestState;
-}
-
-export interface CreateHelpRequest {
-  sourcePlatform: Platform;
+export interface CreateHelpRequest extends ValidatedRequestForm {
   sourceDeliveryId: string;
-  discordUserId?: string;
+  discordUserId: string;
   discordDisplayName?: string;
-  twitchUserId?: string;
-  twitchLogin: string;
-  gameMode: GameMode;
-  inGameName?: string;
-  mapId: string;
-  objective: string;
-  notes?: string;
   observedAt: Date;
-  canReplaceDiscordLink?: boolean;
-  verifiedTwitchId?: string;
 }
 
 export type CreateHelpRequestOutcome =
-  | { outcome: "created"; queueChanged: true; request: HelpRequestRecord }
-  | { outcome: "duplicate_delivery"; queueChanged: boolean; request: HelpRequestRecord }
-  | {
-      outcome: "already_active";
-      queueChanged: false;
-      request: HelpRequestRecord;
-      createdAt: number;
-      unverifiedDiscordBooking?: boolean;
-    };
+  { outcome: "created" | "duplicate_delivery" } | { outcome: "already_active"; createdAt: number };
 
 export interface UserMapping {
   twitchLogin: string;
@@ -61,9 +34,3 @@ export function isTwitchIdentityConflict(error: unknown) {
         error.message.includes("stable Twitch identity conflict")))
   );
 }
-
-export class DiscordIdentityConflictError extends RepositoryInvariantError {
-  override readonly name = "DiscordIdentityConflictError";
-}
-
-import type { GameMode } from "./game-mode";

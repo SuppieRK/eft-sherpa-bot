@@ -36,7 +36,7 @@ async function clearDatabase(): Promise<void> {
     env.DB.prepare(
       `UPDATE staff_statistics_summary
        SET submitted_requests = 0, helped_requests = 0, open_requests = 0,
-           canceled_requests = 0, successful_raids = 0, credited_leader_count = 0
+           canceled_requests = 0, credited_leader_count = 0
        WHERE singleton = 1`,
     ),
     env.DB.prepare("DELETE FROM sqlite_sequence WHERE name='help_requests'"),
@@ -120,7 +120,9 @@ export async function resetOperationFixture(seed: SeedState): Promise<void> {
     env.DB.prepare(
       "UPDATE activity_board_messages SET message_id=NULL,version=0,rendered=0,anchor_map=NULL,anchor_time=NULL,anchor_id=NULL,direction=1,lease_token=NULL,lease_until=NULL",
     ),
-    env.DB.prepare("UPDATE help_requests SET board_visible=NULL WHERE id<=10 AND board_visible=1"),
+    env.DB.prepare(
+      "UPDATE help_requests SET board_visible=NULL,updated_at=updated_at WHERE id<=10 AND board_visible=1",
+    ),
     env.DB.prepare("DELETE FROM recent_activity"),
     env.DB.prepare("DELETE FROM twitch_link_attempts"),
     env.DB.prepare("DELETE FROM event_receipts WHERE delivery_id LIKE 'bench-op-%'"),
@@ -147,7 +149,7 @@ export async function seedExpiredReceiptBacklog(count: number): Promise<void> {
     // Benchmark setup is intentionally ordered and excluded from the measured request window.
     await env.DB.prepare(
       `INSERT INTO event_receipts (platform, delivery_id, event_type, received_at)
-       SELECT 1, printf('bench-op-expired-%d', value), 'command:request', ? + value
+       SELECT 1, printf('bench-op-expired-%d', value), 'command:queue', ? + value
        FROM json_each(?)`,
     )
       .bind(expiredAt, JSON.stringify(rows))
@@ -206,10 +208,10 @@ export async function seedOperationMapping(input: {
 export async function seedOperationBookings(input: {
   seed: SeedState;
   suffix: string;
-  memberCount: number;
+  bookingCount: number;
 }): Promise<number> {
   const timestamp = Date.now();
-  const requestRows = Array.from({ length: input.memberCount }, (_, index) => ({
+  const requestRows = Array.from({ length: input.bookingCount }, (_, index) => ({
     id: input.seed.scale + index + 1,
     position: index + 1,
   }));

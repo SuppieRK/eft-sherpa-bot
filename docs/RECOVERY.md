@@ -1,10 +1,14 @@
 # Recover a deployment
 
-**Warning** After **Release old raid memberships**, use a forward fix. An older Worker can create groups again. It cannot restore released memberships. If the step fails, check the deployed revision and the authenticated Worker endpoint. Run the deployment again after you correct the cause. The release operation is atomic and skips installations with no unfinished groups or waiting requests.
+**Warning** Migration 0020 permanently deletes the old group history. A Worker from before this update can fail after cleanup. Use a forward fix. Pause requests and scheduled work before an emergency restore. A restore can discard later bookings.
+
+If deployment stops, check the commit and D1 bookmark in the deployment evidence. Check the active Worker version and the D1 migration list. If 0020 did not finish, keep the compatible Worker. Correct the cause and run **Deploy production** again. The failed migration rolls back. A retry skips completed migrations. If 0020 finished, use only a Worker that supports request-only storage.
+
+If you must restore the previous schema, restore the database to the saved bookmark and restore the matching previous Worker before you resume traffic. Check open bookings, assignments, earned credit and activity totals.
 
 ## Restore Worker code
 
-Use this procedure when a new Worker version fails but D1 remains healthy.
+Use this procedure when a new Worker version fails but D1 remains healthy. Check that the selected version supports the current schema.
 
 Do not roll back to a version without game-mode support after the bot accepts a PvP Seasonal or PvP request. That version can mix incompatible requests. Apply a forward repair or deploy another verified mode-aware version.
 

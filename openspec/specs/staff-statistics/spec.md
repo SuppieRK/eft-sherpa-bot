@@ -2,7 +2,7 @@
 
 ## Individual requests (issue #67)
 
-Show submitted, open, helped and canceled counts. Show up to ten sherpas by helped requests. Preserve earned credit and increment it once on completion. Omit raid figures.
+Show submitted, open, helped and canceled counts. Show up to ten sherpas by helped requests. Preserve earned credit and increment it once on completion. Omit raid figures. Break ties by ascending Discord ID.
 
 This rule replaces all earlier requirements below for group raids, board controls and queue positions. Unrelated requirements still apply.
 

@@ -121,7 +121,7 @@ function twitchChallengeRequest(baseUrl, fixture, index) {
   });
 }
 
-function twitchCommandRequest(baseUrl, fixture, index, text, suffix, userSuffix = String(index)) {
+function twitchCommandRequest(baseUrl, fixture, index, text, suffix) {
   return signedTwitchRequest(baseUrl, fixture, {
     messageId: `profile-twitch-${suffix}-${index}`,
     messageType: "notification",
@@ -131,8 +131,8 @@ function twitchCommandRequest(baseUrl, fixture, index, text, suffix, userSuffix 
       event: {
         broadcaster_user_id: "100000000000001",
         broadcaster_user_login: "butcoffee",
-        chatter_user_id: `profile-twitch-user-${userSuffix}`,
-        chatter_user_login: `profile_viewer_${userSuffix}`,
+        chatter_user_id: `profile-twitch-user-${index}`,
+        chatter_user_login: `profile_viewer_${index}`,
         message_id: `profile-chat-${suffix}-${index}`,
         message: { text },
       },
@@ -296,23 +296,6 @@ async function replay() {
       const requests = [
         () => twitchChallengeRequest(baseUrl, fixture, index),
         () => discordPingRequest(baseUrl, fixture, index),
-        () =>
-          twitchCommandRequest(
-            baseUrl,
-            fixture,
-            index,
-            "!request pve customs Profile task",
-            "request",
-          ),
-        () =>
-          twitchCommandRequest(
-            baseUrl,
-            fixture,
-            index,
-            "!request pve",
-            "invalid",
-            `invalid-${index}`,
-          ),
         () => twitchCommandRequest(baseUrl, fixture, index, "!queue", "queue"),
         () => discordActivityRequest(baseUrl, fixture, index),
       ];

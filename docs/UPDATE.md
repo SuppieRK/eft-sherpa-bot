@@ -1,8 +1,10 @@
 # Update the bot
 
+New bookings use `/request` in Discord. Remove `!request` from your Twitch chat instructions. Existing bookings stay open. Viewers can still use `!queue`. No change to Twitch permissions is necessary.
+
 The maintainer will tell you when a verified release is ready. Do not sync an update that does not have a GitHub release.
 
-**Warning** This update ends all old group raids. It keeps bookings, individual assignments and earned credit. A Worker rollback cannot restore groups. Have the installer save a D1 recovery bookmark before the update.
+**Warning** This update permanently deletes old group raids and their history. It keeps bookings, individual assignments and earned credit. A Worker rollback cannot restore groups. The deployment saves a D1 recovery bookmark before the update.
 
 1. Open your `eft-sherpa-bot` fork.
 2. Select **Sync fork**.
@@ -20,7 +22,7 @@ The maintainer will tell you when a verified release is ready. Do not sync an up
 14. Select **Approve and deploy**.
 15. Confirm that the deployment summary shows Discord, Twitch, and Worker health as `ready`.
 
-Check **Release old raid memberships** in the deployment log. In the staff channel, use `/activity` and `/requests`. Delete old board and group messages when convenient. Their buttons no longer work. You can delete the unused `RECIPIENT_LIMIT` variable.
+Check **Apply request-only migrations** in the deployment log. In the staff channel, use `/activity` and `/requests`. Delete old board and group messages when convenient. Their buttons no longer work. You can delete the unused `RECIPIENT_LIMIT` variable.
 
 If deployment fails, do not run it repeatedly. Give the workflow URL to the technical installer.
 
