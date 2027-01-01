@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createWorker } from "../../src";
 import { type CommunityConfig, validateCommunityConfig } from "../../src/config/community";
+import { D1Metrics, instrumentD1Database } from "../../src/infrastructure/cloudflare/d1-metrics";
 import { D1MvpRepository } from "../../src/infrastructure/cloudflare/d1-mvp-repository";
 import type { CloudflareEnvironment } from "../../src/infrastructure/cloudflare/environment";
 import { seedBooking } from "../fixtures/booking";
@@ -1431,3 +1432,100 @@ it("moves to an inactive new Discord member without copying activity or Twitch, 
     ).raw(),
   ).toEqual([[12]]);
 });
+
+it("bounds both directions deep in a transferred queue with tied times", async () => {
+  await env.DB.prepare("INSERT INTO users(discord_user_id) VALUES('requester')").run();
+  await env.DB.prepare(`INSERT INTO help_requests(source_delivery_id,discord_user_id,in_game_name,map_id,game_mode,objective,created_at,updated_at)
+ SELECT key,'requester','PMC','woods',2,'Run '||(key+1),1,1 FROM json_each(?)`)
+    .bind(JSON.stringify(Array(1000).fill(1)))
+    .run();
+  for (const direction of ["next", "prev"]) {
+    const metrics = new D1Metrics();
+    const response = await worker.fetch(
+      await signedRequest(context({ type: 3, data: { custom_id: `queue:${direction}:980` } })),
+      { ...testEnvironment, DB: instrumentD1Database(env.DB, metrics) },
+      createExecutionContext(),
+    );
+    expect(await response.text()).toContain(direction === "next" ? "Run 981" : "Run 979");
+    expect(metrics.snapshot().rowsRead).toBeLessThan(80);
+  }
+});
+it("moves completed and canceled history without changing leader credit or losing the only live assignment", async () => {
+  const repo = new D1MvpRepository(env.DB);
+  for (let id = 1; id <= 3; id++) {
+    await seedBooking({
+      discordUserId: "100",
+      sourcePlatform: "discord",
+      sourceDeliveryId: String(id),
+      twitchLogin: "viewer",
+      gameMode: "pve",
+      mapId: "woods",
+      objective: "help",
+      observedAt: new Date(),
+    });
+    const args = { actor: "guide", requestId: id, now: Date.now(), streamer: false };
+    await repo.changeAssignment({ ...args, action: "take", revision: 0 });
+    if (id < 3)
+      await repo.changeAssignment({
+        ...args,
+        revision: 1,
+        action: id === 1 ? "complete" : "cancel",
+      });
+  }
+  const before = await repo.getStaffStatistics();
+  const prompt = await interact(transfer("100"), staff());
+  await interact({ custom_id: activityButton(prompt, "Confirm") }, staff());
+  expect(await repo.getStaffStatistics()).toEqual(before);
+  expect(
+    await env.DB.prepare(
+      "SELECT state,taken_by_discord_user_id,board_visible FROM help_requests WHERE discord_user_id='200' ORDER BY id",
+    ).raw(),
+  ).toEqual([
+    [2, "guide", null],
+    [3, null, null],
+    [1, "guide", 1],
+  ]);
+});
+it.each([true, false])(
+  "pings Discord independently and verifies Twitch names before a streamer Ping (%s)",
+  async (found) => {
+    await seedTwitchRequest(1);
+    const actor = config.discord.streamerUserId;
+    await env.DB.prepare(
+      "INSERT INTO users(discord_user_id,twitch_user_id,twitch_login) VALUES(?,'guide','lead')",
+    )
+      .bind(actor)
+      .run();
+    await activityInteraction("open");
+    const first = outbound.find((c) => JSON.stringify(c.body).includes("PvE"))?.body;
+    await activityInteraction("take", activityButton(first, "Take"), actor);
+    const manage = activityButton(
+      outbound.findLast((c) => c.url.endsWith("/message-1"))?.body,
+      "Manage",
+    );
+    const panel = await (await activityInteraction("manage", manage, actor)).json();
+    const calls = vi.spyOn(globalThis, "fetch").mockImplementation((url) => {
+      if (new URL(url instanceof Request ? url.url : url).pathname.endsWith("/users"))
+        return Promise.resolve(
+          Response.json({
+            data: found
+              ? [
+                  { id: "pull-twitch-1", login: "renamed" },
+                  { id: "guide", login: "current_guide" },
+                ]
+              : [],
+          }),
+        );
+      return Promise.resolve(Response.json({ data: [{ message_id: "sent", is_sent: true }] }));
+    });
+    await activityInteraction("ping", activityButton(panel, "Ping"), actor);
+    expect(
+      outbound.filter(
+        (c) => c.method === "POST" && c.url.includes(config.discord.requestChannelId),
+      ),
+    ).toHaveLength(1);
+    if (found)
+      expect(JSON.stringify(calls.mock.calls)).toContain("@renamed current_guide is ready");
+    else expect(calls).toHaveBeenCalledTimes(1);
+  },
+);

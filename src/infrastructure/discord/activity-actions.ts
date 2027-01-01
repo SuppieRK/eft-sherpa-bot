@@ -2,12 +2,16 @@ import { resolveTarkovMap } from "../../domain/maps/catalog";
 import { appendRaidBringSuffix } from "../../domain/raid-call";
 import type { DiscordInteractionDependencies } from "../../index";
 import { recordActivity } from "../cloudflare/activity";
-import { currentTwitchLogin, sendTwitchChatMessage } from "../twitch/twitch-api";
+import { currentTwitchContacts, sendTwitchChatMessage } from "../twitch/twitch-api";
 import { button, modeTitle, publishActivity, safeText } from "./activity-board";
 import type { DiscordMessageComponentInteraction } from "./interactions";
 import { createDiscordMessage, updateDiscordInteractionResponse } from "./messages";
 
-function privateReply(content: string, buttons: ReturnType<typeof button>[] = [], update = false) {
+export function privateReply(
+  content: string,
+  buttons: ReturnType<typeof button>[] = [],
+  update = false,
+) {
   return Response.json({
     type: update ? 7 : 4,
     data: {
@@ -22,6 +26,7 @@ function privateReply(content: string, buttons: ReturnType<typeof button>[] = []
 interface AssignmentDetails {
   map_id: string;
   twitch_contact: string | null;
+  leader_twitch: string | null;
   objective: string;
   leader: string | null;
   contact: string;
@@ -118,15 +123,18 @@ async function pingRequester(
     });
     const twitch =
       streamer && row.twitch_contact
-        ? currentTwitchLogin(background, communityConfig.twitch.clientId, row.twitch_contact).then(
-            (login) => {
-              if (!login) throw new Error("Twitch contact unavailable");
-              return sendTwitchChatMessage(background, communityConfig.twitch, {
-                broadcasterId: communityConfig.twitch.broadcasterUserId,
-                message: `@${login} Your sherpa is ready for ${destination} Check Discord.`,
-              });
-            },
-          )
+        ? currentTwitchContacts(
+            background,
+            communityConfig.twitch.clientId,
+            row.twitch_contact,
+            row.leader_twitch,
+          ).then((login) => {
+            if (!login) throw new Error("Twitch contact unavailable");
+            return sendTwitchChatMessage(background, communityConfig.twitch, {
+              broadcasterId: communityConfig.twitch.broadcasterUserId,
+              message: `@${login.viewer} ${login.leader} is ready for ${destination} Check Discord.`,
+            });
+          })
         : undefined;
     const outcomes = await Promise.allSettled(twitch ? [discord, twitch] : [discord]);
     const status = outcomes
@@ -210,7 +218,7 @@ export async function activityAction(
   }
   const row =
     await environment.DB.prepare(`SELECT r.game_mode,r.map_id,r.objective,r.notes,r.in_game_name,u.twitch_user_id twitch_contact,
-r.taken_by_discord_user_id leader,b.message_id,r.discord_user_id contact
+(SELECT twitch_user_id FROM users WHERE discord_user_id=r.taken_by_discord_user_id) leader_twitch,r.taken_by_discord_user_id leader,b.message_id,r.discord_user_id contact
 FROM help_requests r JOIN activity_board_messages b USING(game_mode) JOIN users u USING(discord_user_id)
 WHERE r.id=? AND r.action_revision=? AND r.state=1`)
       .bind(requestId, revision)

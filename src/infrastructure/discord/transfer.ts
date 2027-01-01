@@ -1,5 +1,5 @@
 import type { DiscordInteractionDependencies } from "../../index";
-import { refreshAfterRequestChange } from "./activity-actions";
+import { refreshAfterRequestChange, privateReply as reply } from "./activity-actions";
 import { button, safeText } from "./activity-board";
 import type {
   DiscordApplicationCommandInteraction,
@@ -7,28 +7,17 @@ import type {
 } from "./interactions";
 
 type Interaction = DiscordApplicationCommandInteraction | DiscordMessageComponentInteraction;
-function reply(content: string, buttons: ReturnType<typeof button>[] = []) {
-  return Response.json({
-    type: 4,
-    data: {
-      content,
-      flags: 64,
-      allowed_mentions: { parse: [] },
-      components: buttons.length ? [{ type: 1, components: buttons }] : [],
-    },
-  });
-}
 const stale = "The accounts changed. Start /transfer again.";
 // Prefix searches are limited to five candidates. Never resolve a name directly into a transfer.
 async function search(db: D1Database, query: string, to: string) {
-  const prefix = `${query.replaceAll(/[\\%_]/g, "\\$&")}%`;
+  const prefix = `${query.replaceAll(/[!%_]/g, "!$&")}%`;
   const { results } = await db
     .prepare(`SELECT discord_user_id id,discord_display_name name,twitch_login login FROM users
  WHERE discord_user_id IN (
  SELECT discord_user_id FROM users WHERE discord_user_id=?1
- UNION SELECT discord_user_id FROM (SELECT discord_user_id FROM users WHERE discord_display_name LIKE ?2 ESCAPE '\\' LIMIT 6)
- UNION SELECT discord_user_id FROM (SELECT discord_user_id FROM users WHERE twitch_login LIKE ?2 ESCAPE '\\' LIMIT 6)
- UNION SELECT discord_user_id FROM (SELECT DISTINCT discord_user_id FROM help_requests WHERE in_game_name LIKE ?2 ESCAPE '\\' LIMIT 6)
+ UNION SELECT discord_user_id FROM (SELECT discord_user_id FROM users WHERE discord_display_name LIKE ?2 ESCAPE '!' LIMIT 6)
+ UNION SELECT discord_user_id FROM (SELECT discord_user_id FROM users WHERE twitch_login LIKE ?2 ESCAPE '!' LIMIT 6)
+ UNION SELECT discord_user_id FROM (SELECT DISTINCT discord_user_id FROM help_requests WHERE in_game_name LIKE ?2 ESCAPE '!' LIMIT 6)
  ) AND discord_user_id<>?3 ORDER BY discord_user_id=?1 DESC,discord_user_id LIMIT 6`)
     .bind(query, prefix, to)
     .all<{ id: string; name: string | null; login: string | null }>();
@@ -50,22 +39,28 @@ async function search(db: D1Database, query: string, to: string) {
     choices.map((row, i) => button(String(i + 1), `transfer:pick:${row.id}:${to}`)),
   );
 }
-const snapshot = `SELECT json_array(u.discord_user_id,u.twitch_user_id,count(*),max(r.id),sum(r.action_revision),sum(r.state=1),
- max(iif(r.state=1,r.taken_by_discord_user_id,NULL))) value
+const snapshot = `SELECT u.discord_user_id id,u.twitch_user_id twitch,count(*) total,max(r.id) latest,
+ sum(r.action_revision) revisions,sum(r.state=1) opened,max(iif(r.state=1,r.taken_by_discord_user_id,NULL)) leader
  FROM users u JOIN help_requests r USING(discord_user_id)
  WHERE u.discord_user_id IN (?1,?2) GROUP BY u.discord_user_id ORDER BY u.discord_user_id`;
-const fingerprint = `SELECT json_group_array(value) AS snapshot FROM (${snapshot})`;
-type Account = [string, string | null, number, number, number, number, string | null];
+const fingerprint = `SELECT json_group_array(json_object('id',id,'twitch',twitch,'total',total,
+ 'latest',latest,'revisions',revisions,'opened',opened,'leader',leader)) AS snapshot FROM (${snapshot})`;
+interface Account {
+  id: string;
+  total: number;
+  opened: number;
+  leader: string | null;
+}
 async function inspect(db: D1Database, from: string, to: string) {
   const data = await db.prepare(fingerprint).bind(from, to).first<string>("snapshot");
-  const accounts = JSON.parse(data ?? "[]").map((row: string) => JSON.parse(row)) as Account[];
+  const accounts = JSON.parse(data ?? "[]") as Account[];
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(data ?? ""));
   const token = Array.from(new Uint8Array(digest, 0, 12), (byte) =>
     byte.toString(16).padStart(2, "0"),
   ).join("");
   return {
-    source: accounts.find((a) => a[0] === from),
-    target: accounts.find((a) => a[0] === to),
+    source: accounts.find((a) => a.id === from),
+    target: accounts.find((a) => a.id === to),
     data,
     token,
   };
@@ -73,10 +68,10 @@ async function inspect(db: D1Database, from: string, to: string) {
 async function preview(db: D1Database, from: string, to: string) {
   const { source, target, token } = await inspect(db, from, to);
   if (!source) return reply(stale);
-  const conflict = source[6] && target?.[6];
+  const conflict = source.leader && target?.leader;
   return reply(
-    `Move **${source[2]} requests** (${source[5]} open) from <@${from}> (${from}) to <@${to}> (${to})?
-The new account has ${target?.[5] ?? 0} open requests. Its Twitch link and activity stay unchanged. Delete the old profile and disconnect its Twitch account.${conflict ? " Both have a sherpa. Release the old account’s assignment." : ""}`,
+    `Move **${source.total} requests** (${source.opened} open) from <@${from}> (${from}) to <@${to}> (${to})?
+The new account has ${target?.opened ?? 0} open requests. Its Twitch link and activity stay unchanged. This deletes the old profile and disconnects its Twitch account.${conflict ? " Both have a sherpa. This releases the old account’s assignment." : ""}`,
     [
       button("Confirm", `transfer:move:${from}:${to}:${token}`, false, 4),
       button("Back", "transfer:back"),
@@ -121,7 +116,7 @@ async function move(
   ]);
   if (!receipt?.meta.changes) return reply(stale);
   refreshAfterRequestChange(deps);
-  return reply(`Moved ${source[2]} requests to <@${to}>. The old account is disconnected.`);
+  return reply(`Moved ${source.total} requests to <@${to}>. The old account is disconnected.`);
 }
 export function transferRequests(interaction: Interaction, deps: DiscordInteractionDependencies) {
   const db = deps.environment.DB;

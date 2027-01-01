@@ -46,7 +46,8 @@ export function modeTitle(mode: number) {
 }
 
 export function requestHeader(row: ActivityRow) {
-  const contact = `${row.twitch_login ? `**${safeText(row.twitch_login, 55)}** · ` : ""}**<@${row.contact}>**`;
+  const twitch = row.twitch_login ? `**${safeText(row.twitch_login, 55)}** · ` : "";
+  const contact = `${twitch}**<@${row.contact}>**`;
   const relative = (ms: number) => `<t:${Math.floor(ms / 1000)}:R>`;
   return `${contact} · ${relative(row.created_at)} · Last active ${row.active === null ? "N/A" : relative(row.active)}`;
 }

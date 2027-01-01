@@ -155,6 +155,47 @@ async function bookingPrompt(
     data: buildDiscordRequestModal(mode, form?.name ? { inGameName: form.name } : undefined),
   });
 }
+async function linkedAccount(
+  interaction: DiscordApplicationCommandInteraction | DiscordMessageComponentInteraction,
+  deps: DiscordInteractionDependencies,
+  profile: { id: string; login: string },
+) {
+  const db = deps.environment.DB;
+  const actor = interaction.discordUserId;
+  const key = `link:disconnect:${profile.id}`;
+  const control = interaction.type === "message_component" ? interaction.customId : "";
+  if (control === `${key}:confirm`) {
+    const [, result] = await db.batch([
+      discordReceipt(db, interaction.interactionId, "unlink"),
+      db
+        .prepare(
+          "UPDATE users SET twitch_user_id=NULL,twitch_login=NULL WHERE changes()=1 AND discord_user_id=? AND twitch_user_id=?",
+        )
+        .bind(actor, profile.id),
+      db
+        .prepare("DELETE FROM twitch_link_attempts WHERE changes()=1 AND discord_user_id=?")
+        .bind(actor),
+    ]);
+    if (result?.meta.changes) refreshAfterRequestChange(deps);
+    return discordEphemeralMessage(
+      result?.meta.changes
+        ? "Twitch disconnected. Use /link-twitch to connect again."
+        : "Use /link-twitch to check your account.",
+    );
+  }
+  const confirm = control === key;
+  return discordEphemeralMessage(
+    `Connected to **${safeText(profile.login, 55)}**.${confirm ? " Disconnect Twitch? Your requests will stay open." : ""}`,
+    [
+      {
+        type: 1,
+        components: [
+          button(confirm ? "Confirm" : "Disconnect", confirm ? `${key}:confirm` : key, false, 4),
+        ],
+      },
+    ],
+  );
+}
 async function linkPrompt(
   interaction: DiscordApplicationCommandInteraction | DiscordMessageComponentInteraction,
   deps: DiscordInteractionDependencies,
@@ -167,41 +208,8 @@ async function linkPrompt(
     .bind(actor)
     .first<{ id: string | null; login: string | null }>();
   if (!profile) return discordEphemeralMessage("Book with /request first. Twitch is optional.");
-  if (profile.id && profile.login) {
-    const key = `link:disconnect:${profile.id}`;
-    const control = interaction.type === "message_component" ? interaction.customId : "";
-    if (control === `${key}:confirm`) {
-      const [, result] = await db.batch([
-        discordReceipt(db, interaction.interactionId, "unlink"),
-        db
-          .prepare(
-            "UPDATE users SET twitch_user_id=NULL,twitch_login=NULL WHERE changes()=1 AND discord_user_id=? AND twitch_user_id=?",
-          )
-          .bind(actor, profile.id),
-        db
-          .prepare("DELETE FROM twitch_link_attempts WHERE changes()=1 AND discord_user_id=?")
-          .bind(actor),
-      ]);
-      if (result?.meta.changes) refreshAfterRequestChange(deps);
-      return discordEphemeralMessage(
-        result?.meta.changes
-          ? "Twitch disconnected. Use /link-twitch to connect again."
-          : "Use /link-twitch to check your account.",
-      );
-    }
-    const confirm = control === key;
-    return discordEphemeralMessage(
-      `Connected to **${safeText(profile.login, 55)}**.${confirm ? " Disconnect Twitch? Your requests will stay open." : ""}`,
-      [
-        {
-          type: 1,
-          components: [
-            button(confirm ? "Confirm" : "Disconnect", confirm ? `${key}:confirm` : key, false, 4),
-          ],
-        },
-      ],
-    );
-  }
+  if (profile.id && profile.login)
+    return linkedAccount(interaction, deps, { id: profile.id, login: profile.login });
   if (interaction.type === "message_component" && interaction.customId !== "link:start")
     return discordEphemeralMessage("Use /link-twitch to check your account.");
   const url = await beginLink(environment, actor, interaction.interactionId);
@@ -232,38 +240,34 @@ async function handleDiscordApplicationCommand(
   interaction: DiscordApplicationCommandInteraction,
   dependencies: DiscordInteractionDependencies,
 ): Promise<Response> {
-  if (interaction.commandName === "transfer")
-    return hasStaffAccess(interaction, dependencies.communityConfig)
-      ? transferRequests(interaction, dependencies)
-      : staffDenied();
-  if (interaction.commandName === "help") return help(interaction, dependencies);
-  if (interaction.commandName === DISCORD_STAFF_STATS_COMMAND) {
-    if (!hasStaffAccess(interaction, dependencies.communityConfig)) return staffDenied();
-    return discordEphemeralInsights(
-      renderStaffStatistics(await dependencies.repository.getStaffStatistics()),
-    );
+  switch (interaction.commandName) {
+    case "help":
+      return help(interaction, dependencies);
+    case DISCORD_REQUEST_COMMAND:
+      return bookingPrompt(interaction, dependencies);
+    case DISCORD_LINK_TWITCH_COMMAND:
+      return linkPrompt(interaction, dependencies);
+    case "queue":
+      return personalQueue(interaction, dependencies);
   }
-  if (interaction.commandName === "requests") {
-    if (!hasStaffAccess(interaction, dependencies.communityConfig)) return staffDenied();
-    return reviewRequests(interaction, dependencies);
+  if (!hasStaffAccess(interaction, dependencies.communityConfig)) return staffDenied();
+  switch (interaction.commandName) {
+    case "transfer":
+      return transferRequests(interaction, dependencies);
+    case DISCORD_STAFF_STATS_COMMAND:
+      return discordEphemeralInsights(
+        renderStaffStatistics(await dependencies.repository.getStaffStatistics()),
+      );
+    case "requests":
+      return reviewRequests(interaction, dependencies);
+    case "activity":
+      dependencies.context.waitUntilTask("discord.activity", (environment) =>
+        openActivity(environment, dependencies.communityConfig, interaction),
+      );
+      return Response.json({ type: 5, data: { flags: 64 } });
+    default:
+      return new Response("Unsupported application command", { status: 400 });
   }
-  if (interaction.commandName === "activity") {
-    if (!hasStaffAccess(interaction, dependencies.communityConfig)) return staffDenied();
-    dependencies.context.waitUntilTask("discord.activity", (environment) =>
-      openActivity(environment, dependencies.communityConfig, interaction),
-    );
-    return Response.json({ type: 5, data: { flags: 64 } });
-  }
-  if (interaction.commandName === DISCORD_REQUEST_COMMAND) {
-    return bookingPrompt(interaction, dependencies);
-  }
-  if (interaction.commandName === DISCORD_LINK_TWITCH_COMMAND) {
-    return linkPrompt(interaction, dependencies);
-  }
-  if (interaction.commandName === "queue") {
-    return personalQueue(interaction, dependencies);
-  }
-  return new Response("Unsupported application command", { status: 400 });
 }
 
 async function staffListAction(

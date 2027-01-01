@@ -41,7 +41,7 @@ CREATE TABLE bookings (
 );
 
 CREATE VIEW owned_history AS
- SELECT r.*,iif(source_platform=0,r.discord_user_id,u.discord_user_id) owner
+ SELECT r.*,u.in_game_name saved_name,iif(source_platform=0,r.discord_user_id,u.discord_user_id) owner
  FROM help_requests r LEFT JOIN user_mappings u ON r.twitch_user_id=u.twitch_user_id;
 
 INSERT INTO users
@@ -54,10 +54,13 @@ INSERT INTO users
  LEFT JOIN user_mappings u ON u.discord_user_id=h.owner
  LEFT JOIN recent_activity d ON d.platform=0 AND d.user_id=h.owner
  LEFT JOIN recent_activity t ON t.platform=1 AND t.user_id=u.twitch_user_id AND u.twitch_link_verified_at IS NOT NULL;
-UPDATE users SET expiry_processed=1 WHERE last_active_at<=unixepoch()*1000-3600000;
+CREATE TABLE activity_cutoff (at_ms INTEGER NOT NULL);
+INSERT INTO activity_cutoff VALUES(unixepoch()*1000-3600000);
+UPDATE users SET expiry_processed=1 WHERE last_active_at<=(SELECT at_ms FROM activity_cutoff);
 INSERT INTO bookings
  SELECT id,iif(source_platform=0,source_delivery_id,'twitch:'||source_delivery_id),owner,
-  in_game_name,game_mode,map_id,objective,notes,max(state,1),created_at,updated_at,
+  CASE WHEN source_platform=1 AND lower(in_game_name)=twitch_login THEN coalesce(saved_name,in_game_name) ELSE in_game_name END,
+  game_mode,map_id,objective,notes,max(state,1),created_at,updated_at,
   taken_by_discord_user_id,coalesce(action_revision,0)+1,NULL
  FROM owned_history;
 DROP VIEW owned_history;
@@ -149,11 +152,24 @@ CREATE TABLE integrity_check_21 (valid INTEGER NOT NULL CHECK(valid=1));
 INSERT INTO integrity_check_21 SELECT
  NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)
  AND (SELECT count(*) FROM activity_board_messages)=3
- AND (SELECT sum(open_count) FROM activity_board_messages)=(SELECT count(*) FROM help_requests WHERE state=1)
+ AND NOT EXISTS (
+   SELECT 1 FROM activity_board_messages b
+   WHERE b.open_count<>(SELECT count(*) FROM help_requests WHERE game_mode=b.game_mode AND state=1)
+    OR b.available_count<>(SELECT count(*) FROM help_requests r JOIN users u USING(discord_user_id)
+      WHERE r.game_mode=b.game_mode AND r.state=1 AND r.taken_by_discord_user_id IS NULL
+      AND u.last_active_at>(SELECT at_ms FROM activity_cutoff)
+      AND u.discord_user_id NOT IN (SELECT discord_user_id FROM help_requests WHERE state=1 AND taken_by_discord_user_id IS NOT NULL)))
+ AND NOT EXISTS (
+   SELECT 1 FROM help_requests r JOIN users u USING(discord_user_id)
+   WHERE (r.board_visible IS 1)<>(r.state=1 AND (r.taken_by_discord_user_id IS NOT NULL OR
+     (coalesce(u.last_active_at,0)>(SELECT at_ms FROM activity_cutoff) AND NOT EXISTS(
+       SELECT 1 FROM help_requests a WHERE a.discord_user_id=r.discord_user_id AND a.state=1 AND a.taken_by_discord_user_id IS NOT NULL)))))
+
  AND (SELECT submitted_requests,helped_requests,open_requests,canceled_requests,credited_leader_count FROM staff_statistics_summary)=
  (SELECT count(*),count(*) FILTER(WHERE state=2),count(*) FILTER(WHERE state=1),count(*) FILTER(WHERE state=3),
  (SELECT count(*) FROM staff_leader_statistics) FROM help_requests);
 DROP TABLE integrity_check_21;
+DROP TABLE activity_cutoff;
 
 CREATE TRIGGER count_booking AFTER INSERT ON help_requests WHEN NEW.state=1
 BEGIN

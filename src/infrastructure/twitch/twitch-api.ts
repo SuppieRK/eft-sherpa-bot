@@ -7,12 +7,14 @@ export interface TwitchApplicationIdentity {
   readonly botUserId: string;
 }
 
-export async function currentTwitchLogin(
+export async function currentTwitchContacts(
   environment: CloudflareEnvironment,
   clientId: string,
   id: string,
+  leaderId: string | null,
 ) {
   const ids = new URLSearchParams({ id });
+  if (leaderId) ids.append("id", leaderId);
   const response = await fetch(`${environment.TWITCH_API_BASE_URL}/users?${ids.toString()}`, {
     headers: {
       Authorization: `Bearer ${requireEnvironmentValue(environment, "TWITCH_APP_ACCESS_TOKEN")}`,
@@ -26,8 +28,11 @@ export async function currentTwitchLogin(
     .json<{ data?: { id: string; login: string }[] }>()
     .catch(() => null);
   const users = payload?.data;
-  const user = Array.isArray(users) ? users.find((item) => item?.id === id) : undefined;
-  return typeof user?.login === "string" ? normalizeTwitchLogin(user.login) : undefined;
+  if (!Array.isArray(users)) return;
+  const login = (key: string | null) =>
+    normalizeTwitchLogin(users.find((item) => item?.id === key)?.login ?? "");
+  const viewer = login(id);
+  return viewer ? { viewer, leader: login(leaderId) ?? "Your sherpa" } : undefined;
 }
 
 export class TwitchApiError extends Error {

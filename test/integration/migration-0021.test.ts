@@ -30,6 +30,24 @@ VALUES (0,'a','a','1','11','First','woods','Extract',1,1,1,'lead'),
   await expect(migrate()).rejects.toThrow("interrupted");
   expect(await db.prepare("SELECT count(*) FROM help_requests").raw()).toEqual([[6]]);
   await db.prepare("DROP TRIGGER interrupt").run();
+  const migration = migrations[20];
+  if (!migration) throw new Error("Missing migration");
+  const corrupt = {
+    ...migration,
+    queries: migration.queries.map((q) =>
+      q.replace(
+        "count(board_visible) FILTER(WHERE taken_by_discord_user_id IS NULL)",
+        "count(board_visible)",
+      ),
+    ),
+  };
+  await expect(applyD1Migrations(db, [corrupt])).rejects.toThrow("CHECK constraint");
+  expect(await db.prepare("SELECT count(*) FROM help_requests").raw()).toEqual([[6]]);
+  await db.prepare("UPDATE user_mappings SET in_game_name='Saved' WHERE twitch_login='a'").run();
+  await db
+    .prepare(`INSERT INTO help_requests(source_platform,source_delivery_id,twitch_login,twitch_user_id,in_game_name,map_id,objective,state,created_at,updated_at)
+VALUES(1,'old','a','11','A','woods','goal',3,10,10)`)
+    .run();
   await migrate();
   await migrate();
   expect(
@@ -54,6 +72,7 @@ VALUES (0,'a','a','1','11','First','woods','Extract',1,1,1,'lead'),
     [2, "1", "Second", null, null],
     [3, "2", "Third", null, null],
     [6, "3", "Other", null, null],
+    [7, "1", "Saved", null, null],
   ]);
   expect(
     await db
@@ -66,6 +85,6 @@ VALUES (0,'a','a','1','11','First','woods','Extract',1,1,1,'lead'),
         "SELECT submitted_requests,open_requests,helped_requests,canceled_requests FROM staff_statistics_summary",
       )
       .raw(),
-  ).toEqual([[4, 3, 0, 1]]);
+  ).toEqual([[5, 3, 0, 2]]);
   expect(await db.prepare("PRAGMA foreign_key_check").raw()).toEqual([]);
 });

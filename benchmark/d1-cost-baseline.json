@@ -83,7 +83,7 @@
       "statements": 3,
       "bindingCalls": 3,
       "rowsRead": 26,
-      "rowsWritten": 9
+      "rowsWritten": 10
     },
     "100:discord.queue.cancel": {
       "statements": 4,
@@ -113,7 +113,7 @@
       "statements": 5,
       "bindingCalls": 5,
       "rowsRead": 119,
-      "rowsWritten": 54
+      "rowsWritten": 55
     },
     "100:discord.activity.release.all": {
       "statements": 4,
@@ -239,7 +239,7 @@
       "statements": 3,
       "bindingCalls": 3,
       "rowsRead": 26,
-      "rowsWritten": 9
+      "rowsWritten": 10
     },
     "1000:discord.queue.cancel": {
       "statements": 4,
@@ -269,7 +269,7 @@
       "statements": 5,
       "bindingCalls": 5,
       "rowsRead": 119,
-      "rowsWritten": 54
+      "rowsWritten": 55
     },
     "1000:discord.activity.release.all": {
       "statements": 4,
@@ -413,7 +413,7 @@
       "statements": 3,
       "bindingCalls": 3,
       "rowsRead": 26,
-      "rowsWritten": 9
+      "rowsWritten": 10
     },
     "10000:discord.queue.cancel": {
       "statements": 4,
@@ -443,7 +443,7 @@
       "statements": 5,
       "bindingCalls": 5,
       "rowsRead": 119,
-      "rowsWritten": 54
+      "rowsWritten": 55
     },
     "10000:discord.activity.release.all": {
       "statements": 4,
@@ -569,7 +569,7 @@
       "statements": 3,
       "bindingCalls": 3,
       "rowsRead": 26,
-      "rowsWritten": 9
+      "rowsWritten": 10
     },
     "100000:discord.queue.cancel": {
       "statements": 4,
@@ -599,7 +599,7 @@
       "statements": 5,
       "bindingCalls": 5,
       "rowsRead": 119,
-      "rowsWritten": 54
+      "rowsWritten": 55
     },
     "100000:discord.activity.release.all": {
       "statements": 4,
@@ -825,7 +825,7 @@
       "assignment.take": {
         "statements": 1,
         "rowsRead": 12,
-        "rowsWritten": 7
+        "rowsWritten": 8
       },
       "board.claim": {
         "statements": 1,
@@ -885,7 +885,7 @@
       "assignment.take": {
         "statements": 1,
         "rowsRead": 99,
-        "rowsWritten": 48
+        "rowsWritten": 49
       },
       "board.claim": {
         "statements": 1,
@@ -1199,7 +1199,7 @@
       "assignment.take": {
         "statements": 1,
         "rowsRead": 12,
-        "rowsWritten": 7
+        "rowsWritten": 8
       },
       "board.claim": {
         "statements": 1,
@@ -1259,7 +1259,7 @@
       "assignment.take": {
         "statements": 1,
         "rowsRead": 99,
-        "rowsWritten": 48
+        "rowsWritten": 49
       },
       "board.claim": {
         "statements": 1,
@@ -1627,7 +1627,7 @@
       "assignment.take": {
         "statements": 1,
         "rowsRead": 12,
-        "rowsWritten": 7
+        "rowsWritten": 8
       },
       "board.claim": {
         "statements": 1,
@@ -1687,7 +1687,7 @@
       "assignment.take": {
         "statements": 1,
         "rowsRead": 99,
-        "rowsWritten": 48
+        "rowsWritten": 49
       },
       "board.claim": {
         "statements": 1,
@@ -2001,7 +2001,7 @@
       "assignment.take": {
         "statements": 1,
         "rowsRead": 12,
-        "rowsWritten": 7
+        "rowsWritten": 8
       },
       "board.claim": {
         "statements": 1,
@@ -2061,7 +2061,7 @@
       "assignment.take": {
         "statements": 1,
         "rowsRead": 99,
-        "rowsWritten": 48
+        "rowsWritten": 49
       },
       "board.claim": {
         "statements": 1,
