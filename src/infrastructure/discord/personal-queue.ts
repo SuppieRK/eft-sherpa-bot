@@ -21,10 +21,9 @@ interface Booking {
 // Only a transferred or imported queue can be longer.
 const SHOWN = 25;
 const WITH_BUTTON = 12;
-function describe(row: Booking, goal = 150) {
+function heading(row: Booking) {
   const leader = row.taken_by_discord_user_id ? ` · With <@${row.taken_by_discord_user_id}>` : "";
-  const text = goal < 10 ? "" : `\n${safeText(row.objective, goal)}`;
-  return `**${mapLabel(row)}** · ${modeTitle(row.game_mode)} · EFT **${safeText(row.in_game_name, 64)}** · <t:${Math.floor(row.created_at / 1000)}:R>${leader}${text}`;
+  return `**${mapLabel(row)}** · ${modeTitle(row.game_mode)} · EFT **${safeText(row.in_game_name, 64)}** · <t:${Math.floor(row.created_at / 1000)}:R>${leader}`;
 }
 function reply(
   update: boolean,
@@ -48,18 +47,23 @@ function mapLabel(row: Booking) {
 }
 function render(rows: Booking[], update: boolean, editable: boolean, notice: string) {
   const visible = rows.slice(0, SHOWN);
-  const goal = Math.min(150, Math.floor(3800 / Math.max(visible.length, 1)) - 150);
-  const buttons = editable ? WITH_BUTTON : 0;
-  const items: unknown[] = visible.slice(0, buttons).map((row) => ({
-    type: 9,
-    components: [{ type: 10, content: describe(row, goal) }],
-    accessory: button("Cancel", `queue:ask:${row.id}:${row.action_revision}`, false, 4),
-  }));
-  const others = visible.slice(buttons).map((row) => describe(row, goal));
-  if (others.length) items.push({ type: 10, content: others.join("\n") });
   const empty = rows.length ? "" : "\nUse /request to book.";
   const hidden = rows.length > SHOWN ? `\nThis list shows the first ${SHOWN}.` : "";
-  return reply(update, `## Your open requests${notice}${empty}${hidden}`, items, []);
+  const title = `## Your open requests${notice}${empty}${hidden}`;
+  const headings = visible.map(heading);
+  // Reserve two line breaks per run, then share the remaining space between goals.
+  const remaining = 4000 - title.length - headings.join("").length;
+  const goal = Math.min(150, Math.floor(remaining / Math.max(1, visible.length)) - 2);
+  const descriptions = visible.map((row, i) => `${headings[i]}\n${safeText(row.objective, goal)}`);
+  const buttons = editable ? WITH_BUTTON : 0;
+  const items: unknown[] = visible.slice(0, buttons).map((row, i) => ({
+    type: 9,
+    components: [{ type: 10, content: descriptions[i] }],
+    accessory: button("Cancel", `queue:ask:${row.id}:${row.action_revision}`, false, 4),
+  }));
+  const others = descriptions.slice(buttons);
+  if (others.length) items.push({ type: 10, content: others.join("\n") });
+  return reply(update, title, items, []);
 }
 async function cancel(
   deps: DiscordInteractionDependencies,
@@ -79,7 +83,7 @@ async function cancel(
     if (row)
       return reply(
         true,
-        `Cancel this request?\n${describe(row)}`,
+        `Cancel this request?\n${heading(row)}\n${safeText(row.objective, 150)}`,
         [],
         [
           button("Confirm", `queue:cancel:${id}:${revision}`, false, 4),

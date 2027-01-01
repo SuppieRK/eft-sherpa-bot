@@ -74,7 +74,7 @@ DROP TABLE user_mappings;
 ALTER TABLE bookings RENAME TO help_requests;
 DELETE FROM twitch_link_attempts;
 
--- A receipt only marks a delivery as handled. Signed deliveries expire after ten minutes.
+-- Keep the full replay window, including Ping controls on existing panels.
 CREATE TABLE receipts (
  platform INTEGER NOT NULL CHECK(platform IN (0,1)),
  delivery_id TEXT NOT NULL,
@@ -83,7 +83,7 @@ CREATE TABLE receipts (
  PRIMARY KEY(platform,delivery_id)
 ) WITHOUT ROWID;
 INSERT INTO receipts SELECT platform,delivery_id,event_type,received_at FROM event_receipts
- WHERE received_at>(unixepoch()-3600)*1000;
+ WHERE received_at>=(unixepoch()-86400)*1000;
 DROP TABLE event_receipts;
 ALTER TABLE receipts RENAME TO event_receipts;
 CREATE INDEX event_receipts_received_idx ON event_receipts(received_at);

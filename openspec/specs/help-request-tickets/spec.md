@@ -20,4 +20,4 @@ Use the signed Twitch ID to look up an open requester. An observation at least f
 
 ### Requirement: Assignment and closure
 
-Follow [activity rules](../../../docs/activity-board.md). One active assignment hides the owner’s other requests. Completion credits the assigned sherpa once. Release and cancellation give no credit. Restore unassigned runs only for an active owner.
+Follow [activity rules](../../../docs/activity-board.md). The first scheduled sweep after the five-minute redraw interval must publish any deferred activity time without another observation. One active assignment hides the owner’s other requests. Completion credits the assigned sherpa once. Release and cancellation give no credit. Restore unassigned runs only for an active owner.

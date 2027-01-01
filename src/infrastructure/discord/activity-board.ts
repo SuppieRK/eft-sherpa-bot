@@ -319,8 +319,8 @@ type Posted = { game_mode: number; message_id: string };
 
 async function claimBoards(db: D1Database, token: string, leaseUntil: number, all: boolean) {
   const { results } = await db
-    .prepare(`/* d1:board.claim */ UPDATE activity_board_messages SET lease_token=?1,lease_until=?2,version=version+(version=rendered)
-    WHERE ${all ? "1" : "rendered<version"} AND (lease_until IS NULL OR lease_until<=?3) RETURNING *,${firstPage}`)
+    .prepare(`/* d1:board.claim */ UPDATE activity_board_messages SET activity_pending=0,lease_token=?1,lease_until=?2,version=version+(version=rendered)
+    WHERE ${all ? "1" : "(rendered<version OR (activity_pending=1 AND rendered_at<=?3-300000))"} AND (lease_until IS NULL OR lease_until<=?3) RETURNING *,${firstPage}`)
     .bind(token, leaseUntil, Date.now())
     .all<Board>();
   return results;

@@ -236,3 +236,29 @@ it("honors a Take already displayed when a viewer goes idle", async () => {
   ).toBe(true);
   await checkCounters();
 });
+
+it("restores released runs when polling finds activity from just before expiry", async () => {
+  await book("a");
+  await book("b", "woods", "pvp");
+  await db.prepare("UPDATE users SET twitch_user_id='42',twitch_login='viewer'").run();
+  const input = { requestId: 1, actor: "s", streamer: false };
+  expect(await repo.changeAssignment({ ...input, action: "take", revision: 0, now })).toBe(true);
+  expect(
+    await repo.changeAssignment({
+      ...input,
+      action: "release",
+      revision: 1,
+      now: now + 60 * 60000,
+    }),
+  ).toBe(true);
+  // A contact edit alone must not bring the idle owner back.
+  await db.prepare("UPDATE users SET twitch_user_id=NULL,twitch_login=NULL").run();
+  expect(
+    await db.prepare("SELECT sum(available_count) FROM activity_board_messages").raw(),
+  ).toEqual([[0]]);
+  await db
+    .prepare("UPDATE users SET last_active_at=? WHERE discord_user_id='viewer'")
+    .bind(now + 59 * 60000)
+    .run();
+  await checkCounters();
+});

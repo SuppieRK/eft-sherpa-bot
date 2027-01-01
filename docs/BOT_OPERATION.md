@@ -8,7 +8,7 @@ You need a Discord account. Twitch is optional. Use `/help` for a private comman
 2. Check your Escape from Tarkov (EFT) name. The form shows the name from your latest request. You can change the name for this run.
 3. Select the map. Enter your goal (up to 150 characters) and optional notes (up to 250 characters).
 4. Submit the form once for each run. You can have ten open requests, including repeat runs on the same map. If you have ten or more, wait for a completion or cancel a request.
-5. Check `/queue`. Only you see this list. One message shows all your open requests, with your assignment first. After a transfer, a list can have more than ten requests. Then it shows up to 25 requests and **Cancel** for the first 12. Staff choose who to help. The bot gives no position or time estimate.
+5. Check `/queue`. Only you see this list. One message shows all your open requests, with your assignment first. After a transfer, a list can have more than ten requests. Then it shows up to 25 requests and **Cancel** for the first 12. The bot can shorten each goal to fit the message. Staff choose who to help. The bot gives no position or time estimate.
 
 **Warning** When you confirm a cancellation, the bot closes that request for everyone. In the request channel, use `/queue`, select **Cancel** for the correct run and select **Confirm**. You can cancel an assigned request. In other channels the list is read-only.
 
@@ -26,7 +26,7 @@ Use `/activity` in the private staff channel. The messages and links show **PvE*
 
 On `/activity` and `/requests`, the first line shows the optional Twitch name, Discord contact, age of the booking and **Last active**. The second line shows the EFT name for this run and the goal.
 
-The bot looks for activity in the last 60 minutes. A booking, a chat message, `/queue`, `/help` or a successful Twitch connection counts as activity. When you confirm a cancellation, the bot updates the activity time for your remaining requests. For chat messages and commands, the bot saves a new time at most once every five minutes. Thus, a request can leave the list up to five minutes early. If only activity times change, the bot updates a list at most once every five minutes. Thus, **Last active** can be about ten minutes behind. The next activity shows it again. This does not guarantee that the viewer can join.
+The bot looks for activity in the last 60 minutes. A booking, a chat message, `/queue`, `/help` or a successful Twitch connection counts as activity. When you confirm a cancellation, the bot updates the activity time for your remaining requests. For chat messages and commands, the bot saves a new time at most once every five minutes. Thus, a request can leave the list up to five minutes early. If only activity times change, the bot updates a list at most once every five minutes. Thus, **Last active** can be about ten minutes behind. The next check after the five-minute wait shows the saved time, even if the viewer sends no more messages. This does not guarantee that the viewer can join.
 
 The bot automatically checks server channels and active threads where it can read messages. This includes private channels that the bot can read. Use Discord permissions to control access. Every minute, the bot checks up to 18 channels. It rotates through larger lists. It reads up to 100 recent messages per channel and can miss messages in a busy channel. The list also uses Twitch chat. A verified link combines both sources.
 
