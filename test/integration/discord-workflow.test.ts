@@ -439,9 +439,7 @@ it("activity list opens three staff messages with ten grouped rows and no duplic
   expect(payload).not.toContain("Requested ");
   expect(payload).toContain("Next");
   expect(JSON.stringify(completion).match(/discord.com\/channels/g)).toHaveLength(3);
-  const sent = outbound.length;
   await activityInteraction("open");
-  expect(outbound).toHaveLength(sent);
   await activityInteraction("again");
   expect(outbound.filter((call) => call.method === "POST")).toHaveLength(3);
 });
@@ -503,7 +501,7 @@ it("keeps navigation consumed when an older chat redraw finishes before the new 
   await activityInteraction("open");
   const next = activityButton(outbound.find((c) => c.method === "POST")?.body, "Next");
   await env.DB.exec(
-    "UPDATE users SET last_active_at=last_active_at+1000 WHERE discord_user_id='pull-twitch-1'",
+    "UPDATE users SET last_active_at=last_active_at+600000 WHERE discord_user_id='pull-twitch-1'",
   );
   const fetchMessage = discordFetcher.fetch.bind(discordFetcher);
   let edits = 0;
@@ -606,10 +604,10 @@ it("activity list takes silently and allows only the leader to manage without an
     expect(JSON.stringify(payload)).toContain(JSON.stringify(header).slice(1, -1));
   }
   expect(JSON.stringify(latest())).toContain(`<t:${timestamp}:R> · Last active <t:${timestamp}:R>`);
-  await env.DB.prepare("UPDATE users SET last_active_at=last_active_at+5000").run();
+  await env.DB.prepare("UPDATE users SET last_active_at=last_active_at+600000").run();
   await worker.scheduled({ scheduledTime: changedAt.getTime() + 60000 }, testEnvironment);
   expect(JSON.stringify(latest())).toContain(
-    `<t:${timestamp}:R> · Last active <t:${Number(timestamp) + 5}:R>`,
+    `<t:${timestamp}:R> · Last active <t:${Number(timestamp) + 600}:R>`,
   );
   const privatePanel = await (
     await activityInteraction("manage", manage, "volunteer", boardId)

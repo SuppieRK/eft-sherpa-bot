@@ -11,7 +11,7 @@ beforeEach(async () => {
   await applyD1Migrations(testEnvironment.DB, testEnvironment.TEST_MIGRATIONS);
   await testEnvironment.DB.batch([
     testEnvironment.DB.prepare(
-      "UPDATE activity_board_messages SET message_id=NULL,version=0,rendered=0,anchor_map=NULL,anchor_time=NULL,anchor_id=NULL,direction=1,lease_token=NULL,lease_until=NULL",
+      "UPDATE activity_board_messages SET message_id=NULL,version=0,rendered=0,rendered_at=0,anchor_map=NULL,anchor_time=NULL,anchor_id=NULL,direction=1,lease_token=NULL,lease_until=NULL",
     ),
     testEnvironment.DB.prepare("DELETE FROM twitch_link_attempts"),
     testEnvironment.DB.prepare("DELETE FROM help_requests"),

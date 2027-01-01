@@ -35,11 +35,15 @@ export async function sweepActivity(
 ) {
   const cutoff = now - ACTIVITY_WINDOW_MS;
   const channels = new Set(await discoverActivityChannels(environment, guildId));
-  const observations = new Map<string, number>();
   // Bound message parsing on the Free plan. Rotate large servers without storing a cursor.
   const channelLimit = 18;
   const sorted = [...channels].sort((a, b) => a.localeCompare(b));
   const start = (Math.floor(now / 60_000) * channelLimit) % Math.max(sorted.length, 1);
+  // Each run reads the same recent messages again. Look up only the authors since the last turn of
+  // a channel, with a few minutes for late runs. Older messages were already observed.
+  const turn = Math.ceil(sorted.length / channelLimit) * 60_000;
+  const since = Math.max(cutoff, now - turn - ACTIVITY_RENEWAL_MS);
+  const observations = new Map<string, number>();
   const selected = sorted.slice(start).concat(sorted.slice(0, start)).slice(0, channelLimit);
   for (let i = 0; i < selected.length; i += 5)
     // oxlint-disable-next-line no-await-in-loop -- Keep at most five message bodies in flight.
@@ -59,7 +63,7 @@ export async function sweepActivity(
               (type !== 0 && type !== 19)
             )
               continue;
-            if (at <= now && at > Math.max(cutoff, observations.get(author.id) ?? 0))
+            if (at <= now && at > Math.max(since, observations.get(author.id) ?? 0))
               observations.set(author.id, at);
           }
         } catch {

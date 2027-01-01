@@ -220,14 +220,17 @@ END;
 
 -- Batch the change in availability once per affected mode. Individual actions
 -- update action_revision and count their own row via activity_dirty.
-CREATE VIEW visibility(owner,show,refresh) AS SELECT NULL,NULL,NULL WHERE 0;
+-- A newer activity time alone redraws a list at most once every five minutes.
+-- A higher seen value redraws it at once.
+ALTER TABLE activity_board_messages ADD COLUMN rendered_at INTEGER NOT NULL DEFAULT 0;
+CREATE VIEW visibility(owner,show,seen) AS SELECT NULL,NULL,NULL WHERE 0;
 CREATE TRIGGER sync_visibility INSTEAD OF INSERT ON visibility
 BEGIN
  UPDATE activity_board_messages SET available_count=available_count+delta,version=version+(version>0)
  FROM (SELECT game_mode AS mode,sum(NEW.show-(board_visible IS 1)) AS delta
  FROM help_requests WHERE discord_user_id=NEW.owner AND state=1 AND taken_by_discord_user_id IS NULL
  GROUP BY game_mode)
- WHERE game_mode=mode AND (delta<>0 OR (NEW.refresh AND version>0 AND (version=rendered OR lease_token IS NOT NULL)));
+ WHERE game_mode=mode AND (delta<>0 OR (version>0 AND NEW.seen-rendered_at>=300000 AND (version=rendered OR lease_token IS NOT NULL)));
  UPDATE help_requests SET board_visible=nullif(NEW.show,0)
  WHERE state=1 AND discord_user_id=NEW.owner AND taken_by_discord_user_id IS NULL AND (board_visible IS 1)<>NEW.show;
 END;
@@ -251,11 +254,13 @@ END;
 CREATE TRIGGER activity_renewal AFTER UPDATE OF last_active_at,expiry_processed,twitch_user_id,twitch_login ON users
 WHEN NEW.last_active_at IS NOT NULL OR NEW.twitch_user_id IS NOT OLD.twitch_user_id
 BEGIN
- INSERT INTO visibility SELECT NEW.discord_user_id,NEW.expiry_processed IS NULL,NEW.expiry_processed IS NULL
+ INSERT INTO visibility SELECT NEW.discord_user_id,NEW.expiry_processed IS NULL,
+  CASE WHEN NEW.expiry_processed=1 THEN 0 WHEN NEW.twitch_login IS NOT OLD.twitch_login THEN 9e15 ELSE NEW.last_active_at END
  WHERE NEW.last_active_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM help_requests WHERE discord_user_id=NEW.discord_user_id AND state=1 AND taken_by_discord_user_id IS NOT NULL);
  -- Assigned rows stay on the list after expiry, so expiry alone changes nothing to draw.
  UPDATE activity_board_messages SET version=version+1 WHERE version>0 AND (version=rendered OR lease_token IS NOT NULL)
  AND (NEW.expiry_processed IS NULL OR OLD.expiry_processed=1)
+ AND (NEW.last_active_at-rendered_at>=300000 OR OLD.last_active_at IS NULL OR OLD.expiry_processed=1 OR NEW.twitch_login IS NOT OLD.twitch_login)
  AND game_mode IN (SELECT game_mode FROM help_requests WHERE discord_user_id=NEW.discord_user_id AND state=1 AND taken_by_discord_user_id IS NOT NULL);
 END;
 

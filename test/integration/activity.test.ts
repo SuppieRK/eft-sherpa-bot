@@ -309,6 +309,85 @@ it.each([0, 1] as const)(
   },
 );
 
+it.each([false, true])(
+  "redraws a fresh list for changes at once and for newer activity times after five minutes (assigned %s)",
+  async (assigned) => {
+    await book("viewer");
+    if (assigned)
+      await repo.changeAssignment({
+        action: "take",
+        requestId: 1,
+        revision: 0,
+        actor: "lead",
+        streamer: false,
+        now,
+      });
+    const drawn = (at: number) =>
+      db
+        .prepare("UPDATE activity_board_messages SET version=5,rendered=5,rendered_at=?")
+        .bind(at)
+        .run();
+    const pending = () =>
+      db.prepare("SELECT game_mode FROM activity_board_messages WHERE version>rendered").raw();
+    const active = (at: number) =>
+      db.prepare("UPDATE users SET last_active_at=?,expiry_processed=NULL").bind(at).run();
+
+    await drawn(now + 1);
+    await active(now + 5 * 60_000);
+    expect(await pending()).toEqual([]);
+    await active(now + 5 * 60_000 + 1);
+    expect(await pending()).toEqual([[2]]);
+
+    // A changed contact, a return from idle or a new booking cannot wait.
+    await drawn(now + 60 * 60_000);
+    await db.prepare("UPDATE users SET twitch_login='renamed'").run();
+    expect(await pending()).toEqual([[2]]);
+    await db.prepare("UPDATE users SET expiry_processed=1").run();
+    await drawn(now + 60 * 60_000);
+    await active(now + 60 * 60_000);
+    expect(await pending()).toEqual([[2]]);
+    await drawn(now + 60 * 60_000);
+    await book("another", now + 60 * 60_000);
+    expect(await pending()).toEqual([[2]]);
+  },
+);
+
+it("looks up only the authors since the last turn of each channel", async () => {
+  await book("viewer", now - 50 * 60_000);
+  let channels = 18;
+  let posted = now;
+  vi.spyOn(globalThis, "fetch").mockImplementation((url) => {
+    const path = new URL(url instanceof Request ? url.url : url).pathname;
+    if (path.endsWith("/threads/active")) return Promise.resolve(Response.json({ threads: [] }));
+    if (path.endsWith("/channels"))
+      return Promise.resolve(
+        Response.json(Array.from({ length: channels }, (_, i) => ({ id: `${i + 10}`, type: 0 }))),
+      );
+    return Promise.resolve(
+      Response.json([
+        { author: { id: "viewer" }, type: 0, timestamp: new Date(posted).toISOString() },
+      ]),
+    );
+  });
+  const activeAfter = async (minutes: number, count: number) => {
+    channels = count;
+    posted = now - minutes * 60_000;
+    await db
+      .prepare("UPDATE users SET last_active_at=?")
+      .bind(now - 50 * 60_000)
+      .run();
+    await createWorker(testCommunityConfig).scheduled({ scheduledTime: now }, env);
+    return (
+      (await db.prepare("SELECT last_active_at FROM users").first("last_active_at")) === posted
+    );
+  };
+  expect(await activeAfter(5, 18)).toBe(true);
+  expect(await activeAfter(7, 18)).toBe(false);
+  // Fifty-four channels need three turns.
+  expect(await activeAfter(7, 54)).toBe(true);
+  expect(await activeAfter(9, 54)).toBe(false);
+});
+
 it("redraws an assigned viewer's list on contact changes but not on expiry", async () => {
   await book("viewer");
   const take = {

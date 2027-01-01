@@ -12,7 +12,6 @@ import {
   editDiscordMessageWithRetry,
   updateDiscordInteractionResponse,
 } from "./messages";
-import { discordReceipt } from "./mutation-lifecycle";
 
 export interface ActivityRow {
   id: number;
@@ -245,8 +244,7 @@ export async function openActivity(
 ) {
   const db = environment.DB;
   const { staffChannelId, guildId } = config.discord;
-  let boards = await publishActivity(environment, config, true, interaction.interactionId);
-  if (!boards) return;
+  let boards = await publishActivity(environment, config, true, true);
   if (boards.length < modeOrder.length) {
     ({ results: boards } = await db
       .prepare(
@@ -319,29 +317,26 @@ async function writePost(
 
 type Posted = { game_mode: number; message_id: string };
 
-async function claimBoards(db: D1Database, token: string, leaseUntil: number, opened?: string) {
-  const claim = db
+async function claimBoards(db: D1Database, token: string, leaseUntil: number, all: boolean) {
+  const { results } = await db
     .prepare(`/* d1:board.claim */ UPDATE activity_board_messages SET lease_token=?1,lease_until=?2,version=version+(version=rendered)
-    WHERE ${opened ? "changes()=1" : "rendered<version"} AND (lease_until IS NULL OR lease_until<=?3) RETURNING *,${firstPage}`)
-    .bind(token, leaseUntil, Date.now());
-  if (!opened) return (await claim.all<Board>()).results;
-  const [receipt, claimed] = await db.batch<Board>([discordReceipt(db, opened, "activity"), claim]);
-  if (!receipt?.meta.changes) return undefined;
-  return claimed?.results;
+    WHERE ${all ? "1" : "rendered<version"} AND (lease_until IS NULL OR lease_until<=?3) RETURNING *,${firstPage}`)
+    .bind(token, leaseUntil, Date.now())
+    .all<Board>();
+  return results;
 }
 
 export async function publishActivity(
   environment: CloudflareEnvironment,
   config: CommunityConfig,
   retry = true,
-  opened?: string,
-): Promise<Posted[] | undefined> {
+  all = false,
+): Promise<Posted[]> {
   const db = environment.DB;
   const channel = config.discord.staffChannelId;
   const token = crypto.randomUUID();
   const leaseUntil = Date.now() + ACTIVITY_LEASE_MS;
-  const results = await claimBoards(db, token, leaseUntil, opened);
-  if (!results) return undefined;
+  const results = await claimBoards(db, token, leaseUntil, all);
   if (!results.length) return [];
   const posted: Posted[] = [];
   let changed = false;
@@ -355,10 +350,18 @@ export async function publishActivity(
       if (post.created) created = post.id;
       const saved = await db
         // Naming message_id rewrites its unique index, so do that only for a new post.
-        .prepare(`UPDATE activity_board_messages SET ${post.created ? "message_id=?1," : ""}rendered=iif(rendered=0 AND version<>?2,0,?2),lease_until=NULL,lease_token=NULL,
+        .prepare(`UPDATE activity_board_messages SET ${post.created ? "message_id=?1," : ""}rendered=iif(rendered=0 AND version<>?2,0,?2),rendered_at=?7,lease_until=NULL,lease_token=NULL,
         direction=CASE WHEN version=?2 THEN ?3 ELSE direction END,anchor_id=CASE WHEN version=?2 THEN ?4 ELSE anchor_id END
         WHERE game_mode=?5 AND lease_token=?6 AND ?1 IS NOT NULL RETURNING version`)
-        .bind(post.id, board.version, board.direction, board.anchor_id, board.game_mode, token)
+        .bind(
+          post.id,
+          board.version,
+          board.direction,
+          board.anchor_id,
+          board.game_mode,
+          token,
+          Date.now(),
+        )
         .first<number>("version");
       if (saved === null) throw new Error("Lost publication lease");
       posted.push({ game_mode: board.game_mode, message_id: post.id });

@@ -45,7 +45,7 @@ The one-minute poll SHALL affect only recent activity, list visibility, publicat
 
 ### Requirement: Retained activity for open requests
 
-The hourly cutoff SHALL control eligibility. Keep the last observed time for review until the last open request closes. Sweep only unprocessed observations in bounded batches. Save a newer observation only if it is at least five minutes after the saved time. Skipped observations SHALL write no rows and SHALL NOT redraw a list. The cutoff applies to the saved time. The first observation after expiry SHALL restore eligibility. Expiry of an assigned viewer SHALL NOT redraw a list.
+The hourly cutoff SHALL control eligibility. Keep the last observed time for review until the last open request closes. Sweep only unprocessed observations in bounded batches. Save a newer observation only if it is at least five minutes after the saved time. Skipped observations SHALL write no rows and SHALL NOT redraw a list. The cutoff applies to the saved time. The first observation after expiry SHALL restore eligibility. Expiry of an assigned viewer SHALL NOT redraw a list. If only an activity time changes, redraw a list no more than once every five minutes. Redraw at once for a new booking, an assignment, a contact change, an expiry that hides a request or a return from idle. Each poll SHALL look up only the authors of messages since the last turn of a channel, with five minutes of overlap.
 
 #### Scenario: Retained activity for open requests
 
