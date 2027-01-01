@@ -1,5 +1,11 @@
 # MVP Deployment Specification
 
+## Discord accounts (issue #71)
+
+Before applying 0021, deploy the selected revision with interaction and cron work paused. Verify the commit, version, maintenance state and full traffic share. Allow in-flight work to drain and save a D1 recovery bookmark. Apply all pending migrations, then resume the selected revision and recheck readiness. Do not resume on migration failure. Later deployments can omit the pause. The prior Worker requires its prior database. Follow the [upgrade procedure](../../../docs/INSTALLER_SETUP.md).
+
+This overrides earlier deployment order, identity and command-specific benchmark requirements. Keep limits for retained operations. Benchmark private queue cancellation, help and transfer preview in place of retired controls.
+
 ## Individual requests (issue #67)
 
 Save the D1 recovery bookmark and selected commit. Apply only migrations through 0019 before Worker activation. Verify that the selected commit serves all traffic on one Worker version. Then apply 0020. Stop on any failure. Support a fresh install, a skipped release and a retry. Preserve receipt maintenance and activity leases. Benchmark retained operations against their existing limits.
@@ -199,21 +205,6 @@ Migration `0004` SHALL create and backfill the singleton statistics summary and 
 - **WHEN** a defect is found after migration `0004` was applied
 - **THEN** deployment preserves authoritative history and uses a forward repair migration
 
-### Requirement: Staff user-directory performance evidence gates release
-Before release, the fully local D1 benchmark SHALL measure the first, middle, and last `/users` keyset pages and one missing-Discord completion at every existing tenfold scale from 100 through 100,000 user mappings. The deterministic seed SHALL mix observed and unobserved Twitch IDs, linked and unlinked Discord users, and present and missing Escape from Tarkov names. The generated report SHALL include latency, D1 rows read, D1 rows written, and statement counts. Page statements and row reads SHALL remain constant across scales and page reads SHALL write zero rows. Completion statements and writes SHALL remain bounded and constant across scales. The benchmark SHALL NOT contact remote D1 or platform APIs.
-
-#### Scenario: User-directory benchmark is generated
-- **WHEN** performance evidence is prepared for release
-- **THEN** every scale measures first, middle, and last keyset navigation and one missing-Discord completion using only seeded local D1 and deterministic Discord interactions
-
-#### Scenario: User pagination scans preceding pages
-- **WHEN** a later-page query has row reads or latency that grow with the number of preceding users
-- **THEN** release remains blocked until keyset ordering or index use is corrected and the report is regenerated
-
-#### Scenario: Missing-detail completion cost grows with directory size
-- **WHEN** the completion path's statements, writes, row reads, or latency grow with the number of unrelated mappings
-- **THEN** release remains blocked until identity lookup, uniqueness enforcement, or mutation logic is corrected and the report is regenerated
-
 ### Requirement: Foreground maintenance work is bounded
 Receipt claims SHALL store duplicate protection without deleting expired rows. The scheduled Worker SHALL check the cleanup lease each minute. Commands SHALL NOT perform receipt maintenance. Maintenance SHALL use a persistent 15-minute D1 lease and the winner SHALL delete no more than the oldest 100 receipts older than 24 hours. User-facing request, queue, and board operations SHALL NOT scan or materialize unrelated state-`0` requests.
 
@@ -232,21 +223,6 @@ Receipt claims SHALL store duplicate protection without deleting expired rows. T
 #### Scenario: User-facing operation runs
 - **WHEN** a viewer or staff member submits a request, checks the queue, or refreshes the board
 - **THEN** the operation performs no unrelated legacy assignment work
-
-### Requirement: Identity observation avoids unchanged writes
-The D1 repository SHALL preserve identity conflict resolution and field precedence while avoiding a user-mapping update when all effective stored values are unchanged. Twitch-only observation SHALL complete without reading the stored mapping back to the Worker.
-
-#### Scenario: Known Twitch identity is observed again
-- **WHEN** the same normalized Twitch login and Twitch platform ID are observed with no other field change
-- **THEN** D1 performs no user-mapping row update and returns no mapping payload
-
-#### Scenario: Twitch platform ID changes
-- **WHEN** an observed Twitch platform ID is currently assigned to another normalized login
-- **THEN** the repository clears the conflicting assignment and stores the ID on the current login
-
-#### Scenario: Discord supplies improved identity details
-- **WHEN** request or link processing supplies a changed Discord identity, display name, or permitted in-game name
-- **THEN** the generic mapping workflow persists the effective changed values and returns the resulting mapping
 
 ### Requirement: Open board reads exclude membership history
 The D1 board snapshot SHALL join only current memberships for planned and active raids. Historical single-raid reads SHALL retain the membership states required to return participants for completed raid results.

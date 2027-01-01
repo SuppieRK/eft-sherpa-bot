@@ -49,4 +49,4 @@ The hourly cutoff SHALL control eligibility. Keep the last observed time for rev
 
 #### Scenario: Retained activity for open requests
 
-When only one verified source expires, the other recent source keeps the booking available. Newer activity restores eligibility without a second booking.
+The newest Discord or linked Twitch observation determines eligibility. Newer activity restores eligibility without a second booking.

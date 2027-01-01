@@ -13,10 +13,9 @@ beforeEach(async () => {
     testEnvironment.DB.prepare(
       "UPDATE activity_board_messages SET message_id=NULL,version=0,rendered=0,anchor_map=NULL,anchor_time=NULL,anchor_id=NULL,direction=1,lease_token=NULL,lease_until=NULL",
     ),
-    testEnvironment.DB.prepare("DELETE FROM recent_activity"),
     testEnvironment.DB.prepare("DELETE FROM twitch_link_attempts"),
     testEnvironment.DB.prepare("DELETE FROM help_requests"),
-    testEnvironment.DB.prepare("DELETE FROM user_mappings"),
+    testEnvironment.DB.prepare("DELETE FROM users"),
     testEnvironment.DB.prepare("DELETE FROM community_state"),
     testEnvironment.DB.prepare("DELETE FROM event_receipts"),
     testEnvironment.DB.prepare("DELETE FROM sqlite_sequence WHERE name='help_requests'"),

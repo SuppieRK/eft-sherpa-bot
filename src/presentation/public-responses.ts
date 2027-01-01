@@ -17,7 +17,9 @@ function queueSummary(caller: NonNullable<QueueFacts["caller"]>, platform: "disc
 
 export function renderQueueFacts(facts: QueueFacts, platform: "discord" | "twitch"): string {
   if (facts.caller === undefined) {
-    return platform === "discord" ? "Use `/request` to join." : "Use /request in Discord to join.";
+    return platform === "discord"
+      ? "Use `/request` to join."
+      : "Use /request in Discord to book or /link-twitch to connect.";
   }
   const primary = queueSummary(facts.caller, platform);
   const other =

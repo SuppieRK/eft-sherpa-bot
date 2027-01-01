@@ -1,7 +1,6 @@
 import type { CommunityConfig } from "../../config/community";
 import { gameModeFromCode, gameModeLabel } from "../../domain/game-mode";
 import { resolveTarkovMap } from "../../domain/maps/catalog";
-import { isRetiredLogin, twitchName } from "../../domain/user-identity";
 import { logDiagnostic } from "../cloudflare/diagnostics";
 import type { CloudflareEnvironment } from "../cloudflare/environment";
 import type { DiscordApplicationCommandInteraction } from "./interactions";
@@ -20,8 +19,9 @@ export interface ActivityRow {
   revision: number;
   map_id: string;
   created_at: number;
-  twitch_login: string;
-  contact: string | null;
+  twitch_login: string | null;
+  contact: string;
+  in_game_name: string;
   objective: string;
   leader: string | null;
   active: number | null;
@@ -46,10 +46,9 @@ export function modeTitle(mode: number) {
 }
 
 export function requestHeader(row: ActivityRow) {
-  const name = safeText(twitchName(row.twitch_login), 55);
-  const contact = row.contact ? `**<@${row.contact}>**` : "Twitch only";
+  const contact = `${row.twitch_login ? `**${safeText(row.twitch_login, 55)}** · ` : ""}**<@${row.contact}>**`;
   const relative = (ms: number) => `<t:${Math.floor(ms / 1000)}:R>`;
-  return `**${name}** · ${contact} · ${relative(row.created_at)} · Last active ${row.active === null ? "N/A" : relative(row.active)}`;
+  return `${contact} · ${relative(row.created_at)} · Last active ${row.active === null ? "N/A" : relative(row.active)}`;
 }
 
 export function openRequests(count: number) {
@@ -75,16 +74,15 @@ function render(board: Board, rows: ActivityRow[], previousPage: boolean, nextPa
         content: `### ${resolveTarkovMap(row.map_id)?.name ?? "Unknown map"}`,
       });
     }
-    const retired = isRetiredLogin(row.twitch_login);
     const status = row.leader ? `With <@${row.leader}> · ` : "";
-    const content = `${requestHeader(row)}\n${status}${safeText(row.objective, 155)}`;
+    const content = `${requestHeader(row)}\nEFT **${safeText(row.in_game_name, 128)}** · ${status}${safeText(row.objective, 155)}`;
     sections.push({
       type: 9,
       components: [{ type: 10, content }],
       accessory: button(
         row.leader ? "Manage" : "Take",
         `activity:${row.leader ? "manage" : "take"}:${row.id}:${row.revision}`,
-        retired && !row.contact && !row.leader,
+        false,
         row.leader ? 2 : 1,
       ),
     });
@@ -129,20 +127,14 @@ interface Board {
 
 // Select the page rows themselves. D1 bills a second lookup by ID.
 const DETAIL_COLUMNS =
-  "id,map_id,created_at,objective,twitch_login,action_revision,taken_by_discord_user_id,source_platform,discord_user_id,twitch_user_id";
+  "id,map_id,created_at,objective,in_game_name,action_revision,taken_by_discord_user_id,discord_user_id";
 export const requestRows = (where: string) =>
   `SELECT ${DETAIL_COLUMNS} FROM help_requests WHERE ${where}`;
 
 export function requestDetails(rows: string) {
-  return `SELECT r.id,r.map_id,r.created_at,r.objective,coalesce(t.twitch_login,d.twitch_login,r.twitch_login) twitch_login,
-    coalesce(r.action_revision,0) revision,r.taken_by_discord_user_id leader,
-    iif(r.source_platform=0,r.discord_user_id,t.discord_user_id) contact,
-    nullif(max(coalesce(discord.last_active_at,0),coalesce(twitch.last_active_at,0)),0) active
-    FROM (${rows}) r
-    LEFT JOIN user_mappings t ON r.source_platform=1 AND t.twitch_user_id=r.twitch_user_id AND t.twitch_link_verified_at IS NOT NULL
-    LEFT JOIN user_mappings d ON r.source_platform=0 AND d.discord_user_id=r.discord_user_id AND d.twitch_link_verified_at IS NOT NULL
-    LEFT JOIN recent_activity discord ON discord.platform=0 AND discord.user_id=iif(r.source_platform=0,r.discord_user_id,t.discord_user_id)
-    LEFT JOIN recent_activity twitch ON twitch.platform=1 AND twitch.user_id=iif(r.source_platform=1,r.twitch_user_id,d.twitch_user_id)`;
+  return `SELECT r.id,r.map_id,r.created_at,r.objective,r.in_game_name,u.twitch_login,
+r.action_revision revision,r.taken_by_discord_user_id leader,r.discord_user_id contact,u.last_active_at active
+FROM (${rows}) r JOIN users u ON u.discord_user_id=r.discord_user_id`;
 }
 
 async function page(db: D1Database, board: Board) {
@@ -182,7 +174,7 @@ const firstPageRows =
   requestDetails(`${requestRows("game_mode=activity_board_messages.game_mode AND board_visible=1")}
     ORDER BY map_id,created_at,id LIMIT 11`);
 const firstPage = `iif(anchor_id IS NULL,(SELECT json_group_array(json_object('id',id,'map_id',map_id,'created_at',created_at,
-  'objective',objective,'twitch_login',twitch_login,'revision',revision,'leader',leader,'contact',contact,'active',active))
+  'in_game_name',in_game_name,'objective',objective,'twitch_login',twitch_login,'revision',revision,'leader',leader,'contact',contact,'active',active))
   FROM (${firstPageRows} ORDER BY r.map_id,r.created_at,r.id)),NULL) first_page`;
 
 function fitPage(board: Board, results: ActivityRow[]) {
@@ -190,10 +182,17 @@ function fitPage(board: Board, results: ActivityRow[]) {
   // Discord counts the container, title, action row and three navigation buttons.
   // Fit each heading and its first request together, including on backwards seeks.
   let remaining = 40 - 6;
+  let characters = 3700;
   const rows: ActivityRow[] = [];
   for (const row of results) {
     remaining -= row.map_id === rows.at(-1)?.map_id ? 3 : 4;
-    if (remaining < 0 || rows.length === 10) break;
+    characters -=
+      requestHeader(row).length +
+      safeText(row.in_game_name, 128).length +
+      safeText(row.objective, 155).length +
+      65 +
+      (row.leader ? 30 : 0);
+    if (characters < 0 || remaining < 0 || rows.length === 10) break;
     rows.push(row);
   }
   const more = results.length > rows.length;

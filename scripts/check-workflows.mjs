@@ -128,11 +128,16 @@ const order = [
   secretStepIndex,
   readinessStepIndex,
   deploymentSteps.indexOf(cleanup),
+  deploymentSteps.findIndex(
+    (step) => step.name === "Resume Discord bookings" && step.run?.includes("--after-migrations"),
+  ),
   discordStepIndex,
 ];
 if (
   migrationSteps.length !== 2 ||
   order.some((step, index) => step < 0 || (index > 0 && step <= order[index - 1])) ||
+  !workerDeploy?.with?.command?.includes("MAINTENANCE:") ||
+  !deploymentSteps[readinessStepIndex]?.run?.includes("paused-bookmark.json") ||
   !bootstrap?.run.includes("--config config/wrangler.github.bootstrap.jsonc") ||
   !deploymentSteps[readinessStepIndex]?.run?.includes(
     "node scripts/deployment/wait-for-worker.mjs --before-migrations",

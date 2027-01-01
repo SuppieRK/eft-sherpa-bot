@@ -48,14 +48,14 @@ describe("local user-facing benchmark contract", () => {
     expect(surface.public.map((command) => command.name)).toEqual(["queue"]);
     expect(surface.discordViewer.map((command) => command.name)).toEqual([
       "link-twitch",
-      "cancel",
+      "help",
       "request",
     ]);
     expect(surface.discordStaff.map((command) => command.name)).toEqual([
       "activity",
       "requests",
       "stats",
-      "users",
+      "transfer",
     ]);
     const families = new Set(Object.values(OPERATION_FAMILY_BY_ID));
     expect(OPERATION_FAMILY_BY_ID["discord.requests.page"]).toBe("discord:requests-page");
@@ -66,8 +66,8 @@ describe("local user-facing benchmark contract", () => {
       "discord:link-twitch",
       "twitch:queue",
       "discord:stats",
-      "discord:users-page",
-      "discord:users-complete",
+      "discord:transfer",
+      "discord:help",
       "operator:status",
     ]) {
       expect(families.has(family as (typeof BENCHMARK_OPERATION_FAMILIES)[number])).toBe(true);

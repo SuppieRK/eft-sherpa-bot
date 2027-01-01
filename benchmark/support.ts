@@ -29,7 +29,7 @@ function jsonRows<T>(rows: readonly T[]): string {
 async function clearDatabase(): Promise<void> {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM help_requests"),
-    env.DB.prepare("DELETE FROM user_mappings"),
+    env.DB.prepare("DELETE FROM users"),
     env.DB.prepare("DELETE FROM community_state"),
     env.DB.prepare("DELETE FROM event_receipts"),
     env.DB.prepare("DELETE FROM staff_leader_statistics"),
@@ -50,24 +50,22 @@ async function insertSeedChunk(
   const requestJson = jsonRows(requests);
   const results = await env.DB.batch([
     env.DB.prepare(
-      `INSERT INTO user_mappings
-       (twitch_login, twitch_user_id, discord_user_id, in_game_name, created_at, updated_at,twitch_link_verified_at)
+      `INSERT INTO users
+(twitch_login,twitch_user_id,discord_user_id,twitch_prompted)
        SELECT printf('bench_%06d', json_extract(value, '$.id')),
               printf('bench-twitch-%d', json_extract(value, '$.id')),
               printf('bench-discord-%d', json_extract(value, '$.id')),
-              printf('PMC %d', json_extract(value, '$.id')), ?, ?,1
+1
        FROM json_each(?)`,
-    ).bind(timestamp, timestamp, requestJson),
+    ).bind(requestJson),
     env.DB.prepare(
       `INSERT INTO help_requests
-       (id, source_platform, source_delivery_id, discord_user_id, twitch_user_id,
-        twitch_login, in_game_name, game_mode, map_id, objective, state,
+       (id, source_delivery_id, discord_user_id,
+        in_game_name, game_mode, map_id, objective, state,
         created_at, updated_at)
-       SELECT json_extract(value, '$.id'), 1,
+       SELECT json_extract(value, '$.id'),
               printf('seed-request-%d', json_extract(value, '$.id')),
               printf('bench-discord-%d', json_extract(value, '$.id')),
-              printf('bench-twitch-%d', json_extract(value, '$.id')),
-              printf('bench_%06d', json_extract(value, '$.id')),
               printf('PMC %d', json_extract(value, '$.id')),
               json_extract(value, '$.gameMode'),
               json_extract(value, '$.mapId'),
@@ -116,14 +114,19 @@ export async function seedDatabase(scale: number): Promise<SeedState> {
 export async function resetOperationFixture(seed: SeedState): Promise<void> {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM help_requests WHERE id > ?").bind(seed.scale),
-    env.DB.prepare("DELETE FROM user_mappings WHERE twitch_login LIKE 'op\\_%' ESCAPE '\\'"),
+    env.DB.prepare("DELETE FROM users WHERE discord_user_id NOT GLOB 'bench-discord-*'"),
     env.DB.prepare(
       "UPDATE activity_board_messages SET message_id=NULL,version=0,rendered=0,anchor_map=NULL,anchor_time=NULL,anchor_id=NULL,direction=1,lease_token=NULL,lease_until=NULL",
     ),
     env.DB.prepare(
-      "UPDATE help_requests SET board_visible=NULL,updated_at=updated_at WHERE id<=10 AND board_visible=1",
+      "UPDATE help_requests SET board_visible=NULL,action_revision=action_revision WHERE id<=10 AND board_visible=1",
     ),
-    env.DB.prepare("DELETE FROM recent_activity"),
+    env.DB.prepare(
+      "UPDATE users SET expiry_processed=1 WHERE last_active_at IS NOT NULL AND expiry_processed IS NULL",
+    ),
+    env.DB.prepare(
+      "UPDATE users SET last_active_at=NULL,expiry_processed=NULL WHERE last_active_at IS NOT NULL",
+    ),
     env.DB.prepare("DELETE FROM twitch_link_attempts"),
     env.DB.prepare("DELETE FROM event_receipts WHERE delivery_id LIKE 'bench-op-%'"),
     env.DB.prepare(
@@ -170,37 +173,20 @@ export async function prepareStatisticsSeed(seed: SeedState, streamer: string) {
     .run();
 }
 
-export async function prepareUserDirectorySeed(): Promise<void> {
-  await env.DB.prepare(
-    `UPDATE user_mappings
-     SET twitch_user_id = CASE
-           WHEN CAST(substr(twitch_login, 7) AS INTEGER) % 5 = 0 THEN NULL ELSE twitch_user_id END,
-         discord_user_id = CASE
-           WHEN CAST(substr(twitch_login, 7) AS INTEGER) % 3 = 1 THEN NULL ELSE discord_user_id END,
-         in_game_name = CASE
-           WHEN CAST(substr(twitch_login, 7) AS INTEGER) % 4 = 1 THEN NULL ELSE in_game_name END
-     WHERE twitch_login GLOB 'bench_[0-9]*'`,
-  ).run();
-}
-
 export async function seedOperationMapping(input: {
   suffix: string;
   discordUserId?: string;
   twitchUserId?: string;
 }): Promise<void> {
-  const timestamp = Date.now();
   await env.DB.prepare(
-    `INSERT INTO user_mappings
+    `INSERT INTO users
      (twitch_login, twitch_user_id, discord_user_id, discord_display_name,
-      in_game_name, created_at, updated_at,twitch_link_verified_at)
-     VALUES (?, ?, ?, 'Benchmark Viewer', 'Benchmark PMC', ?, ?,1)`,
+twitch_prompted) VALUES(?,?,?,'Benchmark Viewer',1)`,
   )
     .bind(
       `op_${input.suffix}`,
       input.twitchUserId ?? `bench-op-${input.suffix}`,
-      input.discordUserId ?? null,
-      timestamp,
-      timestamp,
+      input.discordUserId ?? `op-${input.suffix}`,
     )
     .run();
 }
@@ -225,14 +211,12 @@ export async function seedOperationBookings(input: {
   await env.DB.batch([
     env.DB.prepare(
       `INSERT INTO help_requests
-       (id, source_platform, source_delivery_id, discord_user_id, twitch_user_id,
-        twitch_login, in_game_name, game_mode, map_id, objective, state,
+       (id, source_delivery_id, discord_user_id,
+        in_game_name, game_mode, map_id, objective, state,
         created_at, updated_at)
-       SELECT json_extract(value, '$.id'), 0,
+       SELECT json_extract(value, '$.id'),
               printf('bench-op-seed-${input.suffix}-%d', json_extract(value, '$.position')),
               printf('${OPERATION_PREFIX}discord-${input.suffix}-%d', json_extract(value, '$.position')),
-              printf('${OPERATION_PREFIX}twitch-${input.suffix}-%d', json_extract(value, '$.position')),
-              printf('op_${input.suffix}_%d', json_extract(value, '$.position')),
               printf('Benchmark PMC %d', json_extract(value, '$.position')),
               ?, 'customs', printf('Benchmark goal %d', json_extract(value, '$.position')),
               1, ?, ? FROM json_each(?)`,

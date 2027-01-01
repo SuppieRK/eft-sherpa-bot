@@ -1,42 +1,7 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
-const now = "2096-08-15T20:00:00.000Z";
-const nowEpoch = Date.parse(now);
-
-async function insertMapping(login: string, id: string): Promise<void> {
-  await env.DB.prepare(
-    `INSERT INTO user_mappings
-       (twitch_login, twitch_user_id, created_at, updated_at)
-     VALUES (?, ?, ?, ?)`,
-  )
-    .bind(login, id, nowEpoch, nowEpoch)
-    .run();
-}
-
 describe("help request schema", () => {
-  it("keeps activity, publication and pending authorizations separate from bookings", async () => {
-    const result = await env.DB.prepare(
-      `SELECT name FROM sqlite_schema
-       WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'
-         AND name <> 'd1_migrations'
-       ORDER BY name`,
-    ).all<{ name: string }>();
-    expect(result.results.map((row) => row.name)).toEqual(
-      [
-        "activity_board_messages",
-        "recent_activity",
-        "twitch_link_attempts",
-        "event_receipts",
-        "help_requests",
-        "staff_leader_statistics",
-        "staff_statistics_summary",
-        "community_state",
-        "user_mappings",
-      ].sort(),
-    );
-  });
-
   it("installs the statistics rollup index and transactional maintenance triggers", async () => {
     const index = await env.DB.prepare(
       `SELECT name FROM sqlite_schema
@@ -70,110 +35,41 @@ describe("help request schema", () => {
     expect(details).not.toContain("USE TEMP B-TREE");
   });
 
-  it("uses the login index for cascading a rename across open and closed requests", async () => {
-    const plan = await env.DB.prepare(
-      "EXPLAIN QUERY PLAN UPDATE user_mappings SET twitch_login='renamed' WHERE twitch_login='former'",
-    ).all<{ detail: string }>();
-    const paths = plan.results.map((row) => row.detail).join(" ");
-    expect(paths).not.toContain("SCAN help_requests");
-    expect(paths).toContain("help_requests_one_active_mode_map_per_twitch");
+  it.each([
+    ["SELECT 1 FROM users WHERE twitch_user_id='t'", "sqlite_autoindex_users"],
+    ["SELECT 1 FROM users WHERE discord_user_id='d'", "PRIMARY KEY"],
+    [
+      "SELECT last_active_at FROM users WHERE expiry_processed IS NULL AND last_active_at<=1 ORDER BY last_active_at LIMIT 100",
+      "expiry_due",
+    ],
+    [
+      "SELECT in_game_name FROM help_requests WHERE discord_user_id='d' ORDER BY created_at DESC,id DESC LIMIT 1",
+      "latest_booking",
+    ],
+    [
+      "SELECT id FROM help_requests WHERE discord_user_id='d' AND state=1 ORDER BY taken_by_discord_user_id IS NULL,map_id,created_at,id LIMIT 11",
+      "personal_queue",
+    ],
+    [
+      "SELECT id FROM help_requests WHERE game_mode=2 AND state=1 ORDER BY created_at,id LIMIT 11",
+      "reviewable_requests",
+    ],
+  ])("seeks %s using %s", async (query, index) => {
+    const plan = JSON.stringify(await env.DB.prepare(`EXPLAIN QUERY PLAN ${query}`).raw());
+    expect(plan).toContain(index);
+    expect(plan).not.toContain("TEMP B-TREE");
   });
-
-  it("does not store derived request references or queue sequence", async () => {
-    const columns = await env.DB.prepare(`PRAGMA table_info(help_requests)`).all<{
-      name: string;
-    }>();
-    expect(columns.results.map((column) => column.name)).not.toEqual(
-      expect.arrayContaining(["reference", "queue_sequence"]),
-    );
-  });
-
-  it("stores finite states and timestamps as integers", async () => {
-    await insertMapping("compact", "compact-id");
-    await env.DB.prepare(
-      `INSERT INTO help_requests
-         (source_platform, source_delivery_id, twitch_user_id, twitch_login, in_game_name,
-          map_id, objective, created_at, updated_at)
-       VALUES (1, 'compact', 'compact-id', 'compact', 'PMC', 'customs', 'Task', ?, ?)`,
-    )
-      .bind(nowEpoch, nowEpoch)
-      .run();
-    const stored = await env.DB.prepare(
-      `SELECT typeof(source_platform) AS platformType, typeof(state) AS stateType,
-              typeof(created_at) AS timestampType FROM help_requests WHERE source_delivery_id = 'compact'`,
-    ).first<{ platformType: string; stateType: string; timestampType: string }>();
-    expect(stored).toEqual({
-      platformType: "integer",
-      stateType: "integer",
-      timestampType: "integer",
-    });
-  });
-
-  it("rejects missing identity and out-of-range objective or notes", async () => {
-    await insertMapping("viewer", "twitch-viewer");
-    await expect(
+  it("requires a Discord parent, validates EFT and limits large fields", async () => {
+    await env.DB.prepare("INSERT INTO users(discord_user_id) VALUES('d')").run();
+    const insert = (id: string, name: string, goal: string, note: string) =>
       env.DB.prepare(
-        `INSERT INTO help_requests
-           (source_platform, source_delivery_id, twitch_login, in_game_name,
-            map_id, objective, created_at, updated_at)
-         VALUES (0, 'missing-id', 'viewer', 'PMC', 'customs', 'Task', ?, ?)`,
+        "INSERT INTO help_requests(discord_user_id,source_delivery_id,in_game_name,game_mode,map_id,objective,notes,created_at,updated_at) VALUES(?,'id',?,2,'map',?,?,1,1)",
       )
-        .bind(nowEpoch, nowEpoch)
-        .run(),
-    ).rejects.toThrow();
-    await expect(
-      env.DB.prepare(
-        `INSERT INTO help_requests
-           (source_platform, source_delivery_id, twitch_user_id, twitch_login, in_game_name,
-            map_id, objective, created_at, updated_at)
-         VALUES (1, 'long-goal', 'twitch-viewer', 'viewer', 'PMC', 'customs', ?, ?, ?)`,
-      )
-        .bind("x".repeat(151), nowEpoch, nowEpoch)
-        .run(),
-    ).rejects.toThrow();
-    await expect(
-      env.DB.prepare(
-        `INSERT INTO help_requests
-           (source_platform, source_delivery_id, twitch_user_id, twitch_login, in_game_name,
-            map_id, objective, notes, created_at, updated_at)
-         VALUES (1, 'long-notes', 'twitch-viewer', 'viewer', 'PMC', 'customs',
-                 'Task', ?, ?, ?)`,
-      )
-        .bind("n".repeat(251), nowEpoch, nowEpoch)
-        .run(),
-    ).rejects.toThrow();
-  });
-
-  it("defaults existing-shape writes to PvE and allows one active request per mode and map", async () => {
-    await insertMapping("viewer", "twitch-viewer");
-    const insert = (delivery: string) =>
-      env.DB.prepare(
-        `INSERT INTO help_requests
-           (source_platform, source_delivery_id, twitch_user_id, twitch_login,
-            in_game_name, map_id, objective, created_at, updated_at)
-         VALUES (1, ?, 'twitch-viewer', 'viewer', 'viewer', 'customs', 'Task', ?, ?)`,
-      )
-        .bind(delivery, nowEpoch, nowEpoch)
+        .bind(id, name, goal, note)
         .run();
-    await insert("one");
-    await expect(insert("two")).rejects.toThrow();
-    await expect(
-      env.DB.prepare(
-        `INSERT INTO help_requests
-           (source_platform, source_delivery_id, twitch_user_id, twitch_login,
-            in_game_name, game_mode, map_id, objective, created_at, updated_at)
-         VALUES (1, 'pvp', 'twitch-viewer', 'viewer', 'viewer', 1, 'customs', 'Task', ?, ?)`,
-      )
-        .bind(nowEpoch, nowEpoch)
-        .run(),
-    ).resolves.toBeDefined();
-    expect(
-      await env.DB.prepare(
-        `SELECT game_mode AS gameMode, typeof(game_mode) AS storageType
-         FROM help_requests WHERE source_delivery_id = 'one'`,
-      ).first(),
-    ).toEqual({ gameMode: 2, storageType: "integer" });
-    await env.DB.prepare(`UPDATE help_requests SET state = 2 WHERE game_mode = 2`).run();
-    await expect(insert("three")).resolves.toBeDefined();
+    await expect(insert("none", "PMC", "goal", "note")).rejects.toThrow();
+    await expect(insert("d", " ", "goal", "note")).rejects.toThrow();
+    await expect(insert("d", "PMC", "x".repeat(151), "note")).rejects.toThrow();
+    await expect(insert("d", "PMC", "goal", "n".repeat(251))).rejects.toThrow();
   });
 });

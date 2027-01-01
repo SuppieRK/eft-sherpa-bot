@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { ACTIVITY_LEASE_MS } from "../../src/infrastructure/discord/activity-board";
 import type { CloudflareEnvironment } from "../../src/infrastructure/cloudflare/environment";
+import { ACTIVITY_LEASE_MS } from "../../src/infrastructure/discord/activity-board";
 import {
   createDiscordMessage,
   DISCORD_REQUEST_TIMEOUT_MS,

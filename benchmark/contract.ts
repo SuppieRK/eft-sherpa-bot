@@ -9,14 +9,16 @@ export const USER_OPERATION_IDS = [
   "discord.activity.take",
   "discord.requests.page",
   "discord.requests.remove",
-  "discord.cancel",
+  "discord.queue.cancel",
+  "discord.help",
+  "discord.transfer.preview",
   "twitch.activity",
   "twitch.activity.busy",
   "twitch.activity.return",
   "discord.activity.take.all",
   "discord.activity.release.all",
   "discord.request.submit.created",
-  "discord.request.submit.already-active",
+  "discord.request.submit.repeat",
   "discord.request.submit.exact-replay",
   "discord.queue.p10",
   "discord.queue.p50",
@@ -31,10 +33,6 @@ export const USER_OPERATION_IDS = [
 
   "twitch.queue.concurrent-exact-10",
   "discord.stats.all-time",
-  "discord.users.first",
-  "discord.users.middle",
-  "discord.users.last",
-  "discord.users.complete-eft",
   "operator.status",
 ] as const;
 
@@ -45,7 +43,9 @@ export const FOCUSED_D1_OPERATION_IDS = [
   "discord.activity.take",
   "discord.requests.page",
   "discord.requests.remove",
-  "discord.cancel",
+  "discord.queue.cancel",
+  "discord.help",
+  "discord.transfer.preview",
   "twitch.activity",
   "twitch.activity.busy",
   "twitch.activity.return",
@@ -82,6 +82,8 @@ export const BENCHMARK_SAMPLE_OVERRIDE: Readonly<
 
 export const BENCHMARK_OPERATION_FAMILIES = [
   "discord:request",
+  "discord:help",
+  "discord:transfer",
   "discord:queue",
   "activity:open",
   "activity:take",
@@ -94,8 +96,6 @@ export const BENCHMARK_OPERATION_FAMILIES = [
   "maintenance:receipts",
   "twitch:overlap",
   "discord:stats",
-  "discord:users-page",
-  "discord:users-complete",
   "operator:status",
 ] as const;
 
@@ -104,7 +104,7 @@ export type BenchmarkOperationFamily = (typeof BENCHMARK_OPERATION_FAMILIES)[num
 export const OPERATION_FAMILY_BY_ID: Readonly<Record<UserOperationId, BenchmarkOperationFamily>> = {
   "discord.request.form.prefilled": "discord:request",
   "discord.request.submit.created": "discord:request",
-  "discord.request.submit.already-active": "discord:request",
+  "discord.request.submit.repeat": "discord:request",
   "discord.request.submit.exact-replay": "discord:request",
   "discord.queue.p10": "discord:queue",
   "discord.queue.p50": "discord:queue",
@@ -113,7 +113,9 @@ export const OPERATION_FAMILY_BY_ID: Readonly<Record<UserOperationId, BenchmarkO
   "discord.activity.take": "activity:take",
   "discord.requests.page": "discord:requests-page",
   "discord.requests.remove": "activity:take",
-  "discord.cancel": "discord:queue",
+  "discord.queue.cancel": "activity:take",
+  "discord.help": "discord:help",
+  "discord.transfer.preview": "discord:transfer",
   "twitch.activity": "activity:chat",
   "twitch.activity.busy": "activity:chat",
   "twitch.activity.return": "activity:return-all",
@@ -129,9 +131,5 @@ export const OPERATION_FAMILY_BY_ID: Readonly<Record<UserOperationId, BenchmarkO
 
   "twitch.queue.concurrent-exact-10": "twitch:overlap",
   "discord.stats.all-time": "discord:stats",
-  "discord.users.first": "discord:users-page",
-  "discord.users.middle": "discord:users-page",
-  "discord.users.last": "discord:users-page",
-  "discord.users.complete-eft": "discord:users-complete",
   "operator.status": "operator:status",
 };

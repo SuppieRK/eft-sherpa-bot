@@ -151,17 +151,25 @@ The legacy word `SPIKE` remains in one secret name. It does not enable a spike c
 
 Use [Streamer setup](STREAMER_SETUP.md) to run the configuration check and deployment. Then use [Upstream and deployment verification](UPSTREAM_RELEASE.md) for the smoke test.
 
-## Upgrade to request-only storage
+## Upgrade to Discord accounts
 
-**Warning** Migration 0020 deletes group history. An older Worker cannot use the new database. Do not apply all migrations before you deploy the new Worker.
+**Warning** Migration 0021 removes Twitch requests without a verified Discord owner, profiles without retained history and unverified Twitch links. Migration 0020 removes old group history. After migration, an older Worker cannot use this database. Use [Recovery](RECOVERY.md) if a step fails.
 
-Use **Deploy production** for new installations and upgrades. You can skip the previous release. No new secret, variable or manual SQL is necessary. Use one Worker per database. Stop other deployments and database writers before you start.
+Use **Deploy production** for new installations and upgrades. No new GitHub variables or secrets are necessary for 0021. Stop other deployments and database writers. Use one Worker per database.
 
-1. Record the current Worker version. Check the open request count, individual assignments and helped totals.
-2. Check **Record D1 recovery bookmark**. The workflow saves the bookmark and selected commit. It applies pending migrations through 0019.
-3. Check **Wait for Worker readiness**. The workflow checks the selected commit and confirms that the same Worker version serves all traffic.
-4. Check **Apply request-only migrations**. Migration 0020 releases old memberships, removes group storage and checks the requests, identities, assignments, helped credit, foreign keys and mode totals. The normal workflow registers the Discord commands again.
-5. Check the deployment evidence. Compare the counts and assignments with step 1. Check all three activity messages after the next sweep. See [Recovery](RECOVERY.md) if a step fails.
+1. Record the current Worker version. Check open bookings, assignments and helped totals. On version 0020, check the number of unowned Twitch requests in the D1 console before approval.
+
+   ```sql
+   SELECT state, count(*) FROM help_requests r WHERE source_platform=1
+   AND NOT EXISTS (SELECT 1 FROM user_mappings u WHERE u.twitch_user_id=r.twitch_user_id
+   AND u.discord_user_id IS NOT NULL AND u.twitch_link_verified_at IS NOT NULL)
+   GROUP BY state;
+   ```
+
+2. Check **Record D1 recovery bookmark**. The workflow records the selected commit and applies pending migrations through 0019.
+3. Check **Wait for Worker readiness**. Before 0021, the workflow pauses bookings and scheduled work, checks that the selected Worker serves all traffic, waits 35 seconds and records the recovery bookmark again. Later deployments skip the pause.
+4. Check **Apply request and Discord account migrations**. The workflow applies pending migrations. It checks request totals and foreign keys. Check **Resume Discord bookings** after the first upgrade.
+5. Check the deployment evidence. Compare assignments and totals with the retained requests. Check all three activity messages after the next sweep. Test a booking without Twitch and a cancellation with `/queue`.
 
 ## Account links and staff activity
 
@@ -174,7 +182,7 @@ The technical installer must complete these steps before the first deployment wi
 3. In Twitch Developer Console, open **Applications** and **Manage**. Add the origin followed by `/oauth/twitch` to the redirect URLs. Keep the existing URLs. Save the change.
 4. Give the bot **View Channel** and **Read Message History** where activity should count. For voice channel chat, the bot also needs **Connect**. Keep the staff channel private. Tell members which channels count for activity. The Worker needs no Gateway connection or Message Content intent.
 5. Check the two client secrets in the production environment. Keep Worker invocation logs off to exclude callback URLs. The bot uses each grant once. It stores the verified IDs and discards the access tokens.
-6. Record a D1 Time Travel bookmark and the open request and raid counts. Use the deployment order above. Check that the counts stay the same. Existing manual links need verification before Discord booking. Migration 0014 checks the latest 1,000 bookings for initial activity.
+6. Use the upgrade procedure above. Viewers can verify an optional Twitch connection after booking.
 
 Migration 0015 keeps all bookings and reservations. It restores eligible requests for viewers with activity in the last 45 minutes. It reuses existing staff messages in time order. After the next update, run `/activity` and check for PvE, PvP Seasonal and PvP in that order. Replace saved links. A Worker rollback alone keeps the new database rules and message assignments.
 

@@ -1,80 +1,14 @@
 # Cross-Platform Commands Specification
 
-## Individual requests (issue #67)
-
-Keep `/queue` and `!queue`. Show the assignment first, then open mode and map pairs by booking time and ID. Never promise a position, ETA or raid order. Only Discord can show the assigned Discord ID. On Twitch use a verified login when available.
-
-This rule replaces all earlier requirements below for group raids, board controls and queue positions. Unrelated requirements still apply.
-
-
-## Purpose
-
-Define the shared viewer commands, Discord identity association, response formatting, and inbound-delivery safety.
 ## Requirements
-### Requirement: Viewer and staff commands
-Discord SHALL expose `/request` with a required game-mode choice and `/queue` and `/cancel` to viewers. Discord SHALL also expose `/activity`, `/requests`, `/stats` and `/users` as staff-only commands that operate only in the configured staff channel. Twitch SHALL recognize only `!queue` without arguments. Ignore case and Twitch repeat-message markers. Treat every other message, including `!request`, as ordinary chat. `/position`, `!position`, and `/spike` SHALL NOT be registered public commands.
 
-#### Scenario: Queue is checked on either platform
-- **WHEN** `/queue` or `!queue` is invoked
-- **THEN** the reply reports the assignment, if any, and lists the other open requests. Discord identifies the leader. Twitch uses a verified leader login when available and otherwise directs the viewer to Discord
+### Requirement: Discord commands
 
-#### Scenario: Caller has no request
-- **WHEN** a caller without an active request checks queue
-- **THEN** the bot returns only short platform-specific request guidance without revealing another viewer
+Offer `/request`, `/link-twitch`, `/help` and `/queue` to viewers. Keep `/activity`, `/requests`, `/transfer` and `/stats` in the staff channel. Retire `/users` and `/cancel`. Private help starts with how to get help, lists Discord commands and Twitch usage, and shows staff help only to authorized staff in that channel.
 
-#### Scenario: Request omits game mode
-- **WHEN** a viewer opens Discord `/request` without selecting a supported mode
-- **THEN** no request is created and the bot gives short guidance for PvP Seasonal, PvP, and PvE
+#### Scenario: Viewer checks or cancels
 
-#### Scenario: Staff requests statistics in Discord
-- **WHEN** the configured streamer or a current volunteer sherpa invokes `/stats` in the configured staff channel
-- **THEN** Discord routes the command to the staff statistics workflow
-
-#### Scenario: Staff requests users in Discord
-- **WHEN** the configured streamer or a current volunteer sherpa invokes `/users` in the configured staff channel
-- **THEN** Discord routes the command to the staff user-directory workflow
-
-#### Scenario: Staff command is used outside the staff channel
-- **WHEN** the configured streamer or a current volunteer sherpa invokes `/stats` or `/users` outside the configured staff channel
-- **THEN** the bot returns only a short ephemeral denial and does not reveal statistics or identity data
-
-#### Scenario: Viewer types a staff command in Twitch
-- **WHEN** a Twitch viewer sends `!stats` or `!users`
-- **THEN** the bot treats it as ordinary chat and sends no command reply
-
-
-### Requirement: Queue reports personal mode position
-Queue SHALL select the caller's earliest active request by effective raid service order. It SHALL report that request's mode and map, its ordinal among current requesters in that mode ordered by raid and membership placement, and preceding raids in global effective order. Other active mode-and-map pairs SHALL remain available. Discord and Twitch SHALL use the same order and retain independent 100-request and 50-raid exactness limits. Reads SHALL remain capped and indexed. Queue SHALL omit aggregate totals, internal references, stable IDs, identity-link state, and request notes. The ordinal SHALL describe requester order within the selected mode rather than a seat in one raid.
-
-#### Scenario: A later request is pinned ahead
-- **WHEN** the streamer pins its planned raid to the top
-- **THEN** both queue commands select and report positions according to the new effective order
-
-#### Scenario: Caller has multiple active requests
-- **WHEN** a caller has several active mode-and-map pairs
-- **THEN** Queue selects the earliest in effective service order and names the other pairs without internal references or private notes
-
-#### Scenario: Viewer is beyond an exactness limit
-- **WHEN** more than the capped preceding work exists
-- **THEN** Queue reports its existing lower bound without scanning the complete backlog
-
-### Requirement: Verify both accounts once
-Discord SHALL expose `/link-twitch` without options. A private browser link SHALL bind the invoking Discord ID, the browser, each single-use phase and a ten-minute expiry. The Worker SHALL verify Discord before Twitch, retain only the verified identity and reject conflicting verified pairs. Existing manual associations alone SHALL grant no cross-platform rights.
-
-#### Scenario: An account changes
-- **WHEN** the streamer confirms a reset in `/users`
-- **THEN** pending authorizations and cross-platform access end, and each original author retains their requests
-
-#### Scenario: A viewer cancels
-- **WHEN** a requester selects an open booking through `/cancel` in the request channel and confirms
-- **THEN** the bot checks ownership and revision again, withdraws only that booking and updates affected raids without credit
-
-### Requirement: Discord command references use inline code
-Every Discord bot reply that refers to a slash command SHALL surround the complete command reference with backticks.
-
-#### Scenario: Board access is denied
-- **WHEN** a caller invokes `/board` outside the authorized staff context
-- **THEN** the private guidance renders `/board` as inline code
+Use a private paged list with the assigned request first, map headings, mode, EFT name, goal, age and assigned leader. Show Cancel only in the request channel. Recheck the channel, ownership, revision and state on confirmation. Refresh the list and activity boards. Count `/help` and `/queue` as activity for open requesters.
 
 ### Requirement: Inbound commands are authenticated and idempotent
 The system SHALL verify platform signatures and a ten-minute timestamp window before parsing private data. The system SHALL retain completed delivery protection for 24 hours and purge expired receipts only through bounded leased maintenance on the one-minute schedule. Discord request creation SHALL use its source-delivery uniqueness instead of storing a redundant mutation receipt. Take, Release, Complete, Cancel, withdrawal and Remove SHALL validate and consume the current request revision atomically. These six actions SHALL NOT claim a separate delivery receipt. Each other Discord mutation SHALL either commit its completion receipt atomically with the guarded D1 mutation or retain an incomplete retryable receipt until the durable mutation succeeds. For valid commands, Twitch SHALL check for an exact stored delivery before it observes identity or reads bookings, SHALL store a new reply with the command result atomically, and SHALL permit only the stored winner to send a reply or synchronize the board. A failed persisted Twitch reply SHALL remain eligible for one atomically claimed retry.
@@ -129,35 +63,8 @@ The system SHALL verify platform signatures and a ten-minute timestamp window be
 - **THEN** the bounded background batch can delete it while recent duplicate protection remains active
 
 ### Requirement: Twitch queue access
-The queue command SHALL read only the caller's open requests. An empty queue directs the viewer to `/request` in Discord.
 
-#### Scenario: Twitch queue is checked
-- **WHEN** a viewer invokes `!queue`
-- **THEN** the bot observes the caller's identity and reads bounded queue facts without materializing waiting requests
-
-#### Scenario: Viewer checks or cancels Discord bookings
-- **WHEN** an authenticated viewer with an open booking uses `/queue` or opens `/cancel` in the request channel
-- **THEN** the Worker records the command time if newer and publishes changed activity lists without waiting for the scheduled check
-- **AND** a successful cancellation updates activity for remaining bookings at confirmation time and removes activity when the last booking closes
-
-#### Scenario: Legacy waiting requests remain
-- **WHEN** an operator invokes the authenticated legacy repair path
-- **THEN** the existing bounded repair workflow assigns those requests without adding repair work to viewer commands
-
-### Requirement: Raid calls are best-effort background deliveries
-After the raid start commits, the system SHALL return the Discord interaction response and SHALL attempt Discord and Twitch call delivery concurrently through tracked `waitUntil()` work. It SHALL NOT retry a failed or ambiguous raid call. Show the active result controls in the initial response. A failure to save the receipt after a committed start SHALL NOT suppress or duplicate the calls. Bound Twitch chat delivery to five seconds. Refresh the same active raid details after both attempts. Retry temporary edit failures with the activity board policy only while the same start, message and membership remain current. Platform delivery outcome and best-effort D1 status persistence SHALL use separate error handling so a successful platform send is not recorded as a platform failure solely because its status write fails.
-
-#### Scenario: Both platform calls are available
-- **WHEN** staff start a raid containing Discord and Twitch recipients
-- **THEN** the interaction response is not delayed by delivery and both platform sends begin as concurrent background work
-
-#### Scenario: Sent status cannot be stored
-- **WHEN** a platform accepts a raid call but D1 rejects the later `sent` status update
-- **THEN** the system logs the status-write failure without recording a platform failure or sending the call again
-
-#### Scenario: Platform call fails
-- **WHEN** Discord or Twitch rejects a raid call
-- **THEN** the system attempts one best-effort `failed` status write and does not retry the platform call
+Only `!queue` is supported. Group runs by mode and map, show counts for repeats and the assignment first. Omit private details and Discord IDs. Use only a verified Twitch ID to resolve requests. Direct unmatched viewers to Discord. Ping Discord independently and resolve the current Twitch login by ID for a linked streamer call.
 
 ### Requirement: Discord mutation completion failures retain the claim
 
@@ -190,12 +97,4 @@ Discord EFT name edits SHALL use a leased receipt. Keep atomic receipts for acco
 
 ### Requirement: Private staff request review
 
-In the staff channel, /requests SHALL default to PvE and show all open requests for the selected mode in creation and ID order. Each private page SHALL show up to ten rows with identity, map, goal, status, request age and last recorded activity or N/A. Show the open and protected totals. Recheck staff access on each action.
-
-#### Scenario: Private staff request review
-
-Volunteers can page and refresh. Only the streamer can confirm silent removal of any open request, including reservations, reviews, assignments and active raids. A changed revision or status prevents removal. Activity alone does not invalidate confirmation. Preserve the other members. Close an empty raid without credit. Refresh or delete its details even if another board edit fails.
-
-#### Scenario: A Twitch viewer has an unverified Discord booking
-
-The empty queue reply SHALL direct the viewer to `/request` in Discord for verification. Only a verified pair can expose Discord bookings in !queue.
+Show up to ten open requests per page, ordered by creation time and ID. Include assigned and idle bookings. Display each EFT name and the latest activity time or N/A. Check staff access on each action. Only the streamer can confirm silent removal. Stale controls cannot close a different booking.

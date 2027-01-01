@@ -2,39 +2,35 @@
 
 ## Viewer commands
 
-Book in Discord. You can check your requests in Discord or Twitch.
+You need a Discord account. Twitch is optional. Use `/help` for a private command list.
 
-- Use `!queue` in Twitch to see your open requests and assigned sherpa.
-- Use `/request` in Discord to open the request form.
-- Use `/queue` in Discord to see your open requests and assigned sherpa.
-- Use `/link-twitch` in Discord to verify your Discord and Twitch accounts.
-- Use `/cancel` in the request channel to withdraw your request. Select the booking and confirm. You can cancel even after a sherpa takes the request.
+1. Use `/request` and select PvE, PvP or PvP Seasonal.
+2. Check your Escape from Tarkov (EFT) name. The form shows the name from your latest request. You can change the name for this run.
+3. Select the map. Enter your goal (up to 150 characters) and optional notes (up to 250 characters).
+4. Submit the form once for each run. You can have ten open requests, including repeat runs on the same map. If you have ten or more, wait for a completion or cancel a request.
+5. Check `/queue`. Only you see this list. It shows your assignment first. Staff choose who to help. The bot gives no position or time estimate.
 
-The Discord `/request` command requires a game mode. Discord does not open the form until the viewer selects PvP Seasonal, PvP, or PvE.
+**Warning** When you confirm a cancellation, the bot closes that request for everyone. In the request channel, use `/queue`, select **Cancel** for the correct run and select **Confirm**. You can cancel an assigned request. In other channels the list is read-only.
 
-For your first Discord booking, select **Connect Twitch**. Verify your Discord account and authorize Twitch. Return to Discord and select **Continue**. The link expires in ten minutes. If it expires, use `/request` again. A previous manual link also needs verification.
+### Optional Twitch connection
 
-The form asks for an Escape from Tarkov name, a map, a goal, and optional notes. The goal has a limit of 150 characters. The notes have a limit of 250 characters.
+After you book, the bot offers **Connect Twitch** once. You can skip this step or use `/link-twitch` later. Verify your Discord account and authorize Twitch within ten minutes. If verification fails, the booking stays open. Use `/link-twitch` again to retry.
 
-You can have one open request for each mode and map. Both queue commands show your assigned request first. The other bookings follow in order of creation. Staff choose who to help. The bot gives no position or time estimate.
-
-If you request the same mode and map again, the bot keeps your original goal and booking time. Discord shows the date of the first request.
-
-**Warning** When you confirm `/cancel`, the bot closes that request. To replace it, use `/request` again.
+After you connect, Twitch chat counts as activity. Use `!queue` in Twitch for a public summary by mode and map. The bot keeps goals and EFT names private. To change accounts, use `/link-twitch`, select **Disconnect** and confirm. Connect the new account with the same command. Your bookings stay with Discord.
 
 ## Activity lists
 
-Use `/activity` in the private staff channel. The messages and links show **PvE**, **PvP Seasonal**, then **PvP**. Use this command again to get current links after an upgrade or a message replacement. Each map has a separate heading. A full page shows eight to ten requests. More maps leave less space for requests. **Previous** and **Next** change the page for all staff. **Refresh** returns to the first page. Automatic edits keep your place.
+Use `/activity` in the private staff channel. The messages and links show **PvE**, **PvP Seasonal**, then **PvP**. Use this command again to get current links after an upgrade or a message replacement. Each map has a separate heading. A full page shows up to ten requests. Long text and more maps leave less space for requests. **Previous** and **Next** change the page for all staff. **Refresh** returns to the first page. Automatic edits keep your place.
 
 **Open sherpa requests** counts all open bookings for this mode, including idle and assigned requests. **Ready to take** counts bookings that a sherpa can take because the requester is free and was active in the last hour. Both counts include all pages. One person can have more than one booking.
 
-On `/activity` and `/requests`, the first line shows the Twitch name, Discord contact, age of the booking and **Last active**. The second line shows the goal.
+On `/activity` and `/requests`, the first line shows the optional Twitch name, Discord contact, age of the booking and **Last active**. The second line shows the EFT name for this run and the goal.
 
-The bot looks for activity in the last 60 minutes. A booking, a chat message, `/queue` or `/cancel` counts as activity. When you confirm a cancellation, the bot updates the activity time for your remaining requests. This does not guarantee that the viewer can join.
+The bot looks for activity in the last 60 minutes. A booking, a chat message, `/queue`, `/help` or a successful Twitch connection counts as activity. When you confirm a cancellation, the bot updates the activity time for your remaining requests. This does not guarantee that the viewer can join.
 
 The bot automatically checks server channels and active threads where it can read messages. This includes private channels that the bot can read. Use Discord permissions to control access. Every minute, the bot checks up to 18 channels. It rotates through larger lists. It reads up to 100 recent messages per channel and can miss messages in a busy channel. The list also uses Twitch chat. A verified link combines both sources.
 
-Select **Take** to lead one requester. This action is silent. Each sherpa, including the streamer, can take up to four people at a time across all three lists. Complete or release a request to make room. Only the streamer can take a Twitch-only request. Assigned requests stay visible. The viewer’s other requests disappear from all activity lists. If an update fails, an old button can remain visible until the next check. It cannot assign the viewer again. `/queue` shows the leader. On Twitch, `!queue` and Ping show the leader’s verified Twitch name when available. Otherwise, check Discord for the leader.
+Select **Take** to lead one requester. This action is silent. Each sherpa, including the streamer, can take up to four people at a time across all three lists. Complete or release a request to make room. Assigned requests stay visible. The viewer’s other requests disappear from all activity lists. If an update fails, an old button can remain visible until the next check. It cannot assign the viewer again. `/queue` shows the leader. On Twitch, `!queue` shows the leader’s verified Twitch name when available. Otherwise, check Discord for the leader.
 
 Select **Manage** to see private details.
 
@@ -61,10 +57,15 @@ Only the streamer can select **Remove**. Check the name, mode, map, goal and sta
 
 The streamer and volunteer sherpas can use `/stats` only in the Discord staff channel. The bot shows a caller-only all-time list. The list shows submitted, helped, open, and canceled requests. It lists up to ten sherpas by helped requests. Each completion gives the assigned sherpa credit for one request. The command does not have a Twitch version. It does not create a stored message.
 
-The streamer and volunteer sherpas can use `/users` only in the Discord staff channel. The bot shows ten users at a time in Twitch-name order. Use **Previous** and **Next** to move through the list. The list shows if the bot observed the Twitch ID, if Discord is linked, and if the Escape from Tarkov name is present.
+### Move requests to a new Discord account
 
-Select **View user details** to inspect a profile. Check the verified or unverified label next to the Discord member. Ask unverified members to use `/link-twitch`. Staff can add a missing Escape from Tarkov name. If the stored name equals the Twitch login, check the name with the viewer. Select **Correct EFT name** only if it is wrong. Earlier Twitch bookings show the saved name. If the name is missing, the booking shows the login until staff add the name.
+**Warning** A transfer moves all open and closed requests and deletes the old profile and Twitch link. Check both accounts before you confirm. The bot does not ask the viewer for approval.
 
-If Twitch reuses a login, the bot checks both account IDs with Twitch. The former owner keeps their profile and bookings under their current login. If the former owner's new login already has a manual profile without a Twitch ID, the bot keeps that profile and its bookings separate under **Retired account**. If Twitch no longer lists the former account, the bot marks it as retired and stops Twitch calls to it. Without a verified Discord link, the booking stays open in `/requests` and does not count as ready to take. You can still manage an existing assignment. Only the streamer can select **Reset Twitch link** and confirm. This keeps bookings and statistics. The viewer must verify both accounts again with `/link-twitch`.
+1. In the staff channel, use `/transfer`. The streamer or a volunteer sherpa can do this.
+2. In **from**, enter the old Discord ID or the first part of the stored Discord display name, Twitch login or EFT name. In **to**, select the new Discord server member.
+3. Select the correct old account if the bot shows several matches. Use the exact Discord ID to narrow the search.
+4. Check the IDs and request counts. If both accounts have an assignment, the bot releases the old assignment. Select **Confirm** to move the requests.
+
+The new account keeps its own Twitch connection and activity. A new profile starts without either. The viewer can use `/queue` to become active. Existing requests above the limit stay open.
 
 Activity lists update when an assignment ends. If Discord delays an edit, the next one-minute check retries it. The bot does not repeat Ping.

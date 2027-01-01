@@ -11,46 +11,13 @@ import type {
   StaffStatistics,
   StaffStatisticsRepository,
 } from "../../domain/staff-statistics";
-import {
-  type StaffUserDirectoryEntry,
-  type StaffUserDirectoryPage,
-  type StaffUserDirectoryRepository,
-  USER_DIRECTORY_PAGE_SIZE,
-  type UserDirectoryDirection,
-} from "../../domain/staff-user-directory";
-import { directoryKey, isRetiredLogin } from "../../domain/user-identity";
-import { bookingContact, hasOpenBooking, openBookings, seenSince } from "./viewer-sql";
-import {
-  D1IdentityTransitions,
-  type LoginResolver,
-  verifiedMapping,
-  type UserMappingRow,
-} from "./d1-identity-transitions";
 
-const PLATFORM = { discord: 0, twitch: 1 } as const;
+const atLimit = `EXISTS(SELECT 1 FROM help_requests WHERE discord_user_id=?1 AND state=1 LIMIT 1 OFFSET 9)`;
 const RECEIPT_TTL_MS = 24 * 60 * 60 * 1_000;
 const RECEIPT_CLEANUP_BATCH_SIZE = 100;
 const RECEIPT_CLEANUP_INTERVAL_MS = 15 * 60 * 1_000;
 const DISCORD_MUTATION_CLAIM_MS = 5 * 60 * 1_000;
 const TWITCH_COMMAND_CLAIM_MS = 2 * 60 * 1_000;
-interface SelectedRequestRow {
-  createdAt: number;
-  sourceDeliveryId: string;
-  sourcePlatform: number;
-}
-
-function directoryEntry(row: UserMappingRow): StaffUserDirectoryEntry {
-  return {
-    twitchLogin: row.twitchLogin,
-    twitchIdentityObserved: row.twitchUserId !== null,
-    ...(row.verifiedAt == null ? {} : { linkVerified: true }),
-    ...(row.twitchUserId === null ? {} : { twitchUserId: row.twitchUserId }),
-    ...(row.discordUserId === null ? {} : { discordUserId: row.discordUserId }),
-    ...(row.discordDisplayName === null ? {} : { discordDisplayName: row.discordDisplayName }),
-    ...(row.inGameName === null ? {} : { inGameName: row.inGameName }),
-  };
-}
-
 interface StatisticsSummaryRow {
   submittedRequests: number;
   helpedRequests: number;
@@ -81,10 +48,15 @@ function twitchReplyReceipt(row: TwitchReceiptRow): TwitchReplyReceipt {
 }
 
 interface QueueSelectionRow {
+  runs: number;
   leaderLogin: string | null;
   leaderDiscordUserId: string | null;
   gameMode: GameMode;
   mapId: string;
+}
+function runLabel(row: QueueSelectionRow) {
+  const name = resolveTarkovMap(row.mapId)?.name ?? row.mapId;
+  return row.runs > 1 ? `${name} ×${row.runs}` : name;
 }
 interface AssignmentChange {
   action: "take" | "release" | "complete" | "cancel" | "withdraw";
@@ -117,95 +89,73 @@ export interface TwitchReplyDeliveryClaim {
   receipt: TwitchReplyReceipt;
 }
 
-export class D1MvpRepository
-  implements QueueQueryRepository, StaffStatisticsRepository, StaffUserDirectoryRepository
-{
-  private readonly identities: D1IdentityTransitions;
-
-  constructor(
-    private readonly database: D1Database,
-    resolveLogin?: LoginResolver,
-  ) {
-    this.identities = new D1IdentityTransitions(database, resolveLogin);
+export class D1MvpRepository implements QueueQueryRepository, StaffStatisticsRepository {
+  constructor(private readonly database: D1Database) {}
+  bookingForm(owner: string) {
+    return this.database
+      .prepare(`SELECT ${atLimit} AS full,
+ (SELECT in_game_name FROM help_requests WHERE discord_user_id=?1 ORDER BY created_at DESC,id DESC LIMIT 1) name`)
+      .bind(owner)
+      .first<{ full: number; name: string | null }>();
   }
-
-  async createRequest(input: CreateHelpRequest): Promise<CreateHelpRequestOutcome | undefined> {
-    const { discordUserId, sourceDeliveryId, inGameName, mapId } = input;
-    const timestamp = epoch(input.observedAt);
-    const mode = gameModeCode(input.gameMode);
+  async createRequest(input: CreateHelpRequest): Promise<CreateHelpRequestOutcome> {
+    const { discordUserId: owner, sourceDeliveryId: delivery } = input;
+    const at = epoch(input.observedAt);
     const db = this.database;
-    // Resolve the verified owner inside the batch. A reset after the form opened
-    // must prevent every write, including the activity update.
-    const [, inserted, selected] = await db.batch<SelectedRequestRow>([
+    // A replay cannot create a profile after a transfer. The cap and the offer
+    // are decided inside the same transaction as the booking.
+    const [, inserted, prompt] = await db.batch([
       db
-        .prepare(`UPDATE user_mappings
-        SET discord_display_name=coalesce(?1,discord_display_name),in_game_name=?2,updated_at=max(updated_at,?3)
-        WHERE discord_user_id=?4 AND ${verifiedMapping} AND
-          ((?1 IS NOT NULL AND discord_display_name IS NOT ?1) OR in_game_name IS NOT ?2)`)
-        .bind(input.discordDisplayName ?? null, inGameName, timestamp, discordUserId),
+        .prepare(`INSERT INTO users(discord_user_id,discord_display_name,last_active_at)
+ SELECT ?1,?2,?3 WHERE NOT EXISTS(SELECT 1 FROM help_requests WHERE source_delivery_id=?4) AND NOT ${atLimit}
+ ON CONFLICT(discord_user_id) DO UPDATE SET discord_display_name=coalesce(?2,discord_display_name),
+ last_active_at=max(coalesce(last_active_at,0),?3),expiry_processed=NULL`)
+        .bind(owner, input.discordDisplayName ?? null, at, delivery),
       db
-        .prepare(`INSERT OR IGNORE INTO help_requests
-        (source_platform,source_delivery_id,discord_user_id,twitch_user_id,twitch_login,
-         in_game_name,game_mode,map_id,objective,notes,state,created_at,updated_at,board_visible)
-        SELECT 0,?1,discord_user_id,twitch_user_id,twitch_login,in_game_name,?2,?3,?4,?5,1,?6,?6,1
-        FROM user_mappings WHERE discord_user_id=?7 AND ${verifiedMapping}`)
+        .prepare(`INSERT INTO help_requests(discord_user_id,source_delivery_id,in_game_name,game_mode,map_id,objective,notes,created_at,updated_at,board_visible)
+ SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?8,iif(EXISTS(SELECT 1 FROM help_requests WHERE discord_user_id=?1 AND state=1 AND taken_by_discord_user_id IS NOT NULL),NULL,1)
+ WHERE changes()=1`)
         .bind(
-          sourceDeliveryId,
-          mode,
-          mapId,
+          owner,
+          delivery,
+          input.inGameName,
+          gameModeCode(input.gameMode),
+          input.mapId,
           input.objective,
           input.notes ?? null,
-          timestamp,
-          discordUserId,
+          at,
         ),
-      // Skip the lookup after a successful insert. SELECT preserves changes() for the activity write.
-      // A replay of a closed booking wins over a newer booking on the same map.
-      // Keep both indexed fallbacks for bookings made before account verification.
       db
-        .prepare(`SELECT created_at AS createdAt,source_platform AS sourcePlatform,
-          source_delivery_id AS sourceDeliveryId FROM help_requests WHERE id=iif(changes()=0,(SELECT coalesce(
-          (SELECT id FROM help_requests WHERE source_platform=0 AND source_delivery_id=?1),
-          (SELECT id FROM help_requests WHERE twitch_user_id=u.twitch_user_id
-            AND game_mode=?2 AND map_id=?3 AND state IN (0,1)),
-          (SELECT id FROM help_requests WHERE twitch_login=u.twitch_login
-            AND game_mode=?2 AND map_id=?3 AND (CASE WHEN state IN (0,1) THEN 1 END)=1))
-        FROM user_mappings u WHERE discord_user_id=?4 AND ${verifiedMapping}),NULL)`)
-        .bind(sourceDeliveryId, mode, mapId, discordUserId),
-      db
-        .prepare(`INSERT INTO recent_activity(platform,user_id,last_active_at)
-        SELECT 0,?1,?2 WHERE changes()=1 OR (
-          EXISTS(SELECT 1 FROM user_mappings WHERE discord_user_id=?1 AND ${verifiedMapping})
-          AND NOT EXISTS(SELECT 1 FROM help_requests WHERE source_platform=0 AND source_delivery_id=?3))
-        ON CONFLICT(platform,user_id) DO UPDATE SET last_active_at=excluded.last_active_at,expiry_processed=NULL
-        WHERE last_active_at<=excluded.last_active_at`)
-        .bind(discordUserId, timestamp, sourceDeliveryId),
+        .prepare(
+          "UPDATE users SET twitch_prompted=1 WHERE changes()=1 AND discord_user_id=? AND twitch_prompted=0 AND twitch_user_id IS NULL",
+        )
+        .bind(owner),
     ]);
-    if (inserted?.meta.changes) return { outcome: "created" };
-    const request = selected?.results[0];
-    if (!request) return undefined;
-    if (request.sourcePlatform === 0 && request.sourceDeliveryId === sourceDeliveryId)
-      return { outcome: "duplicate_delivery" };
-    return { outcome: "already_active", createdAt: request.createdAt };
+    if (inserted?.meta.changes) return { outcome: "created", prompt: !!prompt?.meta.changes };
+    const replay = await db
+      .prepare("SELECT 1 FROM help_requests WHERE source_delivery_id=?")
+      .bind(delivery)
+      .first();
+    return { outcome: replay ? "duplicate_delivery" : "full" };
   }
-
   async getQueueFacts(caller: QueueCaller): Promise<QueueFacts> {
     const { results: bookings } = await this.database
       .prepare(`
-      SELECT r.map_id AS mapId, r.taken_by_discord_user_id AS leaderDiscordUserId,
-        CASE WHEN ?1=1 AND r.taken_by_discord_user_id IS NOT NULL THEN (SELECT twitch_login FROM user_mappings WHERE discord_user_id=r.taken_by_discord_user_id AND twitch_link_verified_at IS NOT NULL) END AS leaderLogin,
-        CASE r.game_mode WHEN 0 THEN 'pvp-seasonal' WHEN 1 THEN 'pvp' ELSE 'pve' END AS gameMode
-      FROM (${openBookings("id,map_id,game_mode,created_at,taken_by_discord_user_id", "?1", "?2")}) r
-      ORDER BY r.taken_by_discord_user_id IS NULL,r.created_at,r.id LIMIT 39`)
-      .bind(PLATFORM[caller.platform], caller.userId)
+      SELECT r.map_id AS mapId, max(r.taken_by_discord_user_id) AS leaderDiscordUserId,count(*) runs,
+        max((SELECT twitch_login FROM users WHERE discord_user_id=r.taken_by_discord_user_id)) AS leaderLogin,
+ CASE r.game_mode WHEN 0 THEN 'pvp-seasonal' WHEN 1 THEN 'pvp' ELSE 'pve' END AS gameMode
+      FROM help_requests r WHERE r.discord_user_id=${caller.platform === "discord" ? "?" : "(SELECT discord_user_id FROM users WHERE twitch_user_id=?)"} AND state=1
+ GROUP BY game_mode,map_id
+ ORDER BY leaderDiscordUserId IS NULL,min(created_at),min(id) LIMIT 39`)
+      .bind(caller.userId)
       .all<QueueSelectionRow>();
     const selected = bookings.shift();
     if (!selected) return {};
     const common = {
       gameMode: selected.gameMode,
-      mapName: resolveTarkovMap(selected.mapId)?.name ?? selected.mapId,
+      mapName: runLabel(selected),
       otherActiveModeMapNames: bookings.map(
-        (row) =>
-          `${gameModeLabel(row.gameMode)} · ${resolveTarkovMap(row.mapId)?.name ?? row.mapId}`,
+        (row) => `${gameModeLabel(row.gameMode)} · ${runLabel(row)}`,
       ),
     };
     if (selected.leaderDiscordUserId !== null)
@@ -213,9 +163,7 @@ export class D1MvpRepository
         caller: {
           ...common,
           leaderDiscordUserId: selected.leaderDiscordUserId,
-          ...(selected.leaderLogin && !isRetiredLogin(selected.leaderLogin)
-            ? { leaderLogin: selected.leaderLogin }
-            : {}),
+          ...(selected.leaderLogin ? { leaderLogin: selected.leaderLogin } : {}),
         },
       };
     return { caller: common };
@@ -231,8 +179,8 @@ export class D1MvpRepository
     if (!input.streamer) return false;
     const result = await this.database
       .prepare(`UPDATE help_requests SET state=3,board_visible=NULL,taken_by_discord_user_id=NULL,
-        action_revision=coalesce(action_revision,0)+1,updated_at=?
-        WHERE id=? AND game_mode=? AND coalesce(action_revision,0)=? AND state IN (0,1)`)
+        action_revision=action_revision+1,updated_at=?
+        WHERE id=? AND game_mode=? AND action_revision=? AND state=1`)
       .bind(input.now, input.requestId, input.mode, input.revision)
       .run();
     return result.meta.changes > 0;
@@ -242,13 +190,13 @@ export class D1MvpRepository
     const { actor, requestId, revision, now, action } = input;
     if (action !== "withdraw" && action !== "cancel") return false;
     const permission = {
-      withdraw: `${bookingContact("help_requests")}=?4`,
+      withdraw: "discord_user_id=?4",
       cancel: "taken_by_discord_user_id IS NOT NULL AND (taken_by_discord_user_id=?4 OR ?5)",
     }[action];
     const change = this.database
       .prepare(`UPDATE help_requests SET state=3,board_visible=NULL,taken_by_discord_user_id=NULL,
-        action_revision=coalesce(action_revision,0)+1,updated_at=?1
-        WHERE id=?2 AND state IN (0,1) AND coalesce(action_revision,0)=?3 AND ${permission}`)
+        action_revision=action_revision+1,updated_at=?1
+        WHERE id=?2 AND state=1 AND action_revision=?3 AND ${permission}`)
       .bind(
         now,
         requestId,
@@ -261,10 +209,8 @@ export class D1MvpRepository
       // Observe the confirmation only if the requester still has another open booking.
       statements.push(
         this.database
-          .prepare(`INSERT INTO recent_activity(platform,user_id,last_active_at)
-          SELECT 0,?1,?2 WHERE changes()=1 AND ${hasOpenBooking("0", "?1")}
-          ON CONFLICT(platform,user_id) DO UPDATE SET last_active_at=excluded.last_active_at,expiry_processed=NULL
-          WHERE last_active_at<excluded.last_active_at`)
+          .prepare(`UPDATE users SET last_active_at=?2,expiry_processed=NULL WHERE changes()=1 AND discord_user_id=?1
+ AND coalesce(last_active_at,0)<?2 AND EXISTS(SELECT 1 FROM help_requests WHERE discord_user_id=?1 AND state=1)`)
           .bind(actor, now),
       );
     }
@@ -279,7 +225,7 @@ export class D1MvpRepository
     if (input.action === "complete") {
       const result = await this.database
         .prepare(`UPDATE help_requests SET state=2,board_visible=NULL,
-        action_revision=coalesce(action_revision,0)+1,updated_at=?
+        action_revision=action_revision+1,updated_at=?
         WHERE id=? AND state=1 AND action_revision=? AND taken_by_discord_user_id IS NOT NULL
           AND (taken_by_discord_user_id=? OR ?)`)
         .bind(now, requestId, revision, actor, Number(input.streamer))
@@ -287,13 +233,13 @@ export class D1MvpRepository
       return result.meta.changes > 0;
     }
     const change = this.database
-      .prepare(`/* d1:assignment.take */ UPDATE help_requests SET taken_by_discord_user_id=?,
-      action_revision=coalesce(action_revision,0)+1,state=1,updated_at=?
-      WHERE id=? AND state IN (0,1) AND coalesce(action_revision,0)=?
-        AND (${bookingContact("help_requests")} IS NOT NULL OR (? AND twitch_login NOT GLOB 'retired-*'))
-        AND NOT EXISTS(SELECT 1 FROM individually_busy WHERE request_id=help_requests.id)
-        AND EXISTS(SELECT 1 FROM activity_board_messages b WHERE b.game_mode=help_requests.game_mode AND b.message_id IS coalesce(?,b.message_id))`)
-      .bind(actor, now, requestId, revision, Number(input.streamer), input.messageId ?? null);
+      .prepare(`/* d1:assignment.take */ UPDATE help_requests SET taken_by_discord_user_id=?,board_visible=1,
+      action_revision=action_revision+1,state=1,updated_at=?
+      WHERE id=? AND state=1 AND action_revision=?
+        AND taken_by_discord_user_id IS NULL
+ AND NOT EXISTS(SELECT 1 FROM help_requests a WHERE a.discord_user_id=help_requests.discord_user_id AND a.state=1 AND a.taken_by_discord_user_id IS NOT NULL)
+ AND EXISTS(SELECT 1 FROM activity_board_messages b WHERE b.game_mode=help_requests.game_mode AND b.message_id IS coalesce(?,b.message_id))`)
+      .bind(actor, now, requestId, revision, input.messageId ?? null);
     try {
       const result = await change.run();
       return Number(result?.meta.changes) > 0;
@@ -308,9 +254,9 @@ export class D1MvpRepository
     const { actor, requestId, revision, now } = input;
     const result = await this.database
       .prepare(`UPDATE help_requests SET taken_by_discord_user_id=NULL,
-        board_visible=iif(${seenSince("help_requests", "?1-3600000")},1,NULL),
-        action_revision=coalesce(action_revision,0)+1,updated_at=?1
-        WHERE id=? AND state=1 AND coalesce(action_revision,0)=?
+        board_visible=iif(EXISTS(SELECT 1 FROM users u WHERE u.discord_user_id=help_requests.discord_user_id AND u.last_active_at>?1-3600000),1,NULL),
+        action_revision=action_revision+1,updated_at=?1
+        WHERE id=? AND state=1 AND action_revision=?
           AND taken_by_discord_user_id IS NOT NULL AND (taken_by_discord_user_id=? OR ?)`)
       .bind(now, requestId, revision, actor, Number(input.streamer))
       .run();
@@ -349,125 +295,6 @@ export class D1MvpRepository
       })),
       omittedLeaderCount: Math.max(0, creditedLeaderCount - leaders.length),
     };
-  }
-
-  async getUserDirectoryPage(input: {
-    direction: UserDirectoryDirection;
-    cursor?: string;
-  }): Promise<StaffUserDirectoryPage> {
-    const reverse = input.direction === "previous";
-    const comparator = reverse ? "<" : ">";
-    const order = reverse ? "DESC" : "ASC";
-    let boundary = "";
-    if (input.direction === "at") {
-      boundary = "WHERE twitch_login >= ?";
-    } else if (input.direction !== "first") {
-      boundary = `WHERE twitch_login ${comparator} ?`;
-    }
-    let statement = this.database.prepare(
-      `SELECT twitch_login AS twitchLogin, twitch_user_id AS twitchUserId,
-              discord_user_id AS discordUserId, discord_display_name AS discordDisplayName,
-              in_game_name AS inGameName,twitch_link_verified_at AS verifiedAt
-       FROM user_mappings ${boundary}
-       ORDER BY twitch_login ${order} LIMIT ?`,
-    );
-    statement =
-      input.direction === "first"
-        ? statement.bind(USER_DIRECTORY_PAGE_SIZE + 1)
-        : statement.bind(input.cursor, USER_DIRECTORY_PAGE_SIZE + 1);
-    const result = await statement.all<UserMappingRow>();
-    const hasRowsBeforeCursor =
-      input.direction === "at" && input.cursor !== undefined
-        ? Number(
-            (
-              await this.database
-                .prepare(
-                  `SELECT EXISTS(
-                     SELECT 1 FROM user_mappings WHERE twitch_login < ?
-                   ) AS present`,
-                )
-                .bind(input.cursor)
-                .first<{ present: number }>()
-            )?.present ?? 0,
-          ) === 1
-        : undefined;
-    const lookahead = result.results.length > USER_DIRECTORY_PAGE_SIZE;
-    const selected = result.results.slice(0, USER_DIRECTORY_PAGE_SIZE);
-    if (reverse) selected.reverse();
-    const entries = selected.map(directoryEntry);
-    let hasPrevious: boolean;
-    if (input.direction === "first") {
-      hasPrevious = false;
-    } else if (input.direction === "at") {
-      hasPrevious = hasRowsBeforeCursor ?? false;
-    } else if (reverse) {
-      hasPrevious = lookahead;
-    } else {
-      hasPrevious = true;
-    }
-    return {
-      entries,
-      hasPrevious,
-      hasNext: reverse || lookahead,
-    };
-  }
-
-  async findUserMappingByTwitchLogin(
-    twitchLogin: string,
-  ): Promise<StaffUserDirectoryEntry | undefined> {
-    const normalized = directoryKey(twitchLogin);
-    if (normalized === undefined) return undefined;
-    const row = await this.database
-      .prepare(
-        `SELECT twitch_login AS twitchLogin, twitch_user_id AS twitchUserId,
-                discord_user_id AS discordUserId, discord_display_name AS discordDisplayName,
-                in_game_name AS inGameName,twitch_link_verified_at AS verifiedAt FROM user_mappings WHERE twitch_login = ?`,
-      )
-      .bind(normalized)
-      .first<UserMappingRow>();
-    return row === null ? undefined : directoryEntry(row);
-  }
-
-  async completeMissingInGameNameAndGet(input: {
-    expectedTwitchId: string | null;
-    correct: boolean;
-    twitchLogin: string;
-    inGameName: string;
-    changedAt: Date;
-  }): Promise<{ outcome: "updated" | "stale"; entry?: StaffUserDirectoryEntry }> {
-    const normalized = directoryKey(input.twitchLogin);
-    const inGameName = input.inGameName.trim();
-    if (normalized === undefined || inGameName.length < 1 || inGameName.length > 64) {
-      return { outcome: "stale" };
-    }
-    const row = await this.database
-      .prepare(
-        `UPDATE user_mappings SET in_game_name = ?, updated_at = ?
-         WHERE twitch_login = ? AND twitch_user_id IS ? AND in_game_name IS ?
-         RETURNING twitch_login AS twitchLogin, twitch_user_id AS twitchUserId,
-                   discord_user_id AS discordUserId,
-                   discord_display_name AS discordDisplayName,
-                   in_game_name AS inGameName,twitch_link_verified_at AS verifiedAt`,
-      )
-      .bind(
-        inGameName,
-        epoch(input.changedAt),
-        normalized,
-        input.expectedTwitchId,
-        input.correct ? normalized : null,
-      )
-      .first<UserMappingRow>();
-    if (row !== null) return { outcome: "updated", entry: directoryEntry(row) };
-    const entry = await this.findUserMappingByTwitchLogin(normalized);
-    return { outcome: "stale", ...(entry === undefined ? {} : { entry }) };
-  }
-
-  observeTwitchIdentity(input: {
-    twitchLogin: string;
-    twitchUserId: string;
-    observedAt: Date;
-  }): Promise<void> {
-    return this.identities.observe(input);
   }
 
   async claimTwitchCommand(input: {
@@ -729,7 +556,7 @@ export class D1MvpRepository
     const results = await this.database.batch([
       this.database.prepare(
         `SELECT count(*) FILTER(WHERE type='table') AS count,
-          count(*) FILTER(WHERE type='view' AND name='assigned_sources')=1
+          count(*) FILTER(WHERE type='table' AND name='users')=1
           AND count(*) FILTER(WHERE name='raid_groups')=0 AS requestOnly
           FROM pragma_table_list WHERE schema='main'
          AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name <> 'd1_migrations'`,

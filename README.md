@@ -1,15 +1,15 @@
 # EFT Sherpa Bot
 
-EFT Sherpa Bot manages Escape from Tarkov help requests for the butcoffee community. Viewers book in Discord and check their requests in Discord or Twitch. Staff choose individual requests from Discord activity lists.
+EFT Sherpa Bot manages Escape from Tarkov help requests for the butcoffee community. Viewers can book without Twitch in Discord and check their requests in Discord or Twitch. Staff choose individual requests from Discord activity lists.
 
 ## Main functions
 
 - Twitch viewers use `!queue` to check their bookings. Use Discord to book.
-- Discord viewers use `/request`, `/queue`, `/cancel`, and `/link-twitch`.
-- The streamer and volunteer sherpas use `/activity`, `/requests`, `/stats`, and `/users` in the Discord staff channel.
+- Discord viewers use `/request`, `/queue`, `/help`, and `/link-twitch`.
+- The streamer and volunteer sherpas use `/activity`, `/requests`, `/stats`, and `/transfer` in the Discord staff channel.
 - The activity lists show recent requesters by mode and map. Sherpas can take requests independently.
 - The bot stores requests and assignments in Cloudflare D1.
-- `/stats` shows a caller-only all-time summary. `/users` shows caller-only identity pages.
+- `/stats` shows a caller-only all-time summary. `/transfer` moves requests to another Discord account.
 
 See [Bot operation](docs/BOT_OPERATION.md) for the complete command behavior.
 

@@ -1,13 +1,12 @@
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { seedLegacyBooking } from "../fixtures/booking";
 import { createWorker } from "../../src";
 import { type CommunityConfig, validateCommunityConfig } from "../../src/config/community";
 import { D1MvpRepository } from "../../src/infrastructure/cloudflare/d1-mvp-repository";
 import type { CloudflareEnvironment } from "../../src/infrastructure/cloudflare/environment";
+import { seedBooking } from "../fixtures/booking";
 import { testCommunityConfig } from "../fixtures/community";
-import { seedUserMapping } from "../fixtures/user-mapping";
 
 const callbackUrl = "https://example.com/webhooks/discord/interactions";
 const timestamp = String(Math.floor(Date.now() / 1_000));
@@ -127,7 +126,7 @@ function requestModal(
 }
 
 function seedTwitchRequest(index: number, mapId = "customs"): Promise<number> {
-  return seedLegacyBooking({
+  return seedBooking({
     sourcePlatform: "twitch",
     sourceDeliveryId: `pull-delivery-${index}`,
     twitchUserId: `pull-twitch-${index}`,
@@ -168,7 +167,7 @@ beforeEach(() => {
 
 async function seedVerifiedViewer() {
   await env.DB.prepare(
-    "INSERT INTO user_mappings(twitch_login,twitch_user_id,discord_user_id,created_at,updated_at,twitch_link_verified_at) VALUES('twitchviewer','stable-viewer','requester',1,1,1)",
+    "INSERT INTO users(discord_user_id,twitch_login,twitch_user_id,twitch_prompted) VALUES('requester','twitchviewer','stable-viewer',1)",
   ).run();
 }
 describe("Discord request workflow", () => {
@@ -220,7 +219,7 @@ describe("Discord request workflow", () => {
     );
     expect(await response.json()).toMatchObject({
       data: {
-        content: "Your help request for PvE · Customs is open. Use `/queue` to check it.",
+        content: expect.stringContaining("EFT **Helpful PMC**"),
       },
     });
     const duplicate = await worker.fetch(
@@ -230,7 +229,7 @@ describe("Discord request workflow", () => {
     );
     expect(await duplicate.json()).toMatchObject({
       data: {
-        content: "Your help request for PvE · Customs is open. Use `/queue` to check it.",
+        content: expect.stringContaining("Already received"),
       },
     });
     await expect(
@@ -242,38 +241,9 @@ describe("Discord request workflow", () => {
     await expect(
       env.DB.prepare(
         `SELECT count(*) AS count FROM help_requests
-         WHERE source_platform = 0 AND source_delivery_id = 'create-request'`,
+         WHERE source_delivery_id = 'create-request'`,
       ).first(),
     ).resolves.toEqual({ count: 1 });
-  });
-
-  async function submitLab(id: string, goal: string) {
-    const ctx = createExecutionContext();
-    const response = await worker.fetch(
-      await signedRequest(requestModal(id, "pve", false, "the-lab", goal)),
-      testEnvironment,
-      ctx,
-    );
-    await waitOnExecutionContext(ctx);
-    return (await response.json<{ data: { content: string; flags: number } }>()).data;
-  }
-
-  it("confirms only one of two simultaneous submissions for the same mode and map", async () => {
-    const replies = await Promise.all([
-      submitLab("first", "First goal"),
-      submitLab("second", "Second goal"),
-    ]);
-    expect(replies.map((reply) => reply.content)).toEqual(
-      expect.arrayContaining([
-        expect.stringContaining("is open"),
-        expect.stringContaining("No new request was created"),
-      ]),
-    );
-    expect(
-      await env.DB.prepare("SELECT count(*) AS total FROM help_requests WHERE state=1").first(
-        "total",
-      ),
-    ).toBe(1);
   });
 
   it("accepts a legacy request modal as PvE", async () => {
@@ -307,32 +277,6 @@ describe("Discord request workflow", () => {
     });
   });
 
-  it("shows caller status without queue totals and does not expose position command", async () => {
-    await worker.fetch(
-      await signedRequest(requestModal("create-request")),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    const queue = await worker.fetch(
-      await signedRequest(context({ id: "queue", type: 2, data: { type: 1, name: "queue" } })),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    expect(await queue.json()).toMatchObject({
-      data: {
-        content: "Open request: PvE · Customs.",
-      },
-    });
-    const position = await worker.fetch(
-      await signedRequest(
-        context({ id: "position", type: 2, data: { type: 1, name: "position" } }),
-      ),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    expect(position.status).toBe(400);
-  });
-
   it.each(["board:v7:review", "raid:v4:start:1"])(
     "rejects retired %s controls without changing bookings",
     async (custom_id) => {
@@ -348,167 +292,8 @@ describe("Discord request workflow", () => {
     },
   );
 });
-it.each(["request", "link-twitch"])(
-  "requires authorization despite a manual mapping for %s",
-  async (name) => {
-    await seedUserMapping({
-      twitchLogin: "manual",
-      discordUserId: "requester",
-      observedAt: changedAt,
-    });
-    const response = await worker.fetch(
-      await signedRequest(
-        context({
-          type: 2,
-          data: {
-            name,
-            type: 1,
-            options: [
-              { name: "mode", type: 3, value: "pve" },
-              { name: "name", type: 3, value: "other" },
-            ],
-          },
-        }),
-      ),
-      {
-        ...testEnvironment,
-        DISCORD_CLIENT_SECRET: "test",
-        TWITCH_CLIENT_SECRET: "test",
-        OAUTH_ORIGIN: "https://example.com",
-      },
-      createExecutionContext(),
-    );
-    expect(JSON.stringify(await response.json())).toContain("Connect Twitch");
-    expect(
-      await env.DB.prepare("SELECT twitch_login FROM user_mappings").first("twitch_login"),
-    ).toBe("manual");
-  },
-);
-
-describe("Discord mutation receipt lifecycle", () => {
-  const actions = ["eft"] as const;
-
-  async function mutationInteraction(action: (typeof actions)[number]) {
-    const repo = new D1MvpRepository(env.DB);
-    await repo.observeTwitchIdentity({
-      twitchLogin: "receipt_viewer",
-      twitchUserId: "receipt-twitch",
-      observedAt: changedAt,
-    });
-    const staff = {
-      channel_id: config.discord.staffChannelId,
-      member: {
-        user: { id: "volunteer", username: "Volunteer" },
-        roles: [config.discord.volunteerRoleId],
-      },
-      id: `receipt-${action}`,
-    };
-    return context({
-      ...staff,
-      type: 5,
-      data: {
-        custom_id: "users:v1:add_eft:receipt_viewer:receipt_viewer:receipt-twitch:0",
-        components: [
-          { type: 18, component: { type: 4, custom_id: "users:eft-name", value: "Receipt PMC" } },
-        ],
-      },
-    });
-  }
-
-  it.each(actions)("keeps the %s claim pending when completion storage fails", async (action) => {
-    const body = await mutationInteraction(action);
-    const completion = vi
-      .spyOn(D1MvpRepository.prototype, "completeDiscordMutation")
-      .mockRejectedValue(new Error("completion storage failed"));
-    const executionContext = createExecutionContext();
-    await expect(
-      worker.fetch(await signedRequest(body), testEnvironment, executionContext),
-    ).rejects.toThrow("completion storage failed");
-    await waitOnExecutionContext(executionContext);
-    const receipt = await env.DB.prepare(
-      "SELECT discord_mutation_status AS status, discord_claim_until AS claimUntil, discord_claim_token AS token FROM event_receipts WHERE platform = 0 AND delivery_id = ?",
-    )
-      .bind(body.id)
-      .first();
-    expect(receipt).toMatchObject({
-      status: 0,
-      claimUntil: expect.any(Number),
-      token: expect.any(String),
-    });
-    const mapping = await new D1MvpRepository(env.DB).findUserMappingByTwitchLogin(
-      "receipt_viewer",
-    );
-    if (action === "eft") expect(mapping?.inGameName).toBe("Receipt PMC");
-    const callsAfterMutation = outbound.length;
-    completion.mockRestore();
-    const repeatedContext = createExecutionContext();
-    const repeated = await worker.fetch(
-      await signedRequest(body),
-      testEnvironment,
-      repeatedContext,
-    );
-    await waitOnExecutionContext(repeatedContext);
-    expect(JSON.stringify(await repeated.json())).toContain("already received");
-    expect(outbound).toHaveLength(callsAfterMutation);
-    expect(
-      await env.DB.prepare(
-        "SELECT discord_mutation_status AS status, discord_claim_until AS claimUntil, discord_claim_token AS token FROM event_receipts WHERE platform = 0 AND delivery_id = ?",
-      )
-        .bind(body.id)
-        .first(),
-    ).toEqual(receipt);
-  });
-
-  it.each(actions)(
-    "releases a failed %s action and permits one successful retry",
-    async (action) => {
-      const body = await mutationInteraction(action);
-      const methods = {
-        eft: "completeMissingInGameNameAndGet",
-      } as const;
-      vi.spyOn(D1MvpRepository.prototype, methods[action]).mockRejectedValueOnce(
-        new Error("action storage failed"),
-      );
-      const failedContext = createExecutionContext();
-      await expect(
-        worker.fetch(await signedRequest(body), testEnvironment, failedContext),
-      ).rejects.toThrow("action storage failed");
-      await waitOnExecutionContext(failedContext);
-      expect(
-        await env.DB.prepare(
-          "SELECT delivery_id FROM event_receipts WHERE platform = 0 AND delivery_id = ?",
-        )
-          .bind(body.id)
-          .first(),
-      ).toBeNull();
-
-      const retryContext = createExecutionContext();
-      const retry = await worker.fetch(await signedRequest(body), testEnvironment, retryContext);
-      await waitOnExecutionContext(retryContext);
-      expect(retry.status).toBe(200);
-      expect(
-        await env.DB.prepare(
-          "SELECT discord_mutation_status AS status, discord_claim_token AS token FROM event_receipts WHERE platform = 0 AND delivery_id = ?",
-        )
-          .bind(body.id)
-          .first(),
-      ).toEqual({ status: 1, token: null });
-      const outboundAfterRetry = outbound.length;
-      const duplicateContext = createExecutionContext();
-      const duplicate = await worker.fetch(
-        await signedRequest(body),
-        testEnvironment,
-        duplicateContext,
-      );
-      await waitOnExecutionContext(duplicateContext);
-      expect(JSON.stringify(await duplicate.json())).toContain("already received");
-      expect(outbound).toHaveLength(outboundAfterRetry);
-    },
-  );
-});
-
 describe("Discord staff insights workflow", () => {
-  function staffCommand(name: "stats" | "users", staff = true) {
+  function staffCommand(name: "stats" | "transfer", staff = true) {
     return context({
       channel_id: config.discord.staffChannelId,
       id: `${name}-${staff ? "staff" : "viewer"}`,
@@ -523,18 +308,7 @@ describe("Discord staff insights workflow", () => {
     });
   }
 
-  function staffInsightsInteraction(overrides: Record<string, unknown>) {
-    return context({
-      channel_id: config.discord.staffChannelId,
-      member: {
-        user: { id: "volunteer", username: "Volunteer" },
-        roles: [config.discord.volunteerRoleId],
-      },
-      ...overrides,
-    });
-  }
-
-  it.each(["stats", "users"] as const)("denies /%s without revealing data", async (name) => {
+  it.each(["stats", "transfer"] as const)("denies /%s without revealing data", async (name) => {
     const response = await worker.fetch(
       await signedRequest(staffCommand(name, false)),
       testEnvironment,
@@ -548,7 +322,7 @@ describe("Discord staff insights workflow", () => {
     expect(JSON.stringify(body)).not.toContain("embeds");
   });
 
-  it.each(["stats", "users"] as const)("denies /%s outside the staff channel", async (name) => {
+  it.each(["stats", "transfer"] as const)("denies /%s outside the staff channel", async (name) => {
     const response = await worker.fetch(
       await signedRequest(
         context({ ...staffCommand(name), channel_id: config.discord.requestChannelId }),
@@ -594,179 +368,7 @@ describe("Discord staff insights workflow", () => {
       });
     }
   });
-
-  it("distinguishes verified and unverified Discord links in /users", async () => {
-    await env.DB.exec(
-      "INSERT INTO user_mappings(twitch_login,twitch_user_id,discord_user_id,created_at,updated_at,twitch_link_verified_at) VALUES('manual','one','111',1,1,NULL),('linked','two','222',1,1,1)",
-    );
-    const response = await worker.fetch(
-      await signedRequest(staffCommand("users")),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    const directory = JSON.stringify(await response.json());
-    expect(directory).toContain("<@111> (unverified)");
-    expect(directory).toContain("<@222> (verified)");
-  });
-
-  it("pages users and fills missing EFT details without notifications", async () => {
-    const repo = new D1MvpRepository(env.DB);
-    for (let index = 0; index < 12; index += 1) {
-      await repo.observeTwitchIdentity({
-        twitchLogin: `staff_viewer_${String(index).padStart(2, "0")}`,
-        twitchUserId: `staff-twitch-${index}`,
-        observedAt: changedAt,
-      });
-    }
-    const command = await worker.fetch(
-      await signedRequest(staffCommand("users")),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    const commandBody = (await command.json()) as {
-      data: { components: Array<{ components: Array<{ custom_id?: string }> }> };
-    };
-    expect(commandBody).toMatchObject({
-      data: { flags: 64, allowed_mentions: { parse: [] }, embeds: [{ title: "Sherpa users" }] },
-    });
-    const nextId = commandBody.data.components
-      .flatMap((row) => row.components)
-      .find((component) => component.custom_id?.includes(":next:"))?.custom_id;
-    expect(nextId).toBeDefined();
-    const next = await worker.fetch(
-      await signedRequest(
-        staffInsightsInteraction({
-          id: "users-next",
-          type: 3,
-          data: { custom_id: nextId, values: [] },
-        }),
-      ),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    expect(await next.json()).toMatchObject({ type: 7, data: { allowed_mentions: { parse: [] } } });
-
-    const detail = await worker.fetch(
-      await signedRequest(
-        staffInsightsInteraction({
-          id: "users-detail",
-          type: 3,
-          data: {
-            custom_id: "users:v1:detail:staff_viewer_00",
-            values: ["staff_viewer_00"],
-          },
-        }),
-      ),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    expect(await detail.json()).toMatchObject({ type: 7 });
-
-    const addDiscord = await worker.fetch(
-      await signedRequest(
-        staffInsightsInteraction({
-          id: "users-add-discord",
-          type: 3,
-          data: {
-            custom_id: "users:v1:add_discord:staff_viewer_00:staff_viewer_00",
-            values: ["selected-member"],
-            resolved: {
-              users: { "selected-member": { id: "selected-member", username: "Selected" } },
-              members: { "selected-member": { roles: [] } },
-            },
-          },
-        }),
-      ),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    expect(await addDiscord.json()).toMatchObject({
-      type: 4,
-      data: { allowed_mentions: { parse: [] } },
-    });
-
-    const eftModal = await worker.fetch(
-      await signedRequest(
-        staffInsightsInteraction({
-          id: "users-eft-button",
-          type: 3,
-          data: {
-            custom_id: "users:v1:add_eft:staff_viewer_00:staff_viewer_00:staff-twitch-0:0",
-            values: [],
-          },
-        }),
-      ),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    expect(await eftModal.json()).toMatchObject({ type: 9 });
-    const eftResult = await worker.fetch(
-      await signedRequest(
-        staffInsightsInteraction({
-          id: "users-eft-submit",
-          type: 5,
-          data: {
-            custom_id: "users:v1:add_eft:staff_viewer_00:staff_viewer_00:staff-twitch-0:0",
-            components: [
-              {
-                type: 18,
-                component: { type: 4, custom_id: "users:eft-name", value: "Helpful PMC" },
-              },
-            ],
-          },
-        }),
-      ),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    expect(await eftResult.json()).toMatchObject({
-      type: 7,
-      data: { allowed_mentions: { parse: [] } },
-    });
-    expect(await repo.findUserMappingByTwitchLogin("staff_viewer_00")).toMatchObject({
-      inGameName: "Helpful PMC",
-    });
-    expect(outbound).toEqual([]);
-  });
-
-  it("returns restart guidance for a malformed user-page boundary", async () => {
-    const response = await worker.fetch(
-      await signedRequest(
-        staffInsightsInteraction({
-          id: "users-malformed",
-          type: 3,
-          data: { custom_id: "users:v1:next:BAD-NAME", values: [] },
-        }),
-      ),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    expect(await response.json()).toMatchObject({
-      type: 4,
-      data: { content: "Open `/users` again and use a current control.", flags: 64 },
-    });
-  });
-
-  it("denies a user-directory control outside the staff channel", async () => {
-    const response = await worker.fetch(
-      await signedRequest(
-        staffInsightsInteraction({
-          channel_id: config.discord.requestChannelId,
-          id: "users-control-wrong-channel",
-          type: 3,
-          data: { custom_id: "users:v1:next:viewer_001", values: [] },
-        }),
-      ),
-      testEnvironment,
-      createExecutionContext(),
-    );
-    expect(await response.json()).toMatchObject({
-      type: 4,
-      data: { content: expect.stringContaining("in the staff channel"), flags: 64 },
-    });
-  });
 });
-
 async function activityInteraction(
   id: string,
   customId?: string,
@@ -861,7 +463,7 @@ it("activity list fences shared navigation, preserves the page on sweep and rese
   const next = activityButton(first, "Next");
   const latest = () => outbound.findLast((call) => call.url.endsWith(`/${boardId}`))?.body;
   await env.DB.exec(
-    "UPDATE recent_activity SET last_active_at=last_active_at+1000 WHERE user_id='pull-twitch-1'",
+    "UPDATE users SET last_active_at=last_active_at+1000 WHERE discord_user_id='pull-twitch-1'",
   );
   await activityInteraction("next", next, "volunteer", boardId);
   expect(JSON.stringify(latest())).toContain("Pull goal 11");
@@ -872,14 +474,14 @@ it("activity list fences shared navigation, preserves the page on sweep and rese
   await worker.scheduled({ scheduledTime: changedAt.getTime() + 1000 }, testEnvironment);
   expect(JSON.stringify(latest())).toContain("Pull goal 13");
   await env.DB.exec(
-    "UPDATE recent_activity SET last_active_at=last_active_at+1000 WHERE user_id='pull-twitch-11'",
+    "UPDATE users SET last_active_at=last_active_at+1000 WHERE discord_user_id='pull-twitch-11'",
   );
   await activityInteraction("prev", activityButton(latest(), "Previous"), "volunteer", boardId);
   expect(JSON.stringify(latest())).not.toContain("Pull goal 11");
   await activityInteraction("again", activityButton(latest(), "Next"), "volunteer", boardId);
   expect(JSON.stringify(latest())).toContain("Pull goal 11");
   await env.DB.exec(
-    "UPDATE recent_activity SET last_active_at=last_active_at+1000 WHERE user_id='pull-twitch-11'",
+    "UPDATE users SET last_active_at=last_active_at+1000 WHERE discord_user_id='pull-twitch-11'",
   );
   await activityInteraction("refresh", activityButton(latest(), "Refresh"), "volunteer", boardId);
   expect(JSON.stringify(latest())).not.toContain("Pull goal 11");
@@ -890,7 +492,7 @@ it("keeps navigation consumed when an older chat redraw finishes before the new 
   await activityInteraction("open");
   const next = activityButton(outbound.find((c) => c.method === "POST")?.body, "Next");
   await env.DB.exec(
-    "UPDATE recent_activity SET last_active_at=last_active_at+1000 WHERE user_id='pull-twitch-1'",
+    "UPDATE users SET last_active_at=last_active_at+1000 WHERE discord_user_id='pull-twitch-1'",
   );
   const fetchMessage = discordFetcher.fetch.bind(discordFetcher);
   let edits = 0;
@@ -960,81 +562,8 @@ it("privately explains the four-person limit when the streamer tries to take a f
   ).toBeNull();
 });
 
-it("rejects stale Take and Ping controls after a Twitch-only account retires", async () => {
-  await seedTwitchRequest(1);
-  await activityInteraction("open");
-  const actor = config.discord.streamerUserId;
-  const take = activityButton(outbound.find((call) => call.method === "POST")?.body, "Take");
-  await env.DB.prepare("UPDATE user_mappings SET twitch_login='retired-0123456789abcdef'").run();
-  const refused = await activityInteraction("retired-take", take, actor);
-  expect(JSON.stringify(await refused.json())).toContain("Twitch account is retired");
-  expect(
-    await env.DB.prepare("SELECT taken_by_discord_user_id FROM help_requests").first(
-      "taken_by_discord_user_id",
-    ),
-  ).toBeNull();
-
-  // An older assignment can still be managed after its account or map leaves the catalog.
-  await env.DB.prepare(
-    "UPDATE help_requests SET taken_by_discord_user_id=?,action_revision=1,map_id='past-map'",
-  )
-    .bind(actor)
-    .run();
-  const manage = await activityInteraction("retired-manage", "activity:manage:1:1", actor);
-  const panel = JSON.stringify(await manage.json());
-  expect(panel).toContain("Retired account");
-  expect(panel).toContain("Unknown map");
-  const ping = await activityInteraction("retired-ping", "activity:ping:1:1:confirm:old", actor);
-  expect(JSON.stringify(await ping.json())).toContain("Twitch account is retired");
-});
-
-it("refuses a volunteer Take for Twitch-only bookings and explains lost assignment races", async ({
-  onTestFinished,
-}) => {
-  onTestFinished(async () => {
-    await env.DB.exec("DROP TRIGGER IF EXISTS lost_update");
-  });
-  await seedTwitchRequest(1);
-  await activityInteraction("open");
-  const latest = () =>
-    outbound.findLast(
-      (call) =>
-        call.url.endsWith("/message-1") ||
-        (call.method === "POST" && JSON.stringify(call.body).includes("PvE")),
-    )?.body;
-  const take = activityButton(latest(), "Take");
-  const refused = await activityInteraction("refused", take);
-  expect(JSON.stringify(await refused.json())).toContain("Only the streamer");
-  const actor = config.discord.streamerUserId;
-  await activityInteraction("claim", take, actor);
-  const manage = activityButton(latest(), "Manage");
-  const panel = await (await activityInteraction("panel", manage, actor)).json();
-  await env.DB.prepare(
-    "CREATE TRIGGER lost_update BEFORE UPDATE ON help_requests BEGIN SELECT RAISE(IGNORE); END",
-  ).run();
-  const unknown = await activityInteraction(
-    "unknown",
-    manage.replace(":manage:", ":unknown:"),
-    actor,
-  );
-  expect(JSON.stringify(await unknown.json())).toContain("Use the current activity board");
-  const staleTake = await activityInteraction("taken", manage.replace(":manage:", ":take:"), actor);
-  expect(JSON.stringify(await staleTake.json())).toContain("Use the current activity board");
-  const release = await activityInteraction("lost", activityButton(panel, "Release"), actor);
-  expect(JSON.stringify(await release.json())).toContain("Use the current activity board");
-  expect(
-    await env.DB.prepare("SELECT taken_by_discord_user_id FROM help_requests").first(
-      "taken_by_discord_user_id",
-    ),
-  ).toBe(actor);
-});
-
 it("activity list takes silently and allows only the leader to manage without an override", async () => {
   await seedTwitchRequest(1);
-  await env.DB.exec("UPDATE user_mappings SET in_game_name='UpdatedPMC'");
-  await env.DB.prepare(
-    "UPDATE user_mappings SET discord_user_id='12345678',twitch_link_verified_at=1",
-  ).run();
   await activityInteraction("open");
   const boardId =
     (await env.DB.prepare(
@@ -1057,7 +586,7 @@ it("activity list takes silently and allows only the leader to manage without an
   const manage = activityButton(latest(), "Manage");
   expect(JSON.stringify(latest())).toContain("<@volunteer>");
   const header =
-    "**pull\\_viewer\\_1** · **<@12345678>** · <t:" +
+    "**pull\\_viewer\\_1** · **<@pull-twitch-1>** · <t:" +
     timestamp +
     ":R> · Last active <t:" +
     timestamp +
@@ -1066,7 +595,7 @@ it("activity list takes silently and allows only the leader to manage without an
     expect(JSON.stringify(payload)).toContain(JSON.stringify(header).slice(1, -1));
   }
   expect(JSON.stringify(latest())).toContain(`<t:${timestamp}:R> · Last active <t:${timestamp}:R>`);
-  await env.DB.prepare("UPDATE recent_activity SET last_active_at=last_active_at+5000").run();
+  await env.DB.prepare("UPDATE users SET last_active_at=last_active_at+5000").run();
   await worker.scheduled({ scheduledTime: changedAt.getTime() + 60000 }, testEnvironment);
   expect(JSON.stringify(latest())).toContain(
     `<t:${timestamp}:R> · Last active <t:${Number(timestamp) + 5}:R>`,
@@ -1075,7 +604,7 @@ it("activity list takes silently and allows only the leader to manage without an
     await activityInteraction("manage", manage, "volunteer", boardId)
   ).json();
   expect(privatePanel).toMatchObject({ type: 4, data: { flags: 64 } });
-  expect(JSON.stringify(privatePanel)).toContain("EFT UpdatedPMC");
+  expect(JSON.stringify(privatePanel)).toContain("EFT Pull PMC 1");
   const release = activityButton(privatePanel, "Release");
   const complete = activityButton(privatePanel, "Complete");
   expect(activityButton(privatePanel, "Ping")).toBeTruthy();
@@ -1093,9 +622,6 @@ it("activity list takes silently and allows only the leader to manage without an
 
 it("activity list sends one volunteer Ping per Manage panel and never renews activity", async () => {
   await seedTwitchRequest(1);
-  await env.DB.prepare(
-    "UPDATE user_mappings SET discord_user_id='12345678',twitch_link_verified_at=1",
-  ).run();
   await env.DB.exec("UPDATE help_requests SET map_id='the-lab'");
   await activityInteraction("open");
   const boardId =
@@ -1117,7 +643,9 @@ it("activity list sends one volunteer Ping per Manage panel and never renews act
       (call) => call.method === "POST" && call.url.includes(config.discord.requestChannelId),
     );
   expect(calls()).toHaveLength(1);
-  expect(calls()[0]?.body).toMatchObject({ allowed_mentions: { parse: [], users: ["12345678"] } });
+  expect(calls()[0]?.body).toMatchObject({
+    allowed_mentions: { parse: [], users: ["pull-twitch-1"] },
+  });
   expect(calls()[0]?.body.content).toContain("<@volunteer>");
   expect(calls()[0]?.body.content).toContain(
     "PvE · The Lab. Bring: Each player: TerraGroup Labs access keycard.",
@@ -1125,179 +653,19 @@ it("activity list sends one volunteer Ping per Manage panel and never renews act
   const second = await (await activityInteraction("reopen", manage, "volunteer", boardId)).json();
   await activityInteraction("second", activityButton(second, "Ping"));
   expect(calls()).toHaveLength(2);
-  expect(
-    await env.DB.prepare("SELECT last_active_at FROM recent_activity").first("last_active_at"),
-  ).toBe(changedAt.getTime() + 1);
-});
-
-it.each(["queue", "cancel"])(
-  "refreshes idle verified requests immediately on /%s without replaying older activity",
-  async (name) => {
-    await seedTwitchRequest(1);
-    await env.DB.prepare(
-      "UPDATE user_mappings SET discord_user_id='requester',twitch_link_verified_at=1",
-    ).run();
-    await env.DB.prepare("DELETE FROM recent_activity").run();
-    await env.DB.prepare("UPDATE help_requests SET created_at=created_at-7200000").run();
-    await activityInteraction("open");
-    const invoke = async (id: string, age: number) => {
-      const execution = createExecutionContext();
-      const response = await worker.fetch(
-        await signedRequest(
-          context({ id, type: 2, data: { name, type: 1 } }),
-          String(Number(timestamp) - age),
-        ),
-        testEnvironment,
-        execution,
-      );
-      expect(await response.json()).toMatchObject({ type: 4, data: { flags: 64 } });
-      await waitOnExecutionContext(execution);
-    };
-    await invoke("fresh", 2);
-    const patches = () =>
-      outbound.filter((c) => c.method === "PATCH" && c.url.endsWith("/message-1"));
-    expect(JSON.stringify(patches().at(-1)?.body ?? {})).toContain(
-      `<t:${Number(timestamp) - 2}:R>`,
-    );
-    await invoke("older", 20);
-    expect(patches()).toHaveLength(1);
-    expect(
-      await env.DB.prepare("SELECT last_active_at FROM recent_activity WHERE platform=0").first(
-        "last_active_at",
-      ),
-    ).toBe(changedAt.getTime() - 2000);
-  },
-);
-
-it("refreshes remaining bookings at cancellation confirmation and forgets the final activity", async () => {
-  const repo = new D1MvpRepository(env.DB);
-  await seedVerifiedViewer();
-  for (const mapId of ["woods", "customs"])
-    await repo.createRequest({
-      sourceDeliveryId: mapId,
-      discordUserId: "requester",
-      inGameName: "Player",
-      gameMode: "pve",
-      mapId,
-      objective: "Help",
-      observedAt: new Date(changedAt.getTime() - 3_000_000),
-    });
-  await activityInteraction("open");
-  const cancel = async (id: string, age: number, customId?: string) => {
-    const execution = createExecutionContext();
-    const response = await worker.fetch(
-      await signedRequest(
-        context({
-          id,
-          ...(customId
-            ? { type: 3, data: { custom_id: customId, values: [] } }
-            : { type: 2, data: { name: "cancel", type: 1 } }),
-        }),
-        String(Number(timestamp) - age),
-      ),
-      testEnvironment,
-      execution,
-    );
-    await waitOnExecutionContext(execution);
-    return response.json();
-  };
-  const lastActive = () =>
-    env.DB.prepare("SELECT last_active_at FROM recent_activity WHERE platform=0").first(
-      "last_active_at",
-    );
-  const menu = await cancel("choose", 30);
-  expect(await lastActive()).toBe(changedAt.getTime() - 30000);
-  const panel = await cancel("select", 20, activityButton(menu, "PvE · Woods"));
-  await cancel("confirm", 10, activityButton(panel, "Confirm"));
-  expect(await lastActive()).toBe(changedAt.getTime() - 10000);
-  const edit = JSON.stringify(outbound.findLast((c) => c.url.endsWith("/message-1"))?.body);
-  expect(edit).toContain(`<t:${Number(timestamp) - 10}:R>`);
-  expect(edit).toContain("Customs");
-  expect(edit).not.toContain("Woods");
-  const final = await cancel("last", 5);
-  await cancel("end", 0, activityButton(final, "Confirm"));
-  expect(await lastActive()).toBeNull();
-  await cancel("empty", 0);
-  expect(await lastActive()).toBeNull();
-  const execution = createExecutionContext();
-  await worker.fetch(
-    await signedRequest(context({ id: "empty-queue", type: 2, data: { name: "queue", type: 1 } })),
-    testEnvironment,
-    execution,
+  expect(await env.DB.prepare("SELECT last_active_at FROM users").first("last_active_at")).toBe(
+    changedAt.getTime() + 1,
   );
-  await waitOnExecutionContext(execution);
-  expect(await lastActive()).toBeNull();
 });
 
-it("keeps /cancel private and checks the owner", async () => {
-  await seedTwitchRequest(1);
-  await env.DB.prepare(
-    "UPDATE user_mappings SET discord_user_id='requester',twitch_link_verified_at=1",
-  ).run();
-  async function withdraw(id: string, customId?: string, user = "requester") {
-    const execution = createExecutionContext();
-    const response = await worker.fetch(
-      await signedRequest(
-        context({
-          id,
-          member: { user: { id: user, username: user }, roles: [] },
-          ...(customId
-            ? { type: 3, data: { custom_id: customId, values: [] } }
-            : { type: 2, data: { name: "cancel", type: 1 } }),
-        }),
-      ),
-      testEnvironment,
-      execution,
-    );
-    await waitOnExecutionContext(execution);
-    return response.json();
-  }
-  const choices = await withdraw("choose");
-  expect(choices).toMatchObject({ type: 4, data: { flags: 64 } });
-  expect(JSON.stringify(choices)).not.toContain("Take");
-  const confirm = choices;
-  expect(JSON.stringify(confirm)).toContain("Pull goal 1");
-  const button = activityButton(confirm, "Confirm");
-  await withdraw("wrong", button, "other");
-  expect(await env.DB.prepare("SELECT state FROM help_requests").first("state")).toBe(1);
-  await env.DB.prepare(
-    "CREATE TRIGGER lost_withdraw BEFORE UPDATE ON help_requests BEGIN SELECT RAISE(IGNORE); END",
-  ).run();
-  expect(JSON.stringify(await withdraw("lost", button))).toContain("Your requests changed");
-  await env.DB.exec("DROP TRIGGER lost_withdraw");
-  const updated = await withdraw("reopen");
-  await withdraw("confirm", activityButton(updated, "Confirm"));
-  expect(await env.DB.prepare("SELECT state FROM help_requests").first("state")).toBe(3);
-});
-
-it.each(["new", "rename", "merge", "retired", "conflict", "occupied", "assigned"])(
-  "activity list booking verifies Discord before Twitch and handles the %s login case",
+it.each(["new", "conflict"])(
+  "links after booking, preserves ownership and fences OAuth replays (%s)",
   async (scenario) => {
-    if (scenario === "occupied")
-      await env.DB.exec(
-        "INSERT INTO user_mappings(twitch_login,twitch_user_id,created_at,updated_at) VALUES('occupied','third',1,1)",
-      );
-    const renamed = scenario === "rename" || scenario === "merge";
-    if (renamed) {
-      await env.DB.exec(
-        "INSERT INTO user_mappings(twitch_login,twitch_user_id,in_game_name,created_at,updated_at) VALUES('previous','stable-twitch','Saved PMC',1,1)",
-      );
-      if (scenario === "merge")
-        await env.DB.exec(
-          "INSERT INTO user_mappings(twitch_login,created_at,updated_at) VALUES('twitchviewer',1,1)",
-        );
-    } else if (scenario === "assigned") {
-      await env.DB.batch([
-        env.DB.prepare(`INSERT INTO user_mappings(twitch_login,twitch_user_id,discord_user_id,created_at,updated_at)
-            VALUES('manual',NULL,'requester',1,1),('twitchviewer','stable-twitch',NULL,1,1)`),
-        env.DB.prepare(`INSERT INTO help_requests(source_platform,source_delivery_id,discord_user_id,twitch_user_id,twitch_login,in_game_name,map_id,objective,state,created_at,updated_at,taken_by_discord_user_id)
-            VALUES(0,'first','requester',NULL,'manual','PMC','woods','Help',1,1,1,'lead'),
-                  (1,'second',NULL,'stable-twitch','twitchviewer','PMC','customs','Help',1,1,1,'other')`),
-      ]);
-    } else if (scenario !== "new")
-      await env.DB.exec(
-        "INSERT INTO user_mappings(twitch_login,twitch_user_id,discord_user_id,in_game_name,created_at,updated_at,twitch_link_verified_at) VALUES('twitchviewer','former','other','Old PMC',1,1,1)",
-      );
+    await interact({}, requestModal("before-link"));
+    if (scenario === "conflict")
+      await env.DB.prepare(
+        "INSERT INTO users(discord_user_id,twitch_login,twitch_user_id) VALUES('other','former','stable-twitch')",
+      ).run();
     const runtime = {
       ...testEnvironment,
       DISCORD_CLIENT_SECRET: "test-discord",
@@ -1310,7 +678,7 @@ it.each(["new", "rename", "merge", "retired", "conflict", "occupied", "assigned"
           context({
             id: "booking",
             type: 2,
-            data: { name: "request", type: 1, options: [{ type: 3, name: "mode", value: "pve" }] },
+            data: { name: "link-twitch", type: 1 },
           }),
         ),
         runtime,
@@ -1337,17 +705,6 @@ it.each(["new", "rename", "merge", "retired", "conflict", "occupied", "assigned"
       { id: "requester" },
       { access_token: "twitch-token" },
       { data: [{ id: "stable-twitch", login: "twitchviewer" }] },
-      {
-        data:
-          scenario === "occupied"
-            ? [
-                { id: "stable-twitch", login: "twitchviewer" },
-                { id: "former", login: "occupied" },
-              ]
-            : scenario === "retired"
-              ? [{ id: "stable-twitch", login: "twitchviewer" }]
-              : [],
-      },
     ];
     const requests: Request[] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
@@ -1362,54 +719,24 @@ it.each(["new", "rename", "merge", "retired", "conflict", "occupied", "assigned"
     expect((await get(callback(start), cookie)).status).toBe(400);
     const result = await get(callback(twitch), cookie);
     expect((await get(callback(twitch), cookie)).status).toBe(400);
-    if (scenario === "assigned") {
-      expect(result.status).toBe(409);
-      expect(await result.text()).toContain(
-        "Both accounts have assigned requests. Ask the streamer to release one",
+    expect(result.status).toBe(scenario === "new" ? 200 : 409);
+    expect(
+      await env.DB.prepare(
+        "SELECT twitch_user_id FROM users WHERE discord_user_id='requester'",
+      ).raw(),
+    ).toEqual([[scenario === "new" ? "stable-twitch" : null]]);
+    expect(
+      await env.DB.prepare("SELECT discord_user_id,in_game_name FROM help_requests").raw(),
+    ).toEqual([["requester", "Helpful PMC"]]);
+    if (scenario === "new") {
+      const link = await interact({ name: "link-twitch" });
+      const prompt = await interact({ custom_id: activityButton(link, "Disconnect") });
+      await interact({ custom_id: activityButton(prompt, "Confirm") });
+      expect(await env.DB.prepare("SELECT twitch_user_id FROM users").raw()).toEqual([[null]]);
+      expect(JSON.stringify(await interact({}, requestModal("new-one")))).not.toContain(
+        "Connect Twitch",
       );
-      expect(
-        await env.DB.prepare(
-          "SELECT taken_by_discord_user_id FROM help_requests ORDER BY id",
-        ).raw(),
-      ).toEqual([["lead"], ["other"]]);
-      return;
     }
-    if (scenario === "conflict" || scenario === "occupied") {
-      expect(result.status).toBe(409);
-      expect(await result.text()).toContain("separate");
-      expect(
-        await env.DB.prepare(
-          "SELECT twitch_user_id FROM user_mappings WHERE twitch_login='twitchviewer'",
-        ).raw(),
-      ).toEqual([["former"]]);
-      return;
-    }
-    expect(result.status).toBe(200);
-    if (renamed)
-      expect(
-        await env.DB.prepare(
-          "SELECT twitch_login,twitch_user_id,discord_user_id,in_game_name,twitch_link_verified_at IS NOT NULL FROM user_mappings",
-        ).raw(),
-      ).toEqual([["twitchviewer", "stable-twitch", "requester", "Saved PMC", 1]]);
-    if (scenario === "retired") {
-      expect(
-        await env.DB.prepare(
-          "SELECT discord_user_id,in_game_name FROM user_mappings WHERE twitch_login GLOB 'retired-*'",
-        ).raw(),
-      ).toEqual([["other", "Old PMC"]]);
-      expect(
-        await env.DB.prepare(
-          "SELECT discord_user_id,in_game_name FROM user_mappings WHERE twitch_login='twitchviewer'",
-        ).raw(),
-      ).toEqual([["requester", null]]);
-    }
-    expect(requests.map((request) => request.redirect)).toEqual([
-      ...(scenario === "new" || renamed ? [] : ["manual"]),
-      "manual",
-      "manual",
-      "manual",
-      "manual",
-    ]);
     expect(
       requests
         .filter((request) => request.method === "POST")
@@ -1418,112 +745,8 @@ it.each(["new", "rename", "merge", "retired", "conflict", "occupied", "assigned"
       expect.stringContaining("application/x-www-form-urlencoded"),
       expect.stringContaining("application/x-www-form-urlencoded"),
     ]);
-    expect(await env.DB.prepare("SELECT 1 FROM help_requests").first()).toBeNull();
-    const modal = await worker.fetch(
-      await signedRequest(
-        context({ type: 3, data: { custom_id: activityButton(prompt, "Continue"), values: [] } }),
-      ),
-      runtime,
-      createExecutionContext(),
-    );
-    expect(await modal.json()).toMatchObject({
-      type: 9,
-      data: { custom_id: "request:create:v2:pve" },
-    });
-    const next = await (await request()).json();
-    expect(next).toMatchObject({ type: 9 });
-    expect(JSON.stringify(next)).not.toContain("request:twitch-name");
   },
 );
-
-it("activity list booking ignores typed logins and blocks stale submission after reset", async () => {
-  await env.DB.prepare(
-    "INSERT INTO user_mappings(twitch_login,twitch_user_id,discord_user_id,created_at,updated_at,twitch_link_verified_at) VALUES('verified','stable','requester',1,1,1)",
-  ).run();
-  const submit = async (id: string, map: string) => {
-    const execution = createExecutionContext();
-    const response = await worker.fetch(
-      await signedRequest(requestModal(id, "pve", false, map)),
-      testEnvironment,
-      execution,
-    );
-    await waitOnExecutionContext(execution);
-    return response.json();
-  };
-  await submit("once", "woods");
-  expect(
-    await env.DB.prepare("SELECT twitch_login,twitch_user_id FROM help_requests").first(),
-  ).toEqual({ twitch_login: "verified", twitch_user_id: "stable" });
-  await env.DB.prepare("UPDATE user_mappings SET twitch_link_verified_at=NULL").run();
-  await env.DB.prepare("DELETE FROM recent_activity").run();
-  expect(await submit("again", "customs")).toMatchObject({
-    type: 4,
-    data: { content: expect.stringContaining("/request") },
-  });
-  expect(await env.DB.prepare("SELECT count(*) FROM recent_activity").first("count(*)")).toBe(0);
-  expect(await env.DB.prepare("SELECT count(*) AS n FROM help_requests").first("n")).toBe(1);
-});
-
-it("activity list reset requires streamer confirmation and revokes pending callbacks but preserves bookings", async () => {
-  await seedTwitchRequest(1);
-  await env.DB.prepare(
-    "UPDATE user_mappings SET discord_user_id='12345678',twitch_link_verified_at=1",
-  ).run();
-  await env.DB.prepare(
-    "INSERT INTO twitch_link_attempts VALUES('12345678','digest','cookie','exchange',9999999999999)",
-  ).run();
-  const streamer = config.discord.streamerUserId;
-  const directory = await worker.fetch(
-    await signedRequest(
-      context({
-        type: 2,
-        channel_id: config.discord.staffChannelId,
-        member: { user: { id: streamer, username: "Streamer" }, roles: [] },
-        data: { name: "users", type: 1 },
-      }),
-    ),
-    testEnvironment,
-    createExecutionContext(),
-  );
-  expect(JSON.stringify(await directory.json())).toContain('"value":"pull_viewer_1"');
-  const detail = await worker.fetch(
-    await signedRequest(
-      context({
-        type: 3,
-        channel_id: config.discord.staffChannelId,
-        member: { user: { id: streamer, username: "Streamer" }, roles: [] },
-        data: { custom_id: "users:v1:detail:pull_viewer_1", values: ["pull_viewer_1"] },
-      }),
-    ),
-    testEnvironment,
-    createExecutionContext(),
-  );
-  const reset = activityButton(await detail.json(), "Reset Twitch link");
-  const confirm = activityButton(
-    await (await activityInteraction("reset", reset, streamer)).json(),
-    "Confirm",
-  );
-  await activityInteraction("denied", confirm);
-  expect(
-    await env.DB.prepare("SELECT twitch_link_verified_at FROM user_mappings").first(
-      "twitch_link_verified_at",
-    ),
-  ).toBe(1);
-  await activityInteraction("confirm", confirm, streamer);
-  expect(
-    await env.DB.prepare(
-      "SELECT discord_mutation_status status FROM event_receipts WHERE delivery_id='confirm'",
-    ).first("status"),
-  ).toBe(1);
-  expect(
-    await env.DB.prepare(
-      "SELECT twitch_link_verified_at,discord_user_id FROM user_mappings",
-    ).first(),
-  ).toEqual({ twitch_link_verified_at: null, discord_user_id: null });
-  expect(await env.DB.prepare("SELECT 1 FROM twitch_link_attempts").first()).toBeNull();
-  expect(await env.DB.prepare("SELECT state FROM help_requests").first("state")).toBe(1);
-});
-
 it.each([200, 429, 503])(
   "updates Seasonal after a PvE Take without waiting for cron (first edit %i)",
   async (status) => {
@@ -1679,7 +902,7 @@ it.each(["Cancel request", "Complete", "Release"])(
 
 it("drains a Seasonal refresh that was already publishing when PvE was taken", async () => {
   await seedTwitchRequest(1);
-  await seedLegacyBooking({
+  await seedBooking({
     sourcePlatform: "twitch",
     sourceDeliveryId: "seasonal",
     twitchUserId: "pull-twitch-1",
@@ -1771,16 +994,7 @@ it("activity list reconciles deleted messages and cleans up posts on a failed sa
 
 it("activity list streamer Ping skips a revoked Twitch contact on a Discord booking", async () => {
   await seedTwitchRequest(1);
-  await env.DB.prepare("UPDATE help_requests SET source_platform=0,discord_user_id='viewer'").run();
-  await env.DB.prepare(
-    "INSERT INTO recent_activity(platform,user_id,last_active_at) VALUES(0,'viewer',?)",
-  )
-    .bind(Date.now())
-    .run();
-  await env.DB.prepare(
-    "UPDATE user_mappings SET discord_user_id='viewer',twitch_link_verified_at=1",
-  ).run();
-  await env.DB.prepare("UPDATE user_mappings SET discord_user_id=NULL").run();
+  await env.DB.prepare("UPDATE users SET twitch_login=NULL,twitch_user_id=NULL").run();
   await activityInteraction("open");
   const board =
     (await env.DB.prepare(
@@ -1838,7 +1052,8 @@ it("keeps Last active on private requests after the one-hour sweep", async () =>
 it("distinguishes idle requests and displays their age only on the private staff list", async () => {
   await seedTwitchRequest(1);
   await seedTwitchRequest(2);
-  await env.DB.exec("DELETE FROM recent_activity");
+  await env.DB.exec("UPDATE users SET expiry_processed=1");
+  await env.DB.exec("UPDATE users SET last_active_at=NULL");
   await activityInteraction("idle");
   expect(JSON.stringify(outbound)).toContain("2 open sherpa requests · 0 ready to take");
   expect(JSON.stringify(outbound)).toContain("No requesters are currently available.");
@@ -1920,7 +1135,7 @@ it("rejects a stale confirmation and lets the streamer review and remove a newly
 it("removes individual assignments without credit and releases the viewer's other request", async () => {
   const repo = new D1MvpRepository(env.DB);
   const requestId = await seedTwitchRequest(1);
-  await seedLegacyBooking({
+  await seedBooking({
     sourcePlatform: "twitch",
     sourceDeliveryId: "sibling",
     twitchUserId: "pull-twitch-1",
@@ -2024,9 +1239,195 @@ it("fits ten escaped goals, pages both ways, and lets activity change during con
   const refresh = await staffRequests("refresh", activityButton(second, "Refresh"));
   expect(activityButton(refresh, "Remove")).toBe(activityButton(first, "Remove"));
   const confirmation = await staffRequests("pick", activityButton(second, "Remove"));
-  await env.DB.exec("UPDATE recent_activity SET last_active_at=last_active_at+1000");
+  await env.DB.exec("UPDATE users SET last_active_at=last_active_at+1000");
   const result = await staffRequests("remove", activityButton(confirmation, "Remove"));
   expect(JSON.stringify(result)).toContain("Request removed.");
   expect(JSON.stringify(result).match(/"label":"Remove"/g)).toHaveLength(1);
   expect(await env.DB.prepare("SELECT id FROM help_requests WHERE state=3").raw()).toEqual([[11]]);
+});
+
+async function interact(data: Record<string, unknown>, overrides: Record<string, unknown> = {}) {
+  const execution = createExecutionContext();
+  const response = await worker.fetch(
+    await signedRequest(
+      context({ id: crypto.randomUUID(), type: data.custom_id ? 3 : 2, data, ...overrides }),
+    ),
+    testEnvironment,
+    execution,
+  );
+  await waitOnExecutionContext(execution);
+  expect(response.status).toBe(200);
+  return response.json<Record<string, unknown>>();
+}
+it("books without Twitch, suggests linking once, prefills the last EFT and checks capacity before the form", async () => {
+  const request = { name: "request", options: [{ name: "mode", value: "pve", type: 3 }] };
+  expect(await interact(request)).toMatchObject({ type: 9 });
+  const first = await interact({}, requestModal("first"));
+  expect(first).toMatchObject({
+    data: { flags: 64, content: expect.stringContaining("/link-twitch") },
+  });
+  expect(activityButton(first, "Connect Twitch")).toBe("link:start");
+  expect(JSON.stringify(await interact(request))).toContain("Helpful PMC");
+  expect(JSON.stringify(await interact({}, requestModal("second")))).not.toContain(
+    "Connect Twitch",
+  );
+  expect(await env.DB.prepare("SELECT count(*) FROM twitch_link_attempts").raw()).toEqual([[0]]);
+  for (let i = 2; i < 10; i++) await interact({}, requestModal(String(i)));
+  expect(await interact(request)).toMatchObject({
+    type: 4,
+    data: { content: expect.stringContaining("10 open") },
+  });
+});
+it("privately lists and cancels individual runs in the request channel only", async () => {
+  await interact({}, requestModal("first"));
+  await interact({}, requestModal("second"));
+  expect(
+    JSON.stringify(await interact({ name: "queue" }, { channel_id: "elsewhere" })),
+  ).not.toContain("Cancel");
+  const queue = await interact({ name: "queue" });
+  expect(JSON.stringify(queue)).toContain("Helpful PMC");
+  const ask = await interact({ custom_id: activityButton(queue, "Cancel") });
+  const confirm = activityButton(ask, "Confirm");
+  await interact({ custom_id: confirm }, { channel_id: "elsewhere" });
+  await interact({ custom_id: confirm }, { member: { user: { id: "other" } } });
+  expect(await env.DB.prepare("SELECT count(*) FROM help_requests WHERE state=1").raw()).toEqual([
+    [2],
+  ]);
+  const updated = await interact({ custom_id: confirm });
+  expect(updated).toMatchObject({ type: 7 });
+  expect(activityButton(updated, "Cancel")).toBeTruthy();
+  await interact({ custom_id: confirm });
+  expect(await env.DB.prepare("SELECT count(*) FROM help_requests WHERE state=1").raw()).toEqual([
+    [1],
+  ]);
+});
+it("puts help first and keeps staff commands private", async () => {
+  expect(await interact({ name: "help" })).toMatchObject({
+    data: {
+      flags: 64,
+      content: expect.stringMatching(/^## How to get help[\s\S]+Discord commands/),
+    },
+  });
+  expect(JSON.stringify(await interact({ name: "help" }))).not.toContain("/transfer");
+});
+
+function transfer(search: string, target = "200", bot = false) {
+  return {
+    name: "transfer",
+    options: [
+      { type: 3, name: "from", value: search },
+      { type: 6, name: "to", value: target },
+    ],
+    resolved: {
+      users: { [target]: { id: target, username: "New", bot } },
+      members: { [target]: { roles: [] } },
+    },
+  };
+}
+const staff = () => ({
+  channel_id: config.discord.staffChannelId,
+  member: { user: { id: "volunteer" }, roles: [config.discord.volunteerRoleId] },
+});
+it("transfers all history by EFT, preserves credit, resolves double assignments and rejects stale or replayed confirmations", async () => {
+  const repo = new D1MvpRepository(env.DB);
+  const book = (id: string, owner: string) =>
+    repo.createRequest({
+      sourceDeliveryId: id,
+      discordUserId: owner,
+      discordDisplayName: "Former",
+      gameMode: "pve",
+      mapId: "woods",
+      objective: "Loot",
+      inGameName: "My PMC",
+      observedAt: new Date(),
+    });
+  await book("a", "100");
+  await book("b", "100");
+  await book("c", "200");
+  for (const requestId of [1, 3])
+    await repo.changeAssignment({
+      action: "take",
+      requestId,
+      actor: "s",
+      revision: 0,
+      streamer: false,
+      now: Date.now(),
+    });
+  await env.DB.prepare(
+    "UPDATE users SET twitch_login='name'||discord_user_id,twitch_user_id=discord_user_id",
+  ).run();
+  expect(JSON.stringify(await interact(transfer("100", "200", true), staff()))).not.toContain(
+    "Confirm",
+  );
+  const search = await interact(transfer("my pm"), staff());
+  expect(JSON.stringify(search)).toContain("100");
+  const preview = await interact(transfer("name100"), staff());
+  const confirm = activityButton(preview, "Confirm");
+  await book("d", "100");
+  await interact({ custom_id: confirm }, staff());
+  expect(await env.DB.prepare("SELECT count(*) FROM users").raw()).toEqual([[2]]);
+  const current = activityButton(await interact(transfer("100"), staff()), "Confirm");
+  await interact({ custom_id: current });
+  expect(await env.DB.prepare("SELECT count(*) FROM users").raw()).toEqual([[2]]);
+  await interact({ custom_id: current }, staff());
+  await interact({ custom_id: current }, staff());
+  expect(await env.DB.prepare("SELECT discord_user_id,twitch_user_id FROM users").raw()).toEqual([
+    ["200", "200"],
+  ]);
+  expect(
+    await env.DB.prepare(
+      "SELECT id,discord_user_id,taken_by_discord_user_id,board_visible FROM help_requests ORDER BY id",
+    ).raw(),
+  ).toEqual([
+    [1, "200", null, null],
+    [2, "200", null, null],
+    [3, "200", "s", 1],
+    [4, "200", null, null],
+  ]);
+  expect(
+    await env.DB.prepare(
+      "SELECT open_count,available_count FROM activity_board_messages WHERE game_mode=2",
+    ).raw(),
+  ).toEqual([[4, 0]]);
+});
+it("moves to an inactive new Discord member without copying activity or Twitch, even above the cap", async () => {
+  for (let i = 0; i < 12; i++)
+    await seedBooking({
+      discordUserId: "100",
+      sourcePlatform: "discord",
+      sourceDeliveryId: String(i),
+      twitchLogin: "viewer",
+      twitchUserId: "11",
+      gameMode: "pve",
+      mapId: "woods",
+      objective: "help",
+      observedAt: new Date(),
+    });
+  const preview = await interact(transfer("100"), staff());
+  const confirm = activityButton(preview, "Confirm");
+  await env.DB.prepare(
+    "CREATE TRIGGER reject_transfer BEFORE DELETE ON users BEGIN SELECT RAISE(ABORT,'transfer failed'); END",
+  ).run();
+  await expect(interact({ custom_id: confirm }, staff())).rejects.toThrow("transfer failed");
+  expect(await env.DB.prepare("SELECT discord_user_id FROM users").raw()).toEqual([["100"]]);
+  await env.DB.prepare("DROP TRIGGER reject_transfer").run();
+  await interact({ custom_id: confirm }, staff());
+  expect(
+    await env.DB.prepare("SELECT discord_user_id,twitch_login,last_active_at FROM users").raw(),
+  ).toEqual([["200", null, null]]);
+  expect(
+    await env.DB.prepare(
+      "SELECT open_count,available_count FROM activity_board_messages WHERE game_mode=2",
+    ).raw(),
+  ).toEqual([[12, 0]]);
+  const member = { user: { id: "200" } };
+  const page = await interact({ name: "queue" }, { member });
+  expect(await new D1MvpRepository(env.DB).bookingForm("200")).toMatchObject({ full: 1 });
+  const next = await interact({ custom_id: activityButton(page, "Next") }, { member });
+  expect(activityButton(next, "Previous")).toBeTruthy();
+  expect(
+    await env.DB.prepare(
+      "SELECT available_count FROM activity_board_messages WHERE game_mode=2",
+    ).raw(),
+  ).toEqual([[12]]);
 });

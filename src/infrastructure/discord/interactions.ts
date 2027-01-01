@@ -16,7 +16,6 @@ const DISCORD_INTERACTION_MESSAGE_COMPONENT = 3;
 const DISCORD_INTERACTION_MODAL_SUBMIT = 5;
 export const DISCORD_INTERACTION_RESPONSE_PONG = 1;
 export const DISCORD_INTERACTION_RESPONSE_CHANNEL_MESSAGE = 4;
-export const DISCORD_INTERACTION_RESPONSE_UPDATE_MESSAGE = 7;
 export const DISCORD_INTERACTION_RESPONSE_MODAL = 9;
 export const DISCORD_EPHEMERAL_MESSAGE_FLAG = 64;
 
@@ -35,6 +34,7 @@ export interface DiscordApplicationCommandInteraction extends DiscordInteraction
   type: "application_command";
   commandName: string;
   options: Readonly<Record<string, string>>;
+  memberId?: string;
 }
 
 interface DiscordModalSubmitInteraction extends DiscordInteractionContext {
@@ -141,17 +141,32 @@ function parseCommandOptions(data: Record<string, unknown>): Readonly<Record<str
   return options;
 }
 
+function resolvedMember(data: Record<string, unknown>, id?: string) {
+  const resolved = data.resolved;
+  if (
+    !id ||
+    !isRecord(resolved) ||
+    !isRecord(resolved.members) ||
+    !isRecord(resolved.users) ||
+    !isRecord(resolved.members[id])
+  )
+    return {};
+  const user = resolved.users[id];
+  return isRecord(user) && user.id === id && !user.bot && !user.system ? { memberId: id } : {};
+}
 function parseApplicationCommand(
   data: Record<string, unknown>,
   context: DiscordInteractionContext,
 ): DiscordApplicationCommandInteraction | undefined {
   const commandName = requiredString(data, "name");
   if (commandName === undefined) return undefined;
+  const options = parseCommandOptions(data);
   return {
     type: "application_command",
     ...context,
     commandName,
-    options: parseCommandOptions(data),
+    options,
+    ...resolvedMember(data, options.to),
   };
 }
 

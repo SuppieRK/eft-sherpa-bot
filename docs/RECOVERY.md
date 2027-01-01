@@ -1,8 +1,8 @@
 # Recover a deployment
 
-**Warning** Migration 0020 permanently deletes the old group history. A Worker from before this update can fail after cleanup. Use a forward fix. Pause requests and scheduled work before an emergency restore. A restore can discard later bookings.
+**Warning** Migration 0021 deletes requests without a verified Discord owner, unused profiles and unverified links. Migration 0020 deletes group history. A database restore can discard later bookings. Pause requests and scheduled work before a restore.
 
-If deployment stops, check the commit and D1 bookmark in the deployment evidence. Check the active Worker version and the D1 migration list. If 0020 did not finish, keep the compatible Worker. Correct the cause and run **Deploy production** again. The failed migration rolls back. A retry skips completed migrations. If 0020 finished, use only a Worker that supports request-only storage.
+Check the selected commit, the active Worker version, the migration list and the D1 bookmark in the deployment evidence. If migration fails, keep maintenance active. Correct the cause and run **Deploy production** again. Completed migrations stay in place. If 0021 finished, use only a Worker that supports Discord accounts. Prefer a forward fix. After a successful retry, check the commands in Discord.
 
 If you must restore the previous schema, restore the database to the saved bookmark and restore the matching previous Worker before you resume traffic. Check open bookings, assignments, earned credit and activity totals.
 
