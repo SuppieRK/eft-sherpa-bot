@@ -22,6 +22,6 @@
     "0019_index_login_history.sql": "574ff956a1420b71a12596c9de1afef0af73ba71a50de4a4b6970bc6c79a1fdb",
     "0020_request_only.sql": "616a45343713ee1805fbf80a29f0ee5e20a6727ca446acfb5e888d5e9d67c698",
     "0021_discord_users.sql": "32e27cccef34cf583d2c6bdaa2b04fd5483f8cc08fab8db3fcd29602fc290e80",
-    "0022_activity_refresh.sql": "4a74d8cc146f747249eec51dc62f12d5429323c5c03bec0866471bcf7a9fce83"
+    "0022_activity_refresh.sql": "6d9ac6733a35cc72879e6562cac2665e991abf8b4c99601e6baa5819a8bed2d5"
   }
 }

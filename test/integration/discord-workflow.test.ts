@@ -1720,7 +1720,7 @@ it("keeps activity observed while Discord edits a page for the next sweep", asyn
   await env.DB.prepare(
     "UPDATE activity_board_messages SET message_id='card',version=2,rendered=1,rendered_at=? WHERE game_mode=2",
   )
-    .bind(now + 5 * 60000)
+    .bind(now)
     .run();
   const send = discordFetcher.fetch.bind(discordFetcher);
   const seen = now + 6 * 60000;
@@ -1729,12 +1729,14 @@ it("keeps activity observed while Discord edits a page for the next sweep", asyn
       await recordActivity(env.DB, 0, new Map([["pull-twitch-1", seen]]));
     return send(input, init);
   });
+  const cardEdits = () => outbound.filter((c) => c.method === "PATCH" && c.url.endsWith("/card"));
   const clock = vi.spyOn(Date, "now").mockReturnValue(seen);
   try {
     await worker.scheduled({ scheduledTime: seen }, testEnvironment);
+    expect(cardEdits()).toHaveLength(1);
     clock.mockReturnValue(seen + 300000);
     await worker.scheduled({ scheduledTime: seen + 300000 }, testEnvironment);
-    const edits = outbound.filter((c) => c.method === "PATCH" && c.url.endsWith("/card"));
+    const edits = cardEdits();
     expect(edits).toHaveLength(2);
     expect(JSON.stringify(edits[0]?.body)).not.toContain(`Last active <t:${seen / 1000}:R>`);
     expect(JSON.stringify(edits[1]?.body)).toContain(`Last active <t:${seen / 1000}:R>`);

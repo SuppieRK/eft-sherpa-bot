@@ -103,8 +103,12 @@ VALUES(1,'old','a','11','A','woods','goal',3,10,10)`)
   // An existing 0021 database must support a retry without losing the live board.
   await db
     .prepare(
-      "UPDATE activity_board_messages SET message_id='card',version=7,rendered=7 WHERE game_mode=2",
+      "UPDATE activity_board_messages SET message_id='card',version=7,rendered=7,rendered_at=unixepoch()*1000 WHERE game_mode=2",
     )
+    .run();
+  // The old trigger suppressed this timestamp because the last edit was recent.
+  await db
+    .prepare("UPDATE users SET last_active_at=last_active_at+60000 WHERE discord_user_id='1'")
     .run();
   const ready = () =>
     db
@@ -122,6 +126,11 @@ VALUES(1,'old','a','11','A','woods','goal',3,10,10)`)
         "SELECT message_id,open_count,available_count,version,rendered,activity_pending FROM activity_board_messages WHERE game_mode=2",
       )
       .raw(),
-  ).toEqual([["card", 3, 0, 7, 7, 0]]);
+  ).toEqual([["card", 3, 0, 7, 7, 1]]);
+  expect(
+    await db
+      .prepare("SELECT game_mode FROM activity_board_messages WHERE activity_pending=1")
+      .raw(),
+  ).toEqual([[2]]);
   expect(await db.prepare("PRAGMA foreign_key_check").raw()).toEqual([]);
 });

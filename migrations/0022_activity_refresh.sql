@@ -1,6 +1,10 @@
 -- A board edit consumes the pending flag when it claims the page. A newer
 -- observation during the Discord call can therefore schedule the next edit.
 ALTER TABLE activity_board_messages ADD COLUMN activity_pending INTEGER NOT NULL DEFAULT 0;
+-- 0021 did not track skipped timestamp edits. Refresh each existing post
+-- once after its wait. Unpublished and already dirty modes need no change.
+UPDATE activity_board_messages SET activity_pending=1
+WHERE message_id IS NOT NULL AND version>0 AND version=rendered;
 DROP TRIGGER activity_renewal;
 
 -- Recompute visibility on expiry or return.
@@ -30,10 +34,12 @@ BEGIN
  AND (SELECT board_visible IS NULL FROM help_requests
         WHERE discord_user_id=NEW.discord_user_id AND state=1 LIMIT 1)
  AND NOT EXISTS(SELECT 1 FROM help_requests WHERE discord_user_id=NEW.discord_user_id AND state=1 AND taken_by_discord_user_id IS NOT NULL);
+ -- While an edit is in flight, rendered_at still belongs to the previous
+ -- page. Let the next claim check the interval against the new edit time.
  UPDATE activity_board_messages SET activity_pending=1,
- version=version+(NEW.twitch_login IS NOT OLD.twitch_login OR NEW.last_active_at-rendered_at>=300000)
+ version=version+(NEW.twitch_login IS NOT OLD.twitch_login OR (lease_token IS NULL AND NEW.last_active_at-rendered_at>=300000))
  WHERE version>0 AND (version=rendered OR lease_token IS NOT NULL)
- AND (activity_pending=0 OR NEW.twitch_login IS NOT OLD.twitch_login OR NEW.last_active_at-rendered_at>=300000)
+ AND (activity_pending=0 OR NEW.twitch_login IS NOT OLD.twitch_login OR (lease_token IS NULL AND NEW.last_active_at-rendered_at>=300000))
  AND coalesce((SELECT game_mode FROM help_requests WHERE discord_user_id=NEW.discord_user_id AND state=1 AND taken_by_discord_user_id IS NOT NULL)=activity_board_messages.game_mode,
  EXISTS(SELECT 1 FROM help_requests r WHERE r.discord_user_id=NEW.discord_user_id AND r.state=1 AND r.game_mode=activity_board_messages.game_mode));
 END;
