@@ -98,7 +98,6 @@ function render(
   );
 }
 async function cancel(
-  db: D1Database,
   deps: DiscordInteractionDependencies,
   owner: string,
   action: string,
@@ -108,10 +107,9 @@ async function cancel(
   if (!Number.isSafeInteger(id) || !Number.isSafeInteger(revision))
     return reply(true, "Open /queue again.", [], []);
   if (action === "ask") {
-    const row = await db
-      .prepare(
-        "SELECT * FROM help_requests WHERE id=? AND discord_user_id=? AND action_revision=? AND state=1",
-      )
+    const row = await deps.environment.DB.prepare(
+      "SELECT * FROM help_requests WHERE id=? AND discord_user_id=? AND action_revision=? AND state=1",
+    )
       .bind(id, owner, revision)
       .first<Booking>();
     if (row)
@@ -151,7 +149,7 @@ export async function personalQueue(
   let notice = "";
   if (action === "ask" || action === "cancel") {
     if (!editable) return reply(true, "Use /queue in the request channel.", [], []);
-    const result = await cancel(db, deps, owner, action, id, revision);
+    const result = await cancel(deps, owner, action, id, revision);
     if (typeof result !== "string") return result;
     notice = result;
   }

@@ -123,54 +123,16 @@ describe("requests, receipts and identities", () => {
     const repo = repository();
     await ensureCommunityState();
     const old = new Date(now.getTime() - 25 * 60 * 60 * 1_000);
-    await repo.claimDiscordMutation("old", "component", old, old);
-    await expect(repo.claimDiscordMutation("recent", "component", now, now)).resolves.toEqual(
-      expect.any(String),
-    );
-    await expect(
-      repo.claimDiscordMutation("recent", "component", now, now),
-    ).resolves.toBeUndefined();
+    await env.DB.prepare(
+      "INSERT INTO event_receipts(platform,delivery_id,event_type,received_at) VALUES (0,'old','component',?),(0,'recent','component',?)",
+    )
+      .bind(old.getTime(), now.getTime())
+      .run();
     await expect(repo.maintainExpiredReceipts(now)).resolves.toEqual({ ran: true, deleted: 1 });
     const receipts = await env.DB.prepare(
       `SELECT delivery_id AS deliveryId FROM event_receipts ORDER BY delivery_id`,
     ).all<{ deliveryId: string }>();
     expect(receipts.results).toEqual([{ deliveryId: "recent" }]);
-  });
-
-  it("reclaims only incomplete expired Discord mutation receipts", async () => {
-    const repo = repository();
-    const firstToken = await repo.claimDiscordMutation("retryable", "component", now, now);
-    expect(firstToken).toEqual(expect.any(String));
-    await expect(
-      repo.claimDiscordMutation("retryable", "component", now, now),
-    ).resolves.toBeUndefined();
-    await repo.releaseDiscordMutation("retryable", firstToken ?? "missing");
-    const secondToken = await repo.claimDiscordMutation("retryable", "component", now, now);
-    expect(secondToken).toEqual(expect.any(String));
-    const reclaimedToken = await repo.claimDiscordMutation(
-      "retryable",
-      "component",
-      now,
-      new Date(now.getTime() + 5 * 60 * 1_000),
-    );
-    expect(reclaimedToken).toEqual(expect.any(String));
-    expect(reclaimedToken).not.toBe(secondToken);
-    await repo.completeDiscordMutation("retryable", secondToken ?? "missing");
-    await repo.completeDiscordMutation("retryable", reclaimedToken ?? "missing");
-    await expect(
-      repo.claimDiscordMutation(
-        "retryable",
-        "component",
-        now,
-        new Date(now.getTime() + 10 * 60 * 1_000),
-      ),
-    ).resolves.toBeUndefined();
-    await expect(
-      env.DB.prepare(
-        `SELECT discord_mutation_status AS status, discord_claim_until AS claimUntil
-         FROM event_receipts WHERE platform = 0 AND delivery_id = 'retryable'`,
-      ).first(),
-    ).resolves.toEqual({ status: 1, claimUntil: null });
   });
 
   it("deletes expired Discord receipts in oldest-first leased batches of 100", async () => {
@@ -186,9 +148,6 @@ describe("requests, receipts and identities", () => {
       .run();
 
     const repo = repository();
-    await expect(repo.claimDiscordMutation("current-one", "component", now, now)).resolves.toEqual(
-      expect.any(String),
-    );
     await expect(repo.maintainExpiredReceipts(now)).resolves.toEqual({ ran: true, deleted: 100 });
     await expect(
       env.DB.prepare(
@@ -196,9 +155,6 @@ describe("requests, receipts and identities", () => {
          FROM event_receipts WHERE delivery_id LIKE 'expired-discord-%'`,
       ).first(),
     ).resolves.toEqual({ count: 500, oldest: "expired-discord-100" });
-    await expect(repo.claimDiscordMutation("current-two", "component", now, now)).resolves.toEqual(
-      expect.any(String),
-    );
     await expect(repo.maintainExpiredReceipts(now)).resolves.toEqual({ ran: false, deleted: 0 });
     const nextLease = new Date(now.getTime() + 15 * 60 * 1_000);
     await expect(repo.maintainExpiredReceipts(nextLease)).resolves.toEqual({

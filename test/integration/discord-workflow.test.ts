@@ -1360,6 +1360,13 @@ it("transfers all history by EFT, preserves credit, resolves double assignments 
   expect(JSON.stringify(await interact(transfer("100", "200", true), staff()))).not.toContain(
     "Confirm",
   );
+  const abandoned = await interact(transfer("100"), staff());
+  const back = await interact({ custom_id: activityButton(abandoned, "Back") }, staff());
+  expect(back).toMatchObject({ type: 7, data: { components: [] } });
+  expect(await env.DB.prepare("SELECT count(*) FROM users").raw()).toEqual([[2]]);
+  await env.DB.prepare(
+    "CREATE TRIGGER reject_rekey BEFORE UPDATE OF discord_user_id ON users BEGIN SELECT RAISE(ABORT,'unchanged key'); END",
+  ).run();
   const search = await interact(transfer("my pm"), staff());
   expect(JSON.stringify(search)).toContain("100");
   const preview = await interact(transfer("name100"), staff());
@@ -1529,3 +1536,38 @@ it.each([true, false])(
     else expect(calls).toHaveBeenCalledTimes(1);
   },
 );
+
+it("refreshes the assigned card on Twitch disconnect even without activity after transfer", async () => {
+  await seedBooking({
+    discordUserId: "100",
+    sourcePlatform: "discord",
+    sourceDeliveryId: "one",
+    twitchLogin: "viewer",
+    gameMode: "pve",
+    mapId: "woods",
+    objective: "help",
+    observedAt: new Date(),
+  });
+  await new D1MvpRepository(env.DB).changeAssignment({
+    requestId: 1,
+    revision: 0,
+    actor: "s",
+    action: "take",
+    now: Date.now(),
+    streamer: false,
+  });
+  const preview = await interact(transfer("100"), staff());
+  await interact({ custom_id: activityButton(preview, "Confirm") }, staff());
+  await env.DB.prepare(
+    "UPDATE users SET twitch_login='old',twitch_user_id='22' WHERE discord_user_id='200'",
+  ).run();
+  await env.DB.prepare("UPDATE activity_board_messages SET version=1,rendered=1").run();
+  await env.DB.prepare(
+    "UPDATE users SET twitch_login=NULL,twitch_user_id=NULL WHERE discord_user_id='200' AND last_active_at IS NULL",
+  ).run();
+  expect(
+    await env.DB.prepare(
+      "SELECT version,available_count FROM activity_board_messages WHERE game_mode=2",
+    ).raw(),
+  ).toEqual([[2, 0]]);
+});

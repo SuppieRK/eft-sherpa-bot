@@ -234,10 +234,10 @@ BEGIN
  AND last_active_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM help_requests WHERE discord_user_id=NEW.discord_user_id AND state=1);
 END;
 CREATE TRIGGER activity_renewal AFTER UPDATE OF last_active_at,expiry_processed,twitch_user_id,twitch_login ON users
-WHEN NEW.last_active_at IS NOT NULL
+WHEN NEW.last_active_at IS NOT NULL OR NEW.twitch_user_id IS NOT OLD.twitch_user_id
 BEGIN
  INSERT INTO visibility SELECT NEW.discord_user_id,NEW.expiry_processed IS NULL,NEW.expiry_processed IS NULL
- WHERE NOT EXISTS(SELECT 1 FROM help_requests WHERE discord_user_id=NEW.discord_user_id AND state=1 AND taken_by_discord_user_id IS NOT NULL);
+ WHERE NEW.last_active_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM help_requests WHERE discord_user_id=NEW.discord_user_id AND state=1 AND taken_by_discord_user_id IS NOT NULL);
  UPDATE activity_board_messages SET version=version+1 WHERE version>0 AND (version=rendered OR lease_token IS NOT NULL)
  AND game_mode IN (SELECT game_mode FROM help_requests WHERE discord_user_id=NEW.discord_user_id AND state=1 AND taken_by_discord_user_id IS NOT NULL);
 END;

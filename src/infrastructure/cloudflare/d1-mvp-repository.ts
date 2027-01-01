@@ -16,7 +16,6 @@ const atLimit = `EXISTS(SELECT 1 FROM help_requests WHERE discord_user_id=?1 AND
 const RECEIPT_TTL_MS = 24 * 60 * 60 * 1_000;
 const RECEIPT_CLEANUP_BATCH_SIZE = 100;
 const RECEIPT_CLEANUP_INTERVAL_MS = 15 * 60 * 1_000;
-const DISCORD_MUTATION_CLAIM_MS = 5 * 60 * 1_000;
 const TWITCH_COMMAND_CLAIM_MS = 2 * 60 * 1_000;
 interface StatisticsSummaryRow {
   submittedRequests: number;
@@ -460,66 +459,6 @@ export class D1MvpRepository implements QueueQueryRepository, StaffStatisticsRep
          WHERE platform = 1 AND delivery_id = ? AND twitch_send_token = ?`,
       )
       .bind(errorCode, deliveryId, sendToken)
-      .run();
-  }
-
-  async claimDiscordMutation(
-    deliveryId: string,
-    eventType: string,
-    receivedAt: Date,
-    claimedAt: Date,
-  ): Promise<string | undefined> {
-    const receivedTimestamp = epoch(receivedAt);
-    const claimTimestamp = epoch(claimedAt);
-    const claimToken = crypto.randomUUID();
-    const row = await this.database
-      .prepare(
-        `INSERT INTO event_receipts
-           (platform, delivery_id, event_type, received_at,
-            discord_mutation_status, discord_claim_until, discord_claim_token)
-         VALUES (0, ?, ?, ?, 0, ?, ?)
-         ON CONFLICT(platform, delivery_id) DO UPDATE SET
-           event_type = excluded.event_type,
-           discord_mutation_status = 0,
-           discord_claim_until = excluded.discord_claim_until,
-           discord_claim_token = excluded.discord_claim_token
-         WHERE event_receipts.discord_mutation_status = 0
-           AND event_receipts.discord_claim_until <= ?
-         RETURNING discord_claim_token AS claimToken`,
-      )
-      .bind(
-        deliveryId,
-        eventType,
-        receivedTimestamp,
-        claimTimestamp + DISCORD_MUTATION_CLAIM_MS,
-        claimToken,
-        claimTimestamp,
-      )
-      .first<{ claimToken: string }>();
-    return row?.claimToken;
-  }
-
-  async completeDiscordMutation(deliveryId: string, claimToken: string): Promise<void> {
-    await this.database
-      .prepare(
-        `UPDATE event_receipts
-         SET discord_mutation_status = 1, discord_claim_until = NULL,
-             discord_claim_token = NULL
-         WHERE platform = 0 AND delivery_id = ? AND discord_mutation_status = 0
-           AND discord_claim_token = ?`,
-      )
-      .bind(deliveryId, claimToken)
-      .run();
-  }
-
-  async releaseDiscordMutation(deliveryId: string, claimToken: string): Promise<void> {
-    await this.database
-      .prepare(
-        `DELETE FROM event_receipts
-         WHERE platform = 0 AND delivery_id = ? AND discord_mutation_status = 0
-           AND discord_claim_token = ?`,
-      )
-      .bind(deliveryId, claimToken)
       .run();
   }
 

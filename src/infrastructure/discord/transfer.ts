@@ -86,7 +86,7 @@ async function move(
   expected: string,
 ) {
   const db = deps.environment.DB;
-  const { data, token, source } = await inspect(db, from, to);
+  const { data, token, source, target } = await inspect(db, from, to);
   if (!source || expected !== token) return reply(stale);
   const now = deps.changedAt.getTime();
   // Check the preview again in the write transaction. Only the winning receipt
@@ -96,10 +96,15 @@ async function move(
       .prepare(`INSERT OR IGNORE INTO event_receipts(platform,delivery_id,event_type,received_at,discord_mutation_status)
  SELECT 0,?3,'transfer',?4,1 WHERE (${fingerprint})=?5`)
       .bind(from, to, interaction.interactionId, now, data),
-    db
-      .prepare(`INSERT INTO users(discord_user_id) SELECT ? WHERE changes()=1
- ON CONFLICT(discord_user_id) DO UPDATE SET discord_user_id=excluded.discord_user_id`)
-      .bind(to),
+    // If the preview already includes the recipient, the next statement
+    // consumes the receipt guard directly. Otherwise it consumes this insert.
+    ...(target
+      ? []
+      : [
+          db
+            .prepare("INSERT OR IGNORE INTO users(discord_user_id) SELECT ? WHERE changes()=1")
+            .bind(to),
+        ]),
     db
       .prepare(`WITH busy AS MATERIALIZED (SELECT EXISTS(SELECT 1 FROM help_requests WHERE discord_user_id=?2 AND state=1 AND taken_by_discord_user_id IS NOT NULL) taken)
  UPDATE help_requests SET discord_user_id=?2,action_revision=action_revision+1,
@@ -116,7 +121,11 @@ async function move(
   ]);
   if (!receipt?.meta.changes) return reply(stale);
   refreshAfterRequestChange(deps);
-  return reply(`Moved ${source.total} requests to <@${to}>. The old account is disconnected.`);
+  return reply(
+    `Moved ${source.total} requests to <@${to}>. The old account is disconnected.`,
+    [],
+    true,
+  );
 }
 export function transferRequests(interaction: Interaction, deps: DiscordInteractionDependencies) {
   const db = deps.environment.DB;
@@ -128,7 +137,8 @@ export function transferRequests(interaction: Interaction, deps: DiscordInteract
     return search(db, from, to);
   }
   const [, action, from, to, token] = interaction.customId.split(":");
-  if (!from || !to || from === to) return reply("No requests moved. Start /transfer again.");
+  if (!from || !to || from === to)
+    return reply("No requests moved. Start /transfer again.", [], true);
   if (action === "pick") return preview(db, from, to);
   return action === "move" && token ? move(deps, interaction, from, to, token) : reply(stale);
 }

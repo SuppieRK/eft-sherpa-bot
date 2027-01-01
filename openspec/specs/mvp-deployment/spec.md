@@ -67,14 +67,14 @@ Because the private environment contains no real user data, the operator SHALL r
 - **THEN** the operator revises the first baseline directly and recreates only the explicitly identified disposable private database
 
 ### Requirement: Pilot command registration
-The private guild SHALL register the viewer commands `/request`, `/queue` and `/cancel`, the Discord-only association command `/link-twitch`, and the Discord-only staff controls `/board`, `/activity`, `/stats`, and `/users`. It SHALL NOT register `/position` or `/spike` as normal user commands.
+The private guild SHALL register the viewer commands `/request`, `/queue`, `/help` and `/link-twitch` and the staff controls `/activity`, `/requests`, `/stats` and `/transfer`.
 
 #### Scenario: Guild commands are listed
 - **WHEN** command registration completes
-- **THEN** the guild contains the two shared commands, the association command, all three staff controls, and neither position nor spike
+- **THEN** the guild contains exactly the four viewer commands and four staff commands
 
 ### Requirement: Worker can deliver Discord messages
-The Worker SHALL receive `DISCORD_BOT_TOKEN` as a local, Cloudflare, or GitHub environment secret and SHALL use it only to update configured staff messages and post raid calls to the configured request channel.
+The Worker SHALL receive `DISCORD_BOT_TOKEN` as a local, Cloudflare, or GitHub environment secret. Use it for guild activity discovery, staff board updates and request channel notifications.
 
 #### Scenario: GitHub deploys a configured environment
 - **WHEN** the deployment workflow runs after environment approval
