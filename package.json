@@ -64,6 +64,11 @@
     "wrangler": "4.177.0",
     "yaml": "2.9.1"
   },
+  "overrides": {
+    "miniflare": {
+      "ws@8.23.1": "8.23.4"
+    }
+  },
   "allowScripts": {
     "esbuild@0.28.2": true,
     "workerd@1.20261216.1": true
