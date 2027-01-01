@@ -137,6 +137,7 @@ jobs:
       - name: Resume Discord bookings
         if: steps.schema.outputs.pause == 'true'
         run: |
+          ./node_modules/.bin/wrangler d1 execute "$D1_DATABASE_NAME" --remote --config config/wrangler.github.jsonc --command "SELECT activity_pending FROM activity_board_messages LIMIT 0"
           ./node_modules/.bin/wrangler deploy --config config/wrangler.github.jsonc
           ./node_modules/.bin/wrangler deployments status --json --config config/wrangler.github.jsonc | jq '{versions}' > .artifacts/worker-version.json
           node scripts/deployment/wait-for-worker.mjs --after-migrations

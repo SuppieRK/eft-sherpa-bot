@@ -308,8 +308,7 @@ export class D1MvpRepository implements QueueQueryRepository, StaffStatisticsRep
       this.database.prepare(
         `SELECT count(*) FILTER(WHERE type='table') AS count,
           count(*) FILTER(WHERE type='table' AND name='users')=1
-          AND count(*) FILTER(WHERE name='raid_groups')=0
-          AND EXISTS(SELECT 1 FROM pragma_table_info('activity_board_messages') WHERE name='activity_pending') AS requestOnly
+          AND count(*) FILTER(WHERE name='raid_groups')=0 AS requestOnly
           FROM pragma_table_list WHERE schema='main'
          AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name <> 'd1_migrations'`,
       ),

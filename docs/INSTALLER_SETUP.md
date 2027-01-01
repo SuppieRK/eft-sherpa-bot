@@ -168,7 +168,7 @@ Use **Deploy production** for new installations and upgrades. No new GitHub vari
 
 2. Check **Record D1 recovery bookmark**. The workflow records the selected commit and applies pending migrations through 0019.
 3. Check **Wait for Worker readiness**. If migration 0022 is pending, the workflow pauses bookings and scheduled work, checks that the selected Worker serves all traffic, waits 35 seconds and records the recovery bookmark again. Later deployments skip the pause.
-4. Check **Apply request and Discord account migrations**. The workflow applies pending migrations. It checks request totals and foreign keys. Check **Resume Discord bookings** after the first upgrade. The Worker must report that the database has the activity flag from migration 0022.
+4. Check **Apply request and Discord account migrations**. The workflow applies pending migrations. It checks request totals and foreign keys. Check **Resume Discord bookings** after the first upgrade. Before it resumes the Worker, the workflow checks for the activity flag from migration 0022.
 5. Check the deployment evidence. Compare assignments and totals with the retained requests. Check all three activity messages after the next sweep. Test a booking without Twitch and a cancellation with `/queue`.
 
 ## Account links and staff activity
