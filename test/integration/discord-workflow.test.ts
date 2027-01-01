@@ -1311,14 +1311,31 @@ it("privately lists and cancels individual runs in the request channel only", as
     [1],
   ]);
 });
-it("puts help first and keeps staff commands private", async () => {
-  expect(await interact({ name: "help" })).toMatchObject({
+it("formats commands as inline code and keeps staff help private", async () => {
+  const viewer = await interact({ name: "help" });
+  expect(viewer).toMatchObject({
     data: {
       flags: 64,
-      content: expect.stringMatching(/^## How to get help[\s\S]+Discord commands/),
+      content: expect.stringMatching(
+        /^## How to get help\nUse `\/request`,[\s\S]+Discord commands/,
+      ),
     },
   });
-  expect(JSON.stringify(await interact({ name: "help" }))).not.toContain("/transfer");
+  const commands = (reply: typeof viewer) =>
+    (reply.data as { content: string }).content
+      .split("\n")
+      .filter((line) => line.includes(" · "))
+      .map((line) => line.split(" · ")[0]);
+  const publicCommands = ["`/request`", "`/queue`", "`/link-twitch`", "`/help`", "`!queue`"];
+  expect(commands(viewer)).toEqual(publicCommands);
+  expect(JSON.stringify(viewer)).not.toContain("/transfer");
+  expect(commands(await interact({ name: "help" }, staff()))).toEqual([
+    ...publicCommands,
+    "`/activity`",
+    "`/requests`",
+    "`/stats`",
+    "`/transfer`",
+  ]);
 });
 
 function transfer(search: string, target = "200", bot = false) {

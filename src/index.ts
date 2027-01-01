@@ -224,14 +224,14 @@ function help(
   observeViewerCommand(interaction.discordUserId, deps);
   const staff = hasStaffAccess(interaction, deps.communityConfig);
   return discordEphemeralMessage(`## How to get help
-Use /request, select a mode and give your EFT name, map and goal. Stay active in Discord or linked Twitch chat. Sherpas see requests from people active in the last hour.
+Use \`/request\`, select a mode and give your EFT name, map and goal. Stay active in Discord or linked Twitch chat. Sherpas see requests from people active in the last hour.
 ## Discord commands
-/request · Book up to 10 open requests, including repeat runs.
-/queue · See your requests and sherpa. Cancel in <#${deps.communityConfig.discord.requestChannelId}>.
-/link-twitch · Connect or disconnect Twitch. This is optional.
-/help · Show this guide.
+\`/request\` · Book up to 10 open requests, including repeat runs.
+\`/queue\` · See your requests and sherpa. Cancel in <#${deps.communityConfig.discord.requestChannelId}>.
+\`/link-twitch\` · Connect or disconnect Twitch. This is optional.
+\`/help\` · Show this guide.
 ## Twitch
-!queue · Check linked requests in chat.${staff ? "\n## Staff\n/activity · Take and manage requests.\n/requests · Review all open requests.\n/stats · See totals.\n/transfer · Move request history between Discord accounts." : ""}`);
+\`!queue\` · Check linked requests in chat.${staff ? "\n## Staff\n`/activity` · Take and manage requests.\n`/requests` · Review all open requests.\n`/stats` · See totals.\n`/transfer` · Move request history between Discord accounts." : ""}`);
 }
 
 async function handleDiscordApplicationCommand(

@@ -4,7 +4,7 @@
 
 ### Requirement: Discord commands
 
-Offer `/request`, `/link-twitch`, `/help` and `/queue` to viewers. Keep `/activity`, `/requests`, `/transfer` and `/stats` in the staff channel. Retire `/users` and `/cancel`. Private help starts with how to get help, lists Discord commands and Twitch usage, and shows staff help only to authorized staff in that channel.
+Offer `/request`, `/link-twitch`, `/help` and `/queue` to viewers. Keep `/activity`, `/requests`, `/transfer` and `/stats` in the staff channel. Retire `/users` and `/cancel`. Private help starts with how to get help, lists Discord commands and Twitch usage, and shows staff help only to authorized staff in that channel. Wrap each command in the help message in single backticks, including the opening example and Twitch command.
 
 #### Scenario: Viewer checks or cancels
 
