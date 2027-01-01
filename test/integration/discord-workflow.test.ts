@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createWorker } from "../../src";
 import { type CommunityConfig, validateCommunityConfig } from "../../src/config/community";
+import { TARKOV_MAPS } from "../../src/domain/maps/catalog";
 import { D1Metrics, instrumentD1Database } from "../../src/infrastructure/cloudflare/d1-metrics";
 import { D1MvpRepository } from "../../src/infrastructure/cloudflare/d1-mvp-repository";
 import type { CloudflareEnvironment } from "../../src/infrastructure/cloudflare/environment";
@@ -471,6 +472,15 @@ it("activity list fences shared navigation, preserves the page on sweep and rese
   const prev = activityButton(latest(), "Previous");
   await activityInteraction("stale", next, "volunteer", boardId);
   expect(activityButton(latest(), "Previous")).toBe(prev);
+  const edits = outbound.length;
+  await activityInteraction("next", next, "volunteer", boardId);
+  expect(activityButton(latest(), "Previous")).toBe(prev);
+  expect(outbound).toHaveLength(edits);
+  expect(
+    await env.DB.prepare(
+      "SELECT count(*) FROM event_receipts WHERE event_type='activity:page'",
+    ).first("count(*)"),
+  ).toBe(0);
   await seedTwitchRequest(13);
   await worker.scheduled({ scheduledTime: changedAt.getTime() + 1000 }, testEnvironment);
   expect(JSON.stringify(latest())).toContain("Pull goal 13");
@@ -1431,8 +1441,7 @@ it("moves to an inactive new Discord member without copying activity or Twitch, 
   const member = { user: { id: "200" } };
   const page = await interact({ name: "queue" }, { member });
   expect(await new D1MvpRepository(env.DB).bookingForm("200")).toMatchObject({ full: 1 });
-  const next = await interact({ custom_id: activityButton(page, "Next") }, { member });
-  expect(activityButton(next, "Previous")).toBeTruthy();
+  expect(JSON.stringify(page).match(/"label":"Cancel"/g)).toHaveLength(12);
   expect(
     await env.DB.prepare(
       "SELECT available_count FROM activity_board_messages WHERE game_mode=2",
@@ -1440,23 +1449,56 @@ it("moves to an inactive new Discord member without copying activity or Twitch, 
   ).toEqual([[12]]);
 });
 
-it("bounds both directions deep in a transferred queue with tied times", async () => {
-  await env.DB.prepare("INSERT INTO users(discord_user_id) VALUES('requester')").run();
-  await env.DB.prepare(`INSERT INTO help_requests(source_delivery_id,discord_user_id,in_game_name,map_id,game_mode,objective,created_at,updated_at)
- SELECT key,'requester','PMC','woods',2,'Run '||(key+1),1,1 FROM json_each(?)`)
-    .bind(JSON.stringify(Array(1000).fill(1)))
-    .run();
-  for (const direction of ["next", "prev"]) {
-    const metrics = new D1Metrics();
-    const response = await worker.fetch(
-      await signedRequest(context({ type: 3, data: { custom_id: `queue:${direction}:980` } })),
-      { ...testEnvironment, DB: instrumentD1Database(env.DB, metrics) },
-      createExecutionContext(),
-    );
-    expect(await response.text()).toContain(direction === "next" ? "Run 981" : "Run 979");
-    expect(metrics.snapshot().rowsRead).toBeLessThan(80);
-  }
-});
+it.each([10, 12, 13, 25, 400])(
+  "shows a queue of %i runs in one message within the Discord limits",
+  async (runs) => {
+    await env.DB.prepare("INSERT INTO users(discord_user_id) VALUES('requester')").run();
+    await env.DB.prepare(`INSERT INTO help_requests(source_delivery_id,discord_user_id,in_game_name,map_id,game_mode,objective,created_at,updated_at)
+ SELECT key,'requester',?2,json_extract(?3,'$['||(key%json_array_length(?3))||']'),0,?4,1,1 FROM json_each(?1)`)
+      .bind(
+        JSON.stringify(Array(runs).fill(1)),
+        "_".repeat(64),
+        JSON.stringify(TARKOV_MAPS.map((map) => map.id)),
+        "*".repeat(150),
+      )
+      .run();
+    // The last run has the sherpa. It must come first.
+    await new D1MvpRepository(env.DB).changeAssignment({
+      action: "take",
+      requestId: runs,
+      revision: 0,
+      actor: "1234567890123456789",
+      streamer: false,
+      now: changedAt.getTime(),
+    });
+    for (const channel of [config.discord.requestChannelId, "elsewhere"]) {
+      const metrics = new D1Metrics();
+      const response = await worker.fetch(
+        await signedRequest(
+          context({ type: 3, data: { custom_id: "queue:list" }, channel_id: channel }),
+        ),
+        { ...testEnvironment, DB: instrumentD1Database(env.DB, metrics) },
+        createExecutionContext(),
+      );
+      const body = await response.text();
+      const texts = [...body.matchAll(/"content":"((?:[^"\\]|\\.)*)"/g)].map(
+        ([, text]) => JSON.parse(`"${text}"`) as string,
+      );
+      expect(texts.join("").length).toBeLessThanOrEqual(4000);
+      expect(body.match(/"type":/g)?.length).toBeLessThanOrEqual(1 + 40);
+      expect(body.match(/<t:0:R>/g)).toHaveLength(Math.min(runs, 25));
+      expect(texts[1]).toContain("With <@1234567890123456789>");
+      expect(body.includes("This list shows the first 25.")).toBe(runs > 25);
+      expect(body.match(/"label":"Cancel"/g)?.length ?? 0).toBe(
+        channel === "elsewhere" ? 0 : Math.min(runs, 12),
+      );
+      expect(body).not.toMatch(/Previous|Next/);
+      // A longer queue must not cost more: each listed run reads one index row and one table row.
+      expect(metrics.snapshot()).toMatchObject({ statements: 1, rowsWritten: 0 });
+      expect(metrics.snapshot().rowsRead).toBeLessThanOrEqual(2 * Math.min(runs, 26) + 2);
+    }
+  },
+);
 it("moves completed and canceled history without changing leader credit or losing the only live assignment", async () => {
   const repo = new D1MvpRepository(env.DB);
   for (let id = 1; id <= 3; id++) {

@@ -17,9 +17,14 @@ interface Booking {
   objective: string;
   in_game_name: string;
 }
-function describe(row: Booking) {
+// Discord allows 40 components and 4,000 characters in one message. A requester can book ten runs.
+// Only a transferred or imported queue can be longer.
+const SHOWN = 25;
+const WITH_BUTTON = 12;
+function describe(row: Booking, goal = 150) {
   const leader = row.taken_by_discord_user_id ? ` · With <@${row.taken_by_discord_user_id}>` : "";
-  return `**${modeTitle(row.game_mode)}** · EFT **${safeText(row.in_game_name, 128)}** · <t:${Math.floor(row.created_at / 1000)}:R>${leader}\n${safeText(row.objective, 150)}`;
+  const text = goal < 10 ? "" : `\n${safeText(row.objective, goal)}`;
+  return `**${mapLabel(row)}** · ${modeTitle(row.game_mode)} · EFT **${safeText(row.in_game_name, 64)}** · <t:${Math.floor(row.created_at / 1000)}:R>${leader}${text}`;
 }
 function reply(
   update: boolean,
@@ -41,61 +46,20 @@ function reply(
 function mapLabel(row: Booking) {
   return resolveTarkovMap(row.map_id)?.name ?? row.map_id;
 }
-function fitQueue(rows: Booking[], editable: boolean) {
-  const visible: Booking[] = [];
-  let space = 3800,
-    components = 34;
-  for (const row of rows) {
-    const newMap = row.map_id !== visible.at(-1)?.map_id;
-    components -= (editable ? 3 : 1) + Number(newMap);
-    space -= describe(row).length + (newMap ? mapLabel(row).length + 4 : 0);
-    if (space < 0 || components < 0 || visible.length === 10) break;
-    visible.push(row);
-  }
-  return visible;
-}
-function render(
-  rows: Booking[],
-  update: boolean,
-  editable: boolean,
-  previous: boolean,
-  reverse: boolean,
-  notice: string,
-) {
-  const visible = fitQueue(rows, editable);
-  const more = visible.length < rows.length;
-  if (reverse) visible.reverse();
-  const items: unknown[] = [];
-  for (const [i, row] of visible.entries()) {
-    if (row.map_id !== visible[i - 1]?.map_id)
-      items.push({ type: 10, content: `### ${mapLabel(row)}` });
-    const text = { type: 10, content: describe(row) };
-    items.push(
-      editable
-        ? {
-            type: 9,
-            components: [text],
-            accessory: button("Cancel", `queue:ask:${row.id}:${row.action_revision}`, false, 4),
-          }
-        : text,
-    );
-  }
-  const nav = (label: string, dir: string, row: Booking | undefined, enabled: boolean) =>
-    button(label, `queue:${dir}:${row?.id ?? 0}`, !enabled);
-  const controls =
-    previous || more
-      ? [
-          nav("Previous", "prev", visible[0], reverse ? more : previous),
-          button("Refresh", "queue:first"),
-          nav("Next", "next", visible.at(-1), reverse || more),
-        ]
-      : [];
-  return reply(
-    update,
-    `## Your open requests${notice}${items.length ? "" : "\nUse /request to book."}`,
-    items,
-    controls,
-  );
+function render(rows: Booking[], update: boolean, editable: boolean, notice: string) {
+  const visible = rows.slice(0, SHOWN);
+  const goal = Math.min(150, Math.floor(3800 / Math.max(visible.length, 1)) - 150);
+  const buttons = editable ? WITH_BUTTON : 0;
+  const items: unknown[] = visible.slice(0, buttons).map((row) => ({
+    type: 9,
+    components: [{ type: 10, content: describe(row, goal) }],
+    accessory: button("Cancel", `queue:ask:${row.id}:${row.action_revision}`, false, 4),
+  }));
+  const others = visible.slice(buttons).map((row) => describe(row, goal));
+  if (others.length) items.push({ type: 10, content: others.join("\n") });
+  const empty = rows.length ? "" : "\nUse /request to book.";
+  const hidden = rows.length > SHOWN ? `\nThis list shows the first ${SHOWN}.` : "";
+  return reply(update, `## Your open requests${notice}${empty}${hidden}`, items, []);
 }
 async function cancel(
   deps: DiscordInteractionDependencies,
@@ -115,11 +79,11 @@ async function cancel(
     if (row)
       return reply(
         true,
-        `Cancel your request for **${mapLabel(row)}**?\n${describe(row)}`,
+        `Cancel this request?\n${describe(row)}`,
         [],
         [
           button("Confirm", `queue:cancel:${id}:${revision}`, false, 4),
-          button("Back", "queue:first"),
+          button("Back", "queue:list"),
         ],
       );
     return "\nThat request changed.";
@@ -142,7 +106,6 @@ export async function personalQueue(
   const update = interaction.type === "message_component";
   const editable = interaction.channelId === deps.communityConfig.discord.requestChannelId;
   const owner = interaction.discordUserId;
-  const db = deps.environment.DB;
   const [, action, key, rev] = update ? interaction.customId.split(":") : [];
   const id = Number(key),
     revision = Number(rev);
@@ -153,47 +116,21 @@ export async function personalQueue(
     if (typeof result !== "string") return result;
     notice = result;
   }
-  const reverse = action === "prev";
-  const page = reverse || action === "next";
-  const results = await queueRows(db, owner, page ? id : undefined, reverse);
-  if (!results.length && page)
-    return reply(true, "Your queue changed.", [], [button("Refresh", "queue:first")]);
-  if (!update && results.length) observeViewerCommand(owner, deps);
-  return render(results, update, editable, page, reverse, notice);
-}
-
-async function queueRows(
-  db: D1Database,
-  owner: string,
-  anchor: number | undefined,
-  reverse: boolean,
-) {
-  const base = "FROM help_requests WHERE discord_user_id=?1 AND state=1";
-  const order = "taken_by_discord_user_id IS NULL,map_id,created_at,id";
-  if (!anchor)
-    return (
-      await db.prepare(`SELECT * ${base} ORDER BY ${order} LIMIT 11`).bind(owner).all<Booking>()
-    ).results;
-  const row = await db
-    .prepare(`SELECT map_id,created_at,taken_by_discord_user_id ${base} AND id=?2`)
-    .bind(owner, anchor)
-    .first<Booking>();
-  if (!row || row.taken_by_discord_user_id) return [];
-  // A row-value comparison seeks by owner only on SQLite. Split ties into
-  // disjoint ranges so imported queues cost the same near either end.
-  const cmp = reverse ? "<" : ">";
-  const dir = reverse ? " DESC" : " ASC";
-  const sort = `map_id${dir},created_at${dir},id${dir} LIMIT 11`;
-  const parts = [
-    `map_id=?2 AND created_at=?3 AND id${cmp}?4`,
-    `map_id=?2 AND created_at${cmp}?3`,
-    `map_id${cmp}?2`,
-  ].map(
-    (range) =>
-      `SELECT * FROM (SELECT * ${base} AND (taken_by_discord_user_id IS NULL)=1 AND ${range} ORDER BY ${sort})`,
+  const { results } = await deps.environment.DB.prepare(
+    `SELECT * FROM help_requests WHERE discord_user_id=?1 AND state=1 AND taken_by_discord_user_id IS NOT NULL
+ UNION ALL SELECT * FROM help_requests WHERE discord_user_id=?1 AND state=1 AND taken_by_discord_user_id IS NULL
+ LIMIT ${SHOWN + 1}`,
+  )
+    .bind(owner)
+    .all<Booking>();
+  // The limit keeps the read small for a long transferred queue, so sort only the returned rows.
+  results.sort(
+    (a, b) =>
+      Number(!a.taken_by_discord_user_id) - Number(!b.taken_by_discord_user_id) ||
+      a.map_id.localeCompare(b.map_id) ||
+      a.created_at - b.created_at ||
+      a.id - b.id,
   );
-  if (reverse) parts.push(`SELECT * ${base} AND taken_by_discord_user_id IS NOT NULL`);
-  const query = `SELECT * FROM (${parts.join(" UNION ALL ")}) ORDER BY taken_by_discord_user_id IS NULL${dir},${sort}`;
-  return (await db.prepare(query).bind(owner, row.map_id, row.created_at, anchor).all<Booking>())
-    .results;
+  if (!update && results.length) observeViewerCommand(owner, deps);
+  return render(results, update, editable, notice);
 }

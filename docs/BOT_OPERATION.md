@@ -8,7 +8,7 @@ You need a Discord account. Twitch is optional. Use `/help` for a private comman
 2. Check your Escape from Tarkov (EFT) name. The form shows the name from your latest request. You can change the name for this run.
 3. Select the map. Enter your goal (up to 150 characters) and optional notes (up to 250 characters).
 4. Submit the form once for each run. You can have ten open requests, including repeat runs on the same map. If you have ten or more, wait for a completion or cancel a request.
-5. Check `/queue`. Only you see this list. It shows your assignment first. Staff choose who to help. The bot gives no position or time estimate.
+5. Check `/queue`. Only you see this list. One message shows all your open requests, with your assignment first. After a transfer, a list can have more than ten requests. Then it shows up to 25 requests and **Cancel** for the first 12. Staff choose who to help. The bot gives no position or time estimate.
 
 **Warning** When you confirm a cancellation, the bot closes that request for everyone. In the request channel, use `/queue`, select **Cancel** for the correct run and select **Confirm**. You can cancel an assigned request. In other channels the list is read-only.
 
@@ -16,7 +16,7 @@ You need a Discord account. Twitch is optional. Use `/help` for a private comman
 
 After you book, the bot offers **Connect Twitch** once. You can skip this step or use `/link-twitch` later. Verify your Discord account and authorize Twitch within ten minutes. If verification fails, the booking stays open. Use `/link-twitch` again to retry.
 
-After you connect, Twitch chat counts as activity. Use `!queue` in Twitch for a public summary by mode and map. The bot keeps goals and EFT names private. To change accounts, use `/link-twitch`, select **Disconnect** and confirm. Connect the new account with the same command. Your bookings stay with Discord.
+After you connect, Twitch chat counts as activity. Use `!queue` in Twitch for a public summary by mode and map. If no reply appears, send it again. The bot keeps goals and EFT names private. To change accounts, use `/link-twitch`, select **Disconnect** and confirm. Connect the new account with the same command. Your bookings stay with Discord.
 
 ## Activity lists
 

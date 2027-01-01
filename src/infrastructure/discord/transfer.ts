@@ -93,8 +93,8 @@ async function move(
   // can create the new account and move history. Its delete trigger cleans up OAuth.
   const [receipt] = await db.batch([
     db
-      .prepare(`INSERT OR IGNORE INTO event_receipts(platform,delivery_id,event_type,received_at,discord_mutation_status)
- SELECT 0,?3,'transfer',?4,1 WHERE (${fingerprint})=?5`)
+      .prepare(`INSERT OR IGNORE INTO event_receipts(platform,delivery_id,event_type,received_at)
+ SELECT 0,?3,'transfer',?4 WHERE (${fingerprint})=?5`)
       .bind(from, to, interaction.interactionId, now, data),
     // If the preview already includes the recipient, the next statement
     // consumes the receipt guard directly. Otherwise it consumes this insert.

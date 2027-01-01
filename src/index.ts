@@ -6,10 +6,7 @@ import {
 import { parseGameMode } from "./domain/game-mode";
 import { resolveTarkovMap } from "./domain/maps/catalog";
 import { recordActivity, sweepActivity } from "./infrastructure/cloudflare/activity";
-import {
-  D1MvpRepository,
-  type TwitchReplyDeliveryClaim,
-} from "./infrastructure/cloudflare/d1-mvp-repository";
+import { D1MvpRepository } from "./infrastructure/cloudflare/d1-mvp-repository";
 import { logDiagnostic } from "./infrastructure/cloudflare/diagnostics";
 import type { CloudflareEnvironment } from "./infrastructure/cloudflare/environment";
 import { requireEnvironmentValue } from "./infrastructure/cloudflare/environment";
@@ -284,7 +281,6 @@ async function staffListAction(
       Number(nav[2]),
       Number(nav[3]),
       interaction.messageId ?? "",
-      interaction.interactionId,
     );
     dependencies.context.waitUntilTask("discord.activity", (environment) =>
       publishActivity(environment, dependencies.communityConfig),
@@ -459,98 +455,23 @@ function acceptedTwitchChatEvent(
   return event;
 }
 
-async function deliverTwitchReply(input: {
-  environment: CloudflareEnvironment;
-  communityConfig: CommunityConfig;
-  repository: D1MvpRepository;
-  deliveryId: string;
-  delivery: TwitchReplyDeliveryClaim;
-}): Promise<void> {
-  let messageId: string;
+// Twitch does not repeat an acknowledged delivery, so a failed reply is logged and not stored.
+async function deliverTwitchReply(
+  environment: CloudflareEnvironment,
+  { twitch }: CommunityConfig,
+  message: string,
+  replyParentMessageId: string,
+): Promise<void> {
   try {
-    messageId = await sendTwitchChatMessage(
-      input.environment,
-      {
-        clientId: input.communityConfig.twitch.clientId,
-        botUserId: input.communityConfig.twitch.botUserId,
-      },
-      {
-        broadcasterId: input.communityConfig.twitch.broadcasterUserId,
-        message: input.delivery.receipt.replyText,
-        ...(input.delivery.receipt.replyToMessageId === undefined
-          ? {}
-          : { replyParentMessageId: input.delivery.receipt.replyToMessageId }),
-      },
-    );
-  } catch (error) {
-    const errorCode = error instanceof TwitchApiError ? error.code : "unexpected_error";
-    if (error instanceof TwitchApiError) {
-      await input.repository
-        .markTwitchReplyFailed(input.deliveryId, input.delivery.sendToken, errorCode)
-        .catch(() => {
-          logDiagnostic("error", "twitch_reply_failure_state_failed", { errorCode });
-        });
-      logDiagnostic("error", "twitch_reply_failed", { errorCode });
-    } else {
-      await input.repository
-        .markTwitchReplyAmbiguous(input.deliveryId, input.delivery.sendToken, errorCode)
-        .catch(() => {
-          logDiagnostic("error", "twitch_reply_ambiguous_state_failed", { errorCode });
-        });
-      logDiagnostic("error", "twitch_reply_ambiguous", { errorCode });
-    }
-    return;
-  }
-  try {
-    await input.repository.markTwitchReplySent(
-      input.deliveryId,
-      input.delivery.sendToken,
-      messageId,
-    );
-  } catch {
-    logDiagnostic("error", "twitch_reply_ack_failed", { errorCode: "d1_ack_failed" });
-  }
-}
-
-async function handleExistingTwitchReceipt(input: {
-  deliveryId: string;
-  receipt: TwitchReplyDeliveryClaim["receipt"];
-  repository: D1MvpRepository;
-  context: TrackedExecutionContext;
-  communityConfig: CommunityConfig;
-}): Promise<Response> {
-  if (input.receipt.replyStatus === "sent" || input.receipt.sendClaimed) {
-    return new Response(null, { status: 204 });
-  }
-  const delivery = await input.repository.claimTwitchReplyDelivery(input.deliveryId);
-  if (delivery !== undefined) {
-    input.context.waitUntilTask("twitch.reply_retry", async (backgroundEnvironment) => {
-      await deliverTwitchReply({
-        environment: backgroundEnvironment,
-        communityConfig: input.communityConfig,
-        repository: new D1MvpRepository(backgroundEnvironment.DB),
-        deliveryId: input.deliveryId,
-        delivery,
-      });
+    await sendTwitchChatMessage(environment, twitch, {
+      broadcasterId: twitch.broadcasterUserId,
+      message,
+      replyParentMessageId,
     });
-  }
-  return new Response(null, { status: 204 });
-}
-
-async function buildTwitchQueueReply(input: {
-  chatterUserId: string;
-  deliveryId: string;
-  repository: D1MvpRepository;
-  claimToken: string;
-}): Promise<string> {
-  try {
-    return renderQueueFacts(
-      await input.repository.getQueueFacts({ platform: "twitch", userId: input.chatterUserId }),
-      "twitch",
-    );
   } catch (error) {
-    await input.repository.releaseTwitchCommand(input.deliveryId, input.claimToken);
-    throw error;
+    if (error instanceof TwitchApiError)
+      logDiagnostic("error", "twitch_reply_failed", { errorCode: error.code });
+    else logDiagnostic("error", "twitch_reply_ambiguous", { errorCode: "unexpected_error" });
   }
 }
 
@@ -559,7 +480,6 @@ async function handleTwitchEventSub(
   environment: CloudflareEnvironment,
   communityConfig: CommunityConfig,
   context: TrackedExecutionContext,
-  replyToMessage = true,
 ): Promise<Response> {
   const rawBody = await request.text();
   const verification = await verifyTwitchEventSubRequest(
@@ -600,28 +520,20 @@ async function handleTwitchEventSub(
   }
   const observedAt = new Date(verification.headers.messageTimestamp);
   const repository = new D1MvpRepository(environment.DB);
-  const commandClaim = await repository.claimTwitchCommand({
-    deliveryId: verification.headers.messageId,
-    eventType: "command:queue",
-    receivedAt: observedAt,
-    claimedAt: new Date(),
-  });
-  if (commandClaim.outcome === "processing") return new Response(null, { status: 204 });
-  if (commandClaim.outcome === "ready") {
-    return handleExistingTwitchReceipt({
-      deliveryId: verification.headers.messageId,
-      receipt: commandClaim.receipt,
-      repository,
-      context,
-      communityConfig,
-    });
+  const deliveryId = verification.headers.messageId;
+  if (!(await repository.claimTwitchQueue(deliveryId, observedAt)))
+    return new Response(null, { status: 204 });
+  let reply: string;
+  try {
+    reply = renderQueueFacts(
+      await repository.getQueueFacts({ platform: "twitch", userId: event.chatterUserId }),
+      "twitch",
+    );
+  } catch (error) {
+    // Let Twitch repeat this delivery. It has no reply yet.
+    await repository.releaseTwitchQueue(deliveryId).catch(() => undefined);
+    throw error;
   }
-  const replyText = await buildTwitchQueueReply({
-    chatterUserId: event.chatterUserId,
-    deliveryId: verification.headers.messageId,
-    repository,
-    claimToken: commandClaim.claimToken,
-  });
   context.waitUntilTask("twitch.activity", ({ DB }) =>
     recordActivity(
       DB,
@@ -630,21 +542,9 @@ async function handleTwitchEventSub(
       event.chatterUserLogin,
     ),
   );
-  const delivery = await repository.completeTwitchCommand({
-    deliveryId: verification.headers.messageId,
-    claimToken: commandClaim.claimToken,
-    replyText,
-    ...(replyToMessage ? { replyToMessageId: event.messageId } : {}),
-  });
-  context.waitUntilTask("twitch.reply_delivery", async (backgroundEnvironment) => {
-    await deliverTwitchReply({
-      environment: backgroundEnvironment,
-      communityConfig,
-      repository: new D1MvpRepository(backgroundEnvironment.DB),
-      deliveryId: verification.headers.messageId,
-      delivery,
-    });
-  });
+  context.waitUntilTask("twitch.reply_delivery", (background) =>
+    deliverTwitchReply(background, communityConfig, reply, event.messageId),
+  );
   return new Response(null, { status: 204 });
 }
 

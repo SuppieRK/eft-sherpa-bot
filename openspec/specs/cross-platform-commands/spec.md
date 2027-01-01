@@ -8,10 +8,10 @@ Offer `/request`, `/link-twitch`, `/help` and `/queue` to viewers. Keep `/activi
 
 #### Scenario: Viewer checks or cancels
 
-Use a private paged list with the assigned request first, map headings, mode, EFT name, goal, age and assigned leader. Show Cancel only in the request channel. Recheck the channel, ownership, revision and state on confirmation. Refresh the list and activity boards. Count `/help` and `/queue` as activity for open requesters.
+Use one private message without pages for all open requests. Put the assigned request first. Show the map, mode, EFT name, goal, age and assigned leader. A transfer can make a queue longer than ten runs. Show at most 25 runs and state the limit when more exist. Shorten goals to fit the Discord text limit. Show Cancel only in the request channel, for the first 12 runs at most. The read cost must not grow with the hidden runs. Recheck the channel, ownership, revision and state on confirmation. Refresh the list and activity boards. Count `/help` and `/queue` as activity for open requesters.
 
 ### Requirement: Inbound commands are authenticated and idempotent
-The system SHALL verify platform signatures and a ten-minute timestamp window before parsing private data. The system SHALL retain completed delivery protection for 24 hours and purge expired receipts only through bounded leased maintenance on the one-minute schedule. Discord request creation SHALL use its source-delivery uniqueness instead of storing a redundant mutation receipt. Take, Release, Complete, Cancel, withdrawal and Remove SHALL validate and consume the current request revision atomically. These six actions SHALL NOT claim a separate delivery receipt. Each other Discord mutation SHALL commit its completion receipt atomically with the guarded D1 mutation. For valid commands, Twitch SHALL check for an exact stored delivery before it observes identity or reads bookings, SHALL store a new reply with the command result atomically, and SHALL permit only the stored winner to send a reply or synchronize the board. A failed persisted Twitch reply SHALL remain eligible for one atomically claimed retry.
+The system SHALL verify platform signatures and a ten-minute timestamp window before parsing private data. The system SHALL retain completed delivery protection for 24 hours and purge expired receipts only through bounded leased maintenance on the one-minute schedule. Discord request creation SHALL use its source-delivery uniqueness instead of storing a redundant mutation receipt. Take, Release, Complete, Cancel, withdrawal and Remove SHALL validate and consume the current request revision atomically. These six actions SHALL NOT claim a separate delivery receipt. Shared page controls SHALL consume the displayed board version instead of a receipt. Each other Discord mutation SHALL commit its completion receipt atomically with the guarded D1 mutation. For valid commands, the Worker SHALL store the Twitch delivery ID before it reads bookings. Only the copy that stores the ID SHALL send a reply. A receipt SHALL NOT store the reply text or its delivery state. The Worker SHALL send each reply at most once and SHALL NOT retry a failed send, because Twitch does not repeat an acknowledged delivery.
 
 #### Scenario: A viewer uses the retired Twitch command
 - **WHEN** an authenticated viewer sends `!request` with or without arguments
@@ -32,23 +32,19 @@ The system SHALL verify platform signatures and a ten-minute timestamp window be
 
 #### Scenario: Twitch delivery repeats after its receipt exists
 - **WHEN** a committed Twitch delivery is received again
-- **THEN** the Worker reads the stored reply state before command processing and performs no repeated identity, request, queue, or board mutation work
+- **THEN** the Worker finds the stored delivery ID with one statement and performs no repeated identity, request, queue, or board mutation work
 
-#### Scenario: Twitch delivery overlaps while reply is pending
-- **WHEN** several copies of one signed Twitch command overlap before the first reply finishes
-- **THEN** the stored winning receipt permits at most one platform reply and one canonical-board synchronization
+#### Scenario: Twitch deliveries overlap
+- **WHEN** several copies of one signed Twitch command arrive together
+- **THEN** one copy stores the delivery ID and at most one platform reply is sent
 
-#### Scenario: Twitch command processing claim is abandoned
-- **WHEN** a Worker stops after claiming a Twitch command but before storing its reply
-- **THEN** a later exact delivery can reclaim the expired processing lease and rerun the idempotent command work
+#### Scenario: Twitch command fails before its reply
+- **WHEN** the booking read fails after the delivery ID is stored
+- **THEN** the Worker removes the ID and returns an error so that the next delivery can answer
 
-#### Scenario: Twitch send acknowledgement is ambiguous
-- **WHEN** Twitch may have accepted a reply but the Worker cannot durably record success
-- **THEN** the stored send token suppresses automatic resend and the system records safe diagnostic evidence instead of risking a duplicate message
-
-#### Scenario: Failed Twitch reply is retried concurrently
-- **WHEN** several repeated deliveries observe the same failed Twitch reply
-- **THEN** one delivery atomically claims and retries the stored reply
+#### Scenario: Twitch reply fails or is ambiguous
+- **WHEN** Twitch rejects a reply or the result is unknown
+- **THEN** the Worker logs a safe error code and sends no second reply. The viewer can send `!queue` again.
 
 #### Scenario: A valid signature has a stale timestamp
 - **WHEN** a Discord or Twitch delivery is outside the ten-minute replay window

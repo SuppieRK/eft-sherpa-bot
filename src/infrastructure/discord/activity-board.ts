@@ -403,7 +403,6 @@ export async function navigateActivity(
   mode: number,
   version: number,
   messageId: string,
-  interactionId: string,
 ) {
   const board = await db
     .prepare(
@@ -421,22 +420,20 @@ export async function navigateActivity(
   }
   // Activity can queue a redraw without invalidating the displayed controls.
   // Consume the displayed version once so two clicks cannot advance two pages.
-  const [, changed] = await db.batch([
-    discordReceipt(db, interactionId, "activity:page"),
-    db
-      .prepare(`UPDATE activity_board_messages SET direction=?,anchor_map=?,anchor_time=?,anchor_id=?,version=version+1,rendered=0
-    WHERE game_mode=? AND message_id=? AND rendered=? AND changes()=1`)
-      .bind(
-        direction,
-        anchor?.map_id ?? null,
-        anchor?.created_at ?? null,
-        anchor?.id ?? null,
-        mode,
-        messageId,
-        version,
-      ),
-  ]);
-  return changed?.meta.changes === 1;
+  const changed = await db
+    .prepare(`UPDATE activity_board_messages SET direction=?,anchor_map=?,anchor_time=?,anchor_id=?,version=version+1,rendered=0
+    WHERE game_mode=? AND message_id=? AND rendered=?`)
+    .bind(
+      direction,
+      anchor?.map_id ?? null,
+      anchor?.created_at ?? null,
+      anchor?.id ?? null,
+      mode,
+      messageId,
+      version,
+    )
+    .run();
+  return changed.meta.changes === 1;
 }
 
 export const ACTIVITY_LEASE_MS = 30000;

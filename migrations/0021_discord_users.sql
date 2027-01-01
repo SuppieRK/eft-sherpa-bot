@@ -74,6 +74,20 @@ DROP TABLE user_mappings;
 ALTER TABLE bookings RENAME TO help_requests;
 DELETE FROM twitch_link_attempts;
 
+-- A receipt only marks a delivery as handled. Signed deliveries expire after ten minutes.
+CREATE TABLE receipts (
+ platform INTEGER NOT NULL CHECK(platform IN (0,1)),
+ delivery_id TEXT NOT NULL,
+ event_type TEXT NOT NULL,
+ received_at INTEGER NOT NULL,
+ PRIMARY KEY(platform,delivery_id)
+) WITHOUT ROWID;
+INSERT INTO receipts SELECT platform,delivery_id,event_type,received_at FROM event_receipts
+ WHERE received_at>(unixepoch()-3600)*1000;
+DROP TABLE event_receipts;
+ALTER TABLE receipts RENAME TO event_receipts;
+CREATE INDEX event_receipts_received_idx ON event_receipts(received_at);
+
 CREATE INDEX expiry_due ON users(last_active_at) WHERE expiry_processed IS NULL AND last_active_at IS NOT NULL;
 CREATE INDEX latest_booking ON help_requests(discord_user_id,created_at DESC,id DESC);
 CREATE INDEX open_discord_requests ON help_requests(discord_user_id,game_mode) WHERE state=1;
@@ -244,7 +258,6 @@ BEGIN
  AND (NEW.expiry_processed IS NULL OR OLD.expiry_processed=1)
  AND game_mode IN (SELECT game_mode FROM help_requests WHERE discord_user_id=NEW.discord_user_id AND state=1 AND taken_by_discord_user_id IS NOT NULL);
 END;
-CREATE INDEX personal_queue ON help_requests(discord_user_id,taken_by_discord_user_id IS NULL,map_id,created_at,id) WHERE state=1;
 
 CREATE INDEX search_discord ON users(discord_display_name COLLATE NOCASE);
 CREATE INDEX search_twitch ON users(twitch_login COLLATE NOCASE) WHERE twitch_login IS NOT NULL;

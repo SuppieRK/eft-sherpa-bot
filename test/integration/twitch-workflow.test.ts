@@ -307,13 +307,9 @@ describe("Twitch private-pilot commands", () => {
     await waitOnExecutionContext(duplicateContext);
 
     expect(twitchFetch).toHaveBeenCalledTimes(1);
-    expect(
-      await env.DB.prepare(
-        `SELECT CASE reply_status WHEN 1 THEN 'sent' ELSE 'other' END AS replyStatus,
-                reply_attempts AS attempts
-         FROM event_receipts WHERE platform = 1`,
-      ).first(),
-    ).toEqual({ replyStatus: "sent", attempts: 1 });
+    expect(await env.DB.prepare("SELECT platform,delivery_id FROM event_receipts").raw()).toEqual([
+      [1, "twitch-delivery"],
+    ]);
     expect(await env.DB.prepare("SELECT 1 FROM users").first()).toBeNull();
   });
 
@@ -332,95 +328,30 @@ describe("Twitch private-pilot commands", () => {
     expect(responses.map(({ status }) => status)).toEqual(Array.from({ length: 10 }, () => 204));
     expect(calls).toHaveBeenCalledTimes(1);
     expect(await env.DB.prepare("SELECT count(*) FROM help_requests").first("count(*)")).toBe(0);
-    await expect(
-      env.DB.prepare(`SELECT reply_attempts AS attempts FROM event_receipts`).first(),
-    ).resolves.toEqual({ attempts: 1 });
+    expect(await env.DB.prepare("SELECT count(*) FROM event_receipts").first("count(*)")).toBe(1);
   });
 
-  it("claims one retry after an overlapping Twitch reply failure", async () => {
-    const twitchFetch = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(new Response("Unavailable", { status: 503 }));
-    const request = await eventSubRequest("!queue", "failed-retry");
-    const firstContext = createExecutionContext();
-    await worker.fetch(request.clone(), testEnvironment, firstContext);
-    await waitOnExecutionContext(firstContext);
-    twitchFetch.mockResolvedValue(
-      Response.json({ data: [{ message_id: "retry-message", is_sent: true }] }),
-    );
-    const retryContexts = Array.from({ length: 5 }, () => createExecutionContext());
-
-    await Promise.all(
-      retryContexts.map((context) => worker.fetch(request.clone(), testEnvironment, context)),
-    );
-    await Promise.all(retryContexts.map((context) => waitOnExecutionContext(context)));
-
-    expect(twitchFetch).toHaveBeenCalledTimes(2);
-    await expect(
-      env.DB.prepare(
-        `SELECT reply_status AS replyStatus, reply_attempts AS attempts
-         FROM event_receipts WHERE platform = 1 AND delivery_id = 'failed-retry'`,
-      ).first(),
-    ).resolves.toEqual({ replyStatus: 1, attempts: 2 });
-  });
-
-  it("does not resend after an ambiguous Twitch transport failure", async () => {
-    const twitchFetch = vi
-      .spyOn(globalThis, "fetch")
-      .mockRejectedValue(new Error("The connection closed after the request was sent"));
-    const request = await eventSubRequest("!queue", "ambiguous-send");
-    const firstContext = createExecutionContext();
-    await worker.fetch(request.clone(), testEnvironment, firstContext);
-    await waitOnExecutionContext(firstContext);
-    const replayContext = createExecutionContext();
-    await worker.fetch(request.clone(), testEnvironment, replayContext);
-    await waitOnExecutionContext(replayContext);
-
-    expect(twitchFetch).toHaveBeenCalledTimes(1);
-    await expect(
-      env.DB.prepare(
-        `SELECT reply_status AS replyStatus, reply_attempts AS attempts,
-                twitch_send_token IS NOT NULL AS sendClaimed
-         FROM event_receipts WHERE platform = 1 AND delivery_id = 'ambiguous-send'`,
-      ).first(),
-    ).resolves.toEqual({ replyStatus: 0, attempts: 1, sendClaimed: 1 });
-  });
-
-  it("does not resend when Twitch succeeds but reply acknowledgement storage fails", async () => {
-    const twitchFetch = vi
-      .spyOn(globalThis, "fetch")
-      .mockImplementation(() =>
-        Promise.resolve(Response.json({ data: [{ message_id: "sent-message", is_sent: true }] })),
-      );
-    await env.DB.prepare(
-      `CREATE TRIGGER test_fail_twitch_reply_ack
-       BEFORE UPDATE OF reply_status ON event_receipts
-       WHEN NEW.reply_status = 1
-       BEGIN
-         SELECT RAISE(ABORT, 'simulated Twitch acknowledgement failure');
-       END`,
-    ).run();
-    const request = await eventSubRequest("!queue", "acknowledgement-failure");
-    try {
-      const firstContext = createExecutionContext();
-      await worker.fetch(request.clone(), testEnvironment, firstContext);
-      await waitOnExecutionContext(firstContext);
-      const replayContext = createExecutionContext();
-      await worker.fetch(request.clone(), testEnvironment, replayContext);
-      await waitOnExecutionContext(replayContext);
-    } finally {
-      await env.DB.prepare(`DROP TRIGGER test_fail_twitch_reply_ack`).run();
+  it.each([
+    [
+      "a rejected",
+      () => Promise.resolve(new Response("no", { status: 503 })),
+      "twitch_reply_failed",
+    ],
+    ["an ambiguous", () => Promise.reject(new Error("private detail")), "twitch_reply_ambiguous"],
+  ] as const)("logs %s reply and never sends it twice", async (_case, outcome, code) => {
+    const twitchFetch = vi.spyOn(globalThis, "fetch").mockImplementation(outcome);
+    const logs = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const request = await eventSubRequest("!queue", "failed-send");
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const context = createExecutionContext();
+      const response = await worker.fetch(request.clone(), testEnvironment, context);
+      expect(response.status).toBe(204);
+      await waitOnExecutionContext(context);
     }
-
     expect(twitchFetch).toHaveBeenCalledTimes(1);
-    await expect(
-      env.DB.prepare(
-        `SELECT reply_status AS replyStatus, reply_attempts AS attempts,
-                twitch_send_token IS NOT NULL AS sendClaimed
-         FROM event_receipts
-         WHERE platform = 1 AND delivery_id = 'acknowledgement-failure'`,
-      ).first(),
-    ).resolves.toEqual({ replyStatus: 0, attempts: 0, sendClaimed: 1 });
+    expect(logs).toHaveBeenCalledTimes(1);
+    expect(logs).toHaveBeenCalledWith(expect.stringContaining(`"code":"${code}"`));
+    expect(JSON.stringify(logs.mock.calls)).not.toContain("private detail");
   });
 
   it("keeps public commands available in the MVP environment", async () => {

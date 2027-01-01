@@ -93,8 +93,8 @@ async function pingRequester(
   const { environment, communityConfig, changedAt, context } = dependencies;
   // Consume this panel before delivery. Reopening Manage gives an intentional repeat a new ID.
   const consumed = await environment.DB.prepare(`INSERT OR IGNORE INTO event_receipts
-      (platform,delivery_id,event_type,received_at,discord_mutation_status)
-      SELECT 0,?,'activity:ping',?,1 FROM help_requests r WHERE r.id=? AND r.state=1 AND r.action_revision=?
+      (platform,delivery_id,event_type,received_at)
+      SELECT 0,?,'activity:ping',? FROM help_requests r WHERE r.id=? AND r.state=1 AND r.action_revision=?
         AND r.taken_by_discord_user_id=? AND r.discord_user_id=? AND (SELECT twitch_user_id FROM users WHERE discord_user_id=r.discord_user_id) IS ?`)
     .bind(
       `ping:${panel}`,

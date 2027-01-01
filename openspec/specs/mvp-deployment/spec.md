@@ -306,7 +306,7 @@ Before release, the fully local Miniflare/workerd D1 benchmark SHALL retain ever
 Production telemetry SHALL emit one foreground usage event, one completion or failure event for each named `waitUntil()` task, and one correlated final aggregate after all tracked tasks settle. Every event SHALL report D1 binding calls, statements, rows read, rows written, D1 duration, wall time, and outcome from an independent metric scope. Each scheduled run SHALL emit one usage event with the same counters. A D1 batch SHALL count as one binding call while retaining its per-statement result totals. Telemetry SHALL identify repository queries with stable explicit query IDs and SHALL NOT contain command text, user identity, secrets, or request data. Cloudflare D1 Analytics SHALL remain the authoritative billed total.
 
 #### Scenario: Twitch reply completes in the background
-- **WHEN** the Worker returns its EventSub response before reply-status storage and board synchronization finish
+- **WHEN** the Worker returns its EventSub response before the chat reply and activity observation finish
 - **THEN** foreground telemetry excludes that later work, each background task reports its own D1 usage, and the final correlated event includes both scopes
 
 #### Scenario: Background task fails

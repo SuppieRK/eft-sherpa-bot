@@ -1,11 +1,7 @@
 import { type GameMode, gameModeCode, gameModeLabel } from "../../domain/game-mode";
 import { resolveTarkovMap } from "../../domain/maps/catalog";
 import type { QueueCaller, QueueFacts, QueueQueryRepository } from "../../domain/queue-queries";
-import {
-  type CreateHelpRequest,
-  type CreateHelpRequestOutcome,
-  RepositoryInvariantError,
-} from "../../domain/sherpa-repository";
+import type { CreateHelpRequest, CreateHelpRequestOutcome } from "../../domain/sherpa-repository";
 import type {
   StaffLeaderStatistic,
   StaffStatistics,
@@ -16,7 +12,7 @@ const atLimit = `EXISTS(SELECT 1 FROM help_requests WHERE discord_user_id=?1 AND
 const RECEIPT_TTL_MS = 24 * 60 * 60 * 1_000;
 const RECEIPT_CLEANUP_BATCH_SIZE = 100;
 const RECEIPT_CLEANUP_INTERVAL_MS = 15 * 60 * 1_000;
-const TWITCH_COMMAND_CLAIM_MS = 2 * 60 * 1_000;
+
 interface StatisticsSummaryRow {
   submittedRequests: number;
   helpedRequests: number;
@@ -26,25 +22,6 @@ interface StatisticsSummaryRow {
 }
 
 type LeaderStatisticRow = StaffLeaderStatistic;
-
-interface TwitchReceiptRow {
-  replyText: string | null;
-  replyToMessageId: string | null;
-  replyStatus: "pending" | "sent" | "failed" | null;
-  sendToken: string | null;
-}
-
-function twitchReplyReceipt(row: TwitchReceiptRow): TwitchReplyReceipt {
-  if (row.replyText === null || row.replyStatus === null) {
-    throw new RepositoryInvariantError("The Twitch reply is not ready.");
-  }
-  return {
-    replyText: row.replyText,
-    replyStatus: row.replyStatus,
-    sendClaimed: row.sendToken !== null,
-    ...(row.replyToMessageId === null ? {} : { replyToMessageId: row.replyToMessageId }),
-  };
-}
 
 interface QueueSelectionRow {
   runs: number;
@@ -69,23 +46,6 @@ interface AssignmentChange {
 
 function epoch(date: Date): number {
   return date.getTime();
-}
-
-export interface TwitchReplyReceipt {
-  replyText: string;
-  replyToMessageId?: string;
-  replyStatus: "pending" | "sent" | "failed";
-  sendClaimed: boolean;
-}
-
-export type TwitchCommandClaim =
-  | { outcome: "claimed"; claimToken: string }
-  | { outcome: "processing" }
-  | { outcome: "ready"; receipt: TwitchReplyReceipt };
-
-export interface TwitchReplyDeliveryClaim {
-  sendToken: string;
-  receipt: TwitchReplyReceipt;
 }
 
 export class D1MvpRepository implements QueueQueryRepository, StaffStatisticsRepository {
@@ -296,169 +256,21 @@ export class D1MvpRepository implements QueueQueryRepository, StaffStatisticsRep
     };
   }
 
-  async claimTwitchCommand(input: {
-    deliveryId: string;
-    eventType: string;
-    receivedAt: Date;
-    claimedAt: Date;
-  }): Promise<TwitchCommandClaim> {
-    const claimTimestamp = epoch(input.claimedAt);
-    const claimToken = crypto.randomUUID();
-    // Claim new and expired deliveries in one write. Look at the receipt only on a replay.
-    const claimed = await this.database
+  // Each signed delivery gets one reply. The first copy to store its ID sends it.
+  async claimTwitchQueue(deliveryId: string, receivedAt: Date): Promise<boolean> {
+    const result = await this.database
       .prepare(
-        `INSERT INTO event_receipts
-         (platform, delivery_id, event_type, received_at,
-          twitch_processing_until, twitch_processing_token)
-         VALUES (1, ?, ?, ?, ?, ?)
-         ON CONFLICT(platform, delivery_id) DO UPDATE SET
-           twitch_processing_token = excluded.twitch_processing_token,
-           twitch_processing_until = excluded.twitch_processing_until
-         WHERE reply_status IS NULL AND twitch_processing_until <= ?
-         RETURNING twitch_processing_token AS claimToken`,
+        "INSERT OR IGNORE INTO event_receipts(platform,delivery_id,event_type,received_at) VALUES(1,?,'command:queue',?)",
       )
-      .bind(
-        input.deliveryId,
-        input.eventType,
-        epoch(input.receivedAt),
-        claimTimestamp + TWITCH_COMMAND_CLAIM_MS,
-        claimToken,
-        claimTimestamp,
-      )
-      .first<{ claimToken: string }>();
-    if (claimed !== null) return { outcome: "claimed", claimToken: claimed.claimToken };
-    const existing = await this.findTwitchCommand(input.deliveryId);
-    return existing?.outcome === "ready" ? existing : { outcome: "processing" };
+      .bind(deliveryId, epoch(receivedAt))
+      .run();
+    return result.meta.changes > 0;
   }
 
-  async findTwitchCommand(
-    deliveryId: string,
-  ): Promise<
-    { outcome: "processing" } | { outcome: "ready"; receipt: TwitchReplyReceipt } | undefined
-  > {
-    const row = await this.database
-      .prepare(
-        `SELECT twitch_reply_text AS replyText, twitch_reply_to_message_id AS replyToMessageId,
-              CASE reply_status WHEN 0 THEN 'pending' WHEN 1 THEN 'sent'
-                                WHEN 2 THEN 'failed' END AS replyStatus,
-              twitch_send_token AS sendToken
-       FROM event_receipts WHERE platform = 1 AND delivery_id = ?`,
-      )
+  async releaseTwitchQueue(deliveryId: string): Promise<void> {
+    await this.database
+      .prepare("DELETE FROM event_receipts WHERE platform=1 AND delivery_id=?")
       .bind(deliveryId)
-      .first<TwitchReceiptRow>();
-    if (row === null) return undefined;
-    if (row.replyText === null || row.replyStatus === null) {
-      return { outcome: "processing" };
-    }
-    return { outcome: "ready", receipt: twitchReplyReceipt(row) };
-  }
-
-  async completeTwitchCommand(input: {
-    deliveryId: string;
-    claimToken: string;
-    replyText: string;
-    replyToMessageId?: string;
-  }): Promise<TwitchReplyDeliveryClaim> {
-    // Fence the first send in the same write as command completion. Retries still claim separately.
-    const sendToken = crypto.randomUUID();
-    const row = await this.database
-      .prepare(
-        `UPDATE event_receipts
-         SET twitch_reply_text = ?, twitch_reply_to_message_id = ?, reply_status = 0,
-             twitch_processing_until = NULL, twitch_processing_token = NULL,twitch_send_token=?
-         WHERE platform = 1 AND delivery_id = ? AND reply_status IS NULL
-           AND twitch_processing_token = ?
-         RETURNING twitch_reply_text AS replyText,
-                   twitch_reply_to_message_id AS replyToMessageId,
-                   'pending' AS replyStatus,
-                   twitch_send_token AS sendToken`,
-      )
-      .bind(
-        input.replyText,
-        input.replyToMessageId ?? null,
-        sendToken,
-        input.deliveryId,
-        input.claimToken,
-      )
-      .first<TwitchReceiptRow>();
-    if (row === null) {
-      throw new RepositoryInvariantError("The Twitch command processing claim expired.");
-    }
-    return { sendToken, receipt: twitchReplyReceipt(row) };
-  }
-
-  async releaseTwitchCommand(deliveryId: string, claimToken: string): Promise<void> {
-    await this.database
-      .prepare(
-        `DELETE FROM event_receipts
-         WHERE platform = 1 AND delivery_id = ? AND reply_status IS NULL
-           AND twitch_processing_token = ?`,
-      )
-      .bind(deliveryId, claimToken)
-      .run();
-  }
-
-  async claimTwitchReplyDelivery(
-    deliveryId: string,
-  ): Promise<TwitchReplyDeliveryClaim | undefined> {
-    const sendToken = crypto.randomUUID();
-    const row = await this.database
-      .prepare(
-        `UPDATE event_receipts SET twitch_send_token = ?
-         WHERE platform = 1 AND delivery_id = ? AND reply_status IN (0, 2)
-           AND twitch_send_token IS NULL AND twitch_reply_text IS NOT NULL
-         RETURNING twitch_reply_text AS replyText,
-                   twitch_reply_to_message_id AS replyToMessageId,
-                   CASE reply_status WHEN 0 THEN 'pending' ELSE 'failed' END AS replyStatus,
-                   twitch_send_token AS sendToken`,
-      )
-      .bind(sendToken, deliveryId)
-      .first<TwitchReceiptRow>();
-    return row === null ? undefined : { sendToken, receipt: twitchReplyReceipt(row) };
-  }
-
-  async markTwitchReplySent(
-    deliveryId: string,
-    sendToken: string,
-    platformMessageId: string,
-  ): Promise<void> {
-    await this.database
-      .prepare(
-        `UPDATE event_receipts SET reply_status = 1, reply_attempts = reply_attempts + 1,
-         platform_message_id = ?, last_error_code = NULL, twitch_send_token = NULL
-         WHERE platform = 1 AND delivery_id = ? AND twitch_send_token = ?`,
-      )
-      .bind(platformMessageId, deliveryId, sendToken)
-      .run();
-  }
-
-  async markTwitchReplyFailed(
-    deliveryId: string,
-    sendToken: string,
-    errorCode: string,
-  ): Promise<void> {
-    await this.database
-      .prepare(
-        `UPDATE event_receipts SET reply_status = 2, reply_attempts = reply_attempts + 1,
-         last_error_code = ?, twitch_send_token = NULL
-         WHERE platform = 1 AND delivery_id = ? AND twitch_send_token = ?`,
-      )
-      .bind(errorCode, deliveryId, sendToken)
-      .run();
-  }
-
-  async markTwitchReplyAmbiguous(
-    deliveryId: string,
-    sendToken: string,
-    errorCode: string,
-  ): Promise<void> {
-    await this.database
-      .prepare(
-        `UPDATE event_receipts SET reply_attempts = reply_attempts + 1,
-         last_error_code = ?
-         WHERE platform = 1 AND delivery_id = ? AND twitch_send_token = ?`,
-      )
-      .bind(errorCode, deliveryId, sendToken)
       .run();
   }
 

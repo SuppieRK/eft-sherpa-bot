@@ -47,7 +47,7 @@ The return and Take tests have separate limits because they change visibility ac
 
 ## Delivery and cost checks
 
-Take, Release, Complete, Cancel, withdrawal and Remove check the request revision and advance it in one write. Test three simultaneous actions and a later replay. Only one action must succeed. Keep delivery receipts for other Discord controls. Keep the Twitch send token and the sent acknowledgement.
+Take, Release, Complete, Cancel, withdrawal and Remove check the request revision and advance it in one write. Test three simultaneous actions and a later replay. Only one action must succeed. **Previous**, **Next** and **Refresh** check the displayed board version. Keep delivery receipts for other Discord controls. For `!queue`, store only the delivery ID. Send ten copies of one delivery and check that the bot sends one reply. Check that a failed send creates a log entry and no second reply.
 
 When a board gets its lease, read the first page with the same statement. Save each mode separately. Check that a failed edit in one mode does not delay a successful save in another mode.
 

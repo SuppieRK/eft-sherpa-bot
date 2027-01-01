@@ -219,7 +219,7 @@ describe("requests, receipts and identities", () => {
     ).resolves.toEqual({ ran: true, deleted: 1 });
   });
 
-  it("bounds expired-receipt cleanup while recording a Twitch reply", async () => {
+  it("claims a Twitch delivery once and keeps it through bounded cleanup", async () => {
     await ensureCommunityState();
     const rows = Array.from({ length: 300 }, (_, index) => ({ index }));
     await env.DB.prepare(
@@ -232,24 +232,10 @@ describe("requests, receipts and identities", () => {
       .run();
 
     const repo = repository();
-    const commandClaim = await repo.claimTwitchCommand({
-      deliveryId: "current-twitch",
-      eventType: "command:queue",
-      receivedAt: now,
-      claimedAt: now,
-    });
-    expect(commandClaim.outcome).toBe("claimed");
-    if (commandClaim.outcome !== "claimed") throw new Error("Twitch claim was not acquired");
-    await expect(
-      repo.completeTwitchCommand({
-        deliveryId: "current-twitch",
-        claimToken: commandClaim.claimToken,
-        replyText: "Current reply",
-      }),
-    ).resolves.toMatchObject({
-      receipt: { replyText: "Current reply", replyStatus: "pending", sendClaimed: true },
-    });
-    expect(await repo.claimTwitchReplyDelivery("current-twitch")).toBeUndefined();
+    const claims = await Promise.all(
+      Array.from({ length: 5 }, () => repo.claimTwitchQueue("current-twitch", now)),
+    );
+    expect(claims.filter(Boolean)).toHaveLength(1);
     await expect(repo.maintainExpiredReceipts(now)).resolves.toEqual({ ran: true, deleted: 100 });
     await expect(
       env.DB.prepare(
@@ -257,52 +243,6 @@ describe("requests, receipts and identities", () => {
          FROM event_receipts WHERE delivery_id LIKE 'expired-twitch-%'`,
       ).first(),
     ).resolves.toEqual({ count: 200, oldest: "expired-twitch-100" });
-  });
-
-  it("reclaims an expired Twitch command with wall-clock time and fences the stale worker", async () => {
-    const repo = repository();
-    const first = await repo.claimTwitchCommand({
-      deliveryId: "abandoned-twitch-command",
-      eventType: "command:queue",
-      receivedAt: now,
-      claimedAt: now,
-    });
-    expect(first.outcome).toBe("claimed");
-    if (first.outcome !== "claimed") throw new Error("The first Twitch claim was not acquired");
-    await expect(
-      repo.claimTwitchCommand({
-        deliveryId: "abandoned-twitch-command",
-        eventType: "command:queue",
-        receivedAt: now,
-        claimedAt: new Date(now.getTime() + 60_000),
-      }),
-    ).resolves.toEqual({ outcome: "processing" });
-
-    const reclaimed = await repo.claimTwitchCommand({
-      deliveryId: "abandoned-twitch-command",
-      eventType: "command:queue",
-      receivedAt: now,
-      claimedAt: new Date(now.getTime() + 2 * 60_000),
-    });
-    expect(reclaimed.outcome).toBe("claimed");
-    if (reclaimed.outcome !== "claimed") throw new Error("The Twitch claim was not reclaimed");
-    expect(reclaimed.claimToken).not.toBe(first.claimToken);
-    await expect(
-      repo.completeTwitchCommand({
-        deliveryId: "abandoned-twitch-command",
-        claimToken: first.claimToken,
-        replyText: "Stale reply",
-      }),
-    ).rejects.toThrow("processing claim expired");
-    await expect(
-      repo.completeTwitchCommand({
-        deliveryId: "abandoned-twitch-command",
-        claimToken: reclaimed.claimToken,
-        replyText: "Current reply",
-      }),
-    ).resolves.toMatchObject({
-      receipt: { replyText: "Current reply", replyStatus: "pending", sendClaimed: true },
-    });
-    expect(await repo.claimTwitchReplyDelivery("abandoned-twitch-command")).toBeUndefined();
+    expect(await repo.claimTwitchQueue("current-twitch", now)).toBe(false);
   });
 });

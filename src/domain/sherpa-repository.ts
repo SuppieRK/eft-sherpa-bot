@@ -9,7 +9,3 @@ export interface CreateHelpRequest extends ValidatedRequestForm {
 
 export type CreateHelpRequestOutcome =
   { outcome: "created"; prompt: boolean } | { outcome: "duplicate_delivery" } | { outcome: "full" };
-
-export class RepositoryInvariantError extends Error {
-  override readonly name: string = "RepositoryInvariantError";
-}

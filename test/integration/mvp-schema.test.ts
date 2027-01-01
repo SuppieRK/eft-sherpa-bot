@@ -47,8 +47,8 @@ describe("help request schema", () => {
       "latest_booking",
     ],
     [
-      "SELECT id FROM help_requests WHERE discord_user_id='d' AND state=1 ORDER BY taken_by_discord_user_id IS NULL,map_id,created_at,id LIMIT 11",
-      "personal_queue",
+      "SELECT 1 FROM help_requests WHERE discord_user_id='d' AND state=1 LIMIT 1 OFFSET 9",
+      "open_discord_requests",
     ],
     [
       "SELECT id FROM help_requests WHERE game_mode=2 AND state=1 ORDER BY created_at,id LIMIT 11",

@@ -25,6 +25,9 @@ VALUES (0,'a','a','1','11','First','woods','Extract',1,1,1,'lead'),
       "INSERT INTO recent_activity(platform,user_id,last_active_at) VALUES (0,'1',5),(1,'11',unixepoch()*1000),(1,'22',unixepoch()*1000)",
     ),
     db.prepare(
+      "INSERT INTO event_receipts(platform,delivery_id,event_type,received_at,reply_status) VALUES(1,'old','command:queue',1,1),(1,'recent','command:queue',unixepoch()*1000,1)",
+    ),
+    db.prepare(
       "CREATE TRIGGER interrupt BEFORE UPDATE ON activity_board_messages BEGIN SELECT RAISE(ABORT,'interrupted'); END",
     ),
   ]);
@@ -89,5 +92,13 @@ VALUES(1,'old','a','11','A','woods','goal',3,10,10)`)
       .raw(),
   ).toEqual([[5, 3, 0, 2]]);
   expect(await db.prepare("SELECT * FROM staff_leader_statistics").raw()).toEqual([["gone", 1]]);
+  // A delivery handled just before the upgrade stays handled.
+  expect(
+    await db
+      .prepare(
+        "INSERT OR IGNORE INTO event_receipts(platform,delivery_id,event_type,received_at) VALUES(1,'old','x',2),(1,'recent','x',2) RETURNING delivery_id",
+      )
+      .raw(),
+  ).toEqual([["old"]]);
   expect(await db.prepare("PRAGMA foreign_key_check").raw()).toEqual([]);
 });
