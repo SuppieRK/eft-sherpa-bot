@@ -2,7 +2,7 @@
 
 **Warning** Migration 0021 deletes Twitch requests without a verified Discord owner, requests without an owner, unused profiles and unverified Twitch links. It keeps Discord bookings with a Discord ID. Migration 0020 deletes group history. A database restore can discard later bookings. Pause requests and scheduled work before a restore.
 
-Check the selected commit, the active Worker version, the migration list and the D1 bookmark in the deployment evidence. If migration fails, keep maintenance active. Correct the cause and run **Deploy production** again. Completed migrations stay in place. If 0021 finished, use only a Worker that supports Discord accounts. Prefer a forward fix. After a successful retry, check the commands in Discord.
+Check the selected commit, the active Worker version, the migration list and the D1 bookmark in the deployment evidence. If migration fails, keep maintenance active. Correct the cause and run **Deploy production** again. Completed migrations stay in place. If 0021 finished, use only a Worker that supports Discord accounts. Migration 0022 adds a flag for pending activity times. A Worker that reads this flag requires 0022. The previous Discord account Worker can still read this database, but it does not refresh deferred times. Prefer a forward fix. After a successful retry, check the commands in Discord.
 
 If you must restore the previous schema, restore the database to the saved bookmark and restore the matching previous Worker before you resume traffic. Check open bookings, assignments, earned credit and activity totals.
 

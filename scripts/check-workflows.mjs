@@ -121,6 +121,9 @@ const discordStepIndex = deploymentSteps.findIndex(
 const migrationSteps = deploymentSteps.filter((step) => step.run?.includes("d1 migrations apply"));
 const [bootstrap, cleanup] = migrationSteps;
 const bookmark = deploymentSteps.findIndex((step) => step.run?.includes("d1 time-travel info"));
+const resume = deploymentSteps.find((step) => step.name === "Resume Discord bookings");
+const probeIndex =
+  resume?.run?.indexOf("SELECT activity_pending FROM activity_board_messages LIMIT 0") ?? -1;
 const order = [
   bookmark,
   deploymentSteps.indexOf(bootstrap),
@@ -128,13 +131,14 @@ const order = [
   secretStepIndex,
   readinessStepIndex,
   deploymentSteps.indexOf(cleanup),
-  deploymentSteps.findIndex(
-    (step) => step.name === "Resume Discord bookings" && step.run?.includes("--after-migrations"),
-  ),
+  deploymentSteps.indexOf(resume),
   discordStepIndex,
 ];
 if (
   migrationSteps.length !== 2 ||
+  !resume?.run?.includes("--after-migrations") ||
+  probeIndex < 0 ||
+  probeIndex >= resume.run.indexOf("wrangler deploy") ||
   order.some((step, index) => step < 0 || (index > 0 && step <= order[index - 1])) ||
   !workerDeploy?.with?.command?.includes("MAINTENANCE:") ||
   !deploymentSteps[readinessStepIndex]?.run?.includes("paused-bookmark.json") ||

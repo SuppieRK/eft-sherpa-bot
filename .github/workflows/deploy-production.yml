@@ -94,7 +94,7 @@ jobs:
       - name: Check for Discord cutover
         id: schema
         run: |
-          ./node_modules/.bin/wrangler d1 execute "$D1_DATABASE_NAME" --remote --config config/wrangler.github.jsonc --json --command "SELECT count(*) AS ready FROM sqlite_master WHERE type='table' AND name='users'" |
+          ./node_modules/.bin/wrangler d1 execute "$D1_DATABASE_NAME" --remote --config config/wrangler.github.jsonc --json --command "SELECT count(*) AS ready FROM pragma_table_info('activity_board_messages') WHERE name='activity_pending'" |
             jq -er '.[0].results[0].ready | if . == 0 then "pause=true" elif . == 1 then "pause=false" else error("unknown schema") end' >> "$GITHUB_OUTPUT"
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -137,6 +137,7 @@ jobs:
       - name: Resume Discord bookings
         if: steps.schema.outputs.pause == 'true'
         run: |
+          ./node_modules/.bin/wrangler d1 execute "$D1_DATABASE_NAME" --remote --config config/wrangler.github.jsonc --command "SELECT activity_pending FROM activity_board_messages LIMIT 0"
           ./node_modules/.bin/wrangler deploy --config config/wrangler.github.jsonc
           ./node_modules/.bin/wrangler deployments status --json --config config/wrangler.github.jsonc | jq '{versions}' > .artifacts/worker-version.json
           node scripts/deployment/wait-for-worker.mjs --after-migrations

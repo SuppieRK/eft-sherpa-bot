@@ -4,6 +4,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createWorker } from "../../src";
 import { type CommunityConfig, validateCommunityConfig } from "../../src/config/community";
 import { TARKOV_MAPS } from "../../src/domain/maps/catalog";
+import { recordActivity } from "../../src/infrastructure/cloudflare/activity";
 import { D1Metrics, instrumentD1Database } from "../../src/infrastructure/cloudflare/d1-metrics";
 import { D1MvpRepository } from "../../src/infrastructure/cloudflare/d1-mvp-repository";
 import type { CloudflareEnvironment } from "../../src/infrastructure/cloudflare/environment";
@@ -1447,17 +1448,17 @@ it("moves to an inactive new Discord member without copying activity or Twitch, 
   ).toEqual([[12]]);
 });
 
-it.each([10, 12, 13, 25, 400])(
+it.each([10, 12, 13, 24, 25, 400])(
   "shows a queue of %i runs in one message within the Discord limits",
   async (runs) => {
     await env.DB.prepare("INSERT INTO users(discord_user_id) VALUES('requester')").run();
     await env.DB.prepare(`INSERT INTO help_requests(source_delivery_id,discord_user_id,in_game_name,map_id,game_mode,objective,created_at,updated_at)
- SELECT key,'requester',?2,json_extract(?3,'$['||(key%json_array_length(?3))||']'),0,?4,1,1 FROM json_each(?1)`)
+ SELECT key,'requester',?2,json_extract(?3,'$['||(key%json_array_length(?3))||']'),0,?4,1700000000000,1700000000000 FROM json_each(?1)`)
       .bind(
         JSON.stringify(Array(runs).fill(1)),
         "_".repeat(64),
         JSON.stringify(TARKOV_MAPS.map((map) => map.id)),
-        "*".repeat(150),
+        `loot ${"*".repeat(145)}`,
       )
       .run();
     // The last run has the sherpa. It must come first.
@@ -1484,7 +1485,8 @@ it.each([10, 12, 13, 25, 400])(
       );
       expect(texts.join("").length).toBeLessThanOrEqual(4000);
       expect(body.match(/"type":/g)?.length).toBeLessThanOrEqual(1 + 40);
-      expect(body.match(/<t:0:R>/g)).toHaveLength(Math.min(runs, 25));
+      expect(body.match(/<t:1700000000:R>/g)).toHaveLength(Math.min(runs, 25));
+      expect(body.match(/loot/g)).toHaveLength(Math.min(runs, 25));
       expect(texts[1]).toContain("With <@1234567890123456789>");
       expect(body.includes("This list shows the first 25.")).toBe(runs > 25);
       expect(body.match(/"label":"Cancel"/g)?.length ?? 0).toBe(
@@ -1610,4 +1612,157 @@ it("refreshes the assigned card on Twitch disconnect even without activity after
       "SELECT version,available_count FROM activity_board_messages WHERE game_mode=2",
     ).raw(),
   ).toEqual([[2, 0]]);
+});
+
+it.each([false, true])(
+  "publishes a deferred activity timestamp once without another message (assigned %s)",
+  async (assigned) => {
+    const now = changedAt.getTime();
+    await seedBooking({
+      discordUserId: "requester",
+      sourcePlatform: "discord",
+      sourceDeliveryId: "s",
+      twitchLogin: "v",
+      gameMode: "pve",
+      mapId: "woods",
+      objective: "Extract",
+      observedAt: new Date(now - 56 * 60000),
+    });
+    if (assigned)
+      await new D1MvpRepository(env.DB).changeAssignment({
+        requestId: 1,
+        actor: "s",
+        revision: 0,
+        now,
+        action: "take",
+        streamer: false,
+      });
+    await env.DB.prepare(
+      "UPDATE activity_board_messages SET message_id='card',version=1,rendered=1,rendered_at=? WHERE game_mode=2",
+    )
+      .bind(now - 4 * 60000)
+      .run();
+    const seen = now - 3 * 60000;
+    expect(await recordActivity(env.DB, 0, new Map([["requester", seen]]))).toBe(true);
+    const edits = () => outbound.filter((c) => c.method === "PATCH" && c.url.endsWith("/card"));
+    const clock = vi.spyOn(Date, "now");
+    try {
+      for (const minutes of [0, 1, 2]) {
+        const scheduledTime = now + minutes * 60000;
+        clock.mockReturnValue(scheduledTime);
+        await worker.scheduled({ scheduledTime }, testEnvironment);
+        expect(edits()).toHaveLength(minutes === 0 ? 0 : 1);
+      }
+      expect(JSON.stringify(edits()[0]?.body)).toContain(`Last active <t:${seen / 1000}:R>`);
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
+
+it.each([
+  { runs: 26, renew: true },
+  { runs: 400, renew: true },
+  { runs: 400, renew: false },
+])(
+  "bounds signed /queue and background activity for $runs open runs (renewal $renew)",
+  async ({ runs, renew }) => {
+    const now = changedAt.getTime();
+    await env.DB.prepare("INSERT INTO users(discord_user_id,last_active_at) VALUES('requester',?)")
+      .bind(renew ? now - 10 * 60000 : null)
+      .run();
+    await env.DB.prepare(
+      "INSERT INTO help_requests(source_delivery_id,discord_user_id,in_game_name,map_id,game_mode,objective,created_at,updated_at,board_visible) SELECT key,'requester','PMC','woods',2,'loot',1,1,?2 FROM json_each(?1)",
+    )
+      .bind(JSON.stringify(Array(runs).fill(1)), renew ? 1 : null)
+      .run();
+    await env.DB.prepare(
+      "UPDATE activity_board_messages SET message_id='card',version=1,rendered=1,rendered_at=? WHERE game_mode=2",
+    )
+      .bind(now - 60000)
+      .run();
+    const metrics = new D1Metrics();
+    const execution = createExecutionContext();
+    const response = await worker.fetch(
+      await signedRequest(context({ type: 2, data: { name: "queue" } })),
+      { ...testEnvironment, DB: instrumentD1Database(env.DB, metrics) },
+      execution,
+    );
+    await waitOnExecutionContext(execution);
+    expect((await response.text()).match(/loot/g)).toHaveLength(25);
+    expect(await env.DB.prepare("SELECT last_active_at FROM users").first("last_active_at")).toBe(
+      now,
+    );
+    const costs = metrics.snapshot();
+
+    expect(
+      await env.DB.prepare(
+        "SELECT available_count FROM activity_board_messages WHERE game_mode=2",
+      ).first("available_count"),
+    ).toBe(runs);
+    if (!renew) {
+      // Coming back from idle changes each run and its visibility index entry.
+      // One additional call saves the updated page, regardless of queue length.
+      expect(costs).toMatchObject({ statements: 4, bindingCalls: 4 });
+      expect(costs.rowsRead).toBeLessThanOrEqual(2 * runs + 100);
+      expect(costs.rowsWritten).toBeLessThanOrEqual(2 * runs + 8);
+      return;
+    }
+    expect(costs).toMatchObject({ statements: 3, bindingCalls: 3 });
+    expect(costs.rowsRead).toBeLessThanOrEqual(55);
+    expect(costs.rowsWritten).toBeLessThanOrEqual(4);
+  },
+);
+
+it("keeps activity observed while Discord edits a page for the next sweep", async () => {
+  const now = changedAt.getTime();
+  await seedTwitchRequest(1);
+  await env.DB.prepare(
+    "UPDATE activity_board_messages SET message_id='card',version=2,rendered=1,rendered_at=? WHERE game_mode=2",
+  )
+    .bind(now)
+    .run();
+  const send = discordFetcher.fetch.bind(discordFetcher);
+  const seen = now + 6 * 60000;
+  vi.spyOn(discordFetcher, "fetch").mockImplementation(async (input, init) => {
+    if (init?.method === "PATCH")
+      await recordActivity(env.DB, 0, new Map([["pull-twitch-1", seen]]));
+    return send(input, init);
+  });
+  const cardEdits = () => outbound.filter((c) => c.method === "PATCH" && c.url.endsWith("/card"));
+  const clock = vi.spyOn(Date, "now").mockReturnValue(seen);
+  try {
+    await worker.scheduled({ scheduledTime: seen }, testEnvironment);
+    expect(cardEdits()).toHaveLength(1);
+    clock.mockReturnValue(seen + 300000);
+    await worker.scheduled({ scheduledTime: seen + 300000 }, testEnvironment);
+    const edits = cardEdits();
+    expect(edits).toHaveLength(2);
+    expect(JSON.stringify(edits[0]?.body)).not.toContain(`Last active <t:${seen / 1000}:R>`);
+    expect(JSON.stringify(edits[1]?.body)).toContain(`Last active <t:${seen / 1000}:R>`);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("disconnects Twitch without scanning expired requests", async () => {
+  await seedVerifiedViewer();
+  await env.DB.prepare("UPDATE users SET last_active_at=1,expiry_processed=1").run();
+  await env.DB.prepare(
+    "INSERT INTO help_requests(source_delivery_id,discord_user_id,in_game_name,map_id,game_mode,objective,created_at,updated_at) SELECT key,'requester','PMC','woods',2,'loot',1,1 FROM json_each(?)",
+  )
+    .bind(JSON.stringify(Array(400).fill(1)))
+    .run();
+  const metrics = new D1Metrics();
+  const execution = createExecutionContext();
+  const response = await worker.fetch(
+    await signedRequest(
+      context({ type: 3, data: { custom_id: "link:disconnect:stable-viewer:confirm" } }),
+    ),
+    { ...testEnvironment, DB: instrumentD1Database(env.DB, metrics) },
+    execution,
+  );
+  await waitOnExecutionContext(execution);
+  expect(await response.text()).toContain("Twitch disconnected");
+  expect(metrics.snapshot().rowsRead).toBeLessThanOrEqual(20);
 });

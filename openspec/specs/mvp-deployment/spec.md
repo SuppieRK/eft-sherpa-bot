@@ -2,7 +2,7 @@
 
 ## Discord accounts (issue #71)
 
-Before applying 0021, deploy the selected revision with interaction and cron work paused. Verify the commit, version, maintenance state and full traffic share. Allow in-flight work to drain and save a D1 recovery bookmark. Apply all pending migrations, then resume the selected revision and recheck readiness. Do not resume on migration failure. Later deployments can omit the pause. Preserve all earned sherpa credit, including credit for requests that 0021 deletes. The prior Worker requires its prior database. Follow the [upgrade procedure](../../../docs/INSTALLER_SETUP.md).
+Before applying 0021 or 0022, deploy the selected revision with interaction and cron work paused. Verify the commit, version, maintenance state and full traffic share. Allow in-flight work to drain and save a D1 recovery bookmark. Apply all pending migrations, then resume the selected revision and recheck readiness. Do not resume on migration failure. The workflow must verify the activity_pending column in D1 before resuming the Worker. Once the activity board has the pending flag from 0022, later deployments can omit the pause. Migration 0021 must retain the full 24-hour receipt window, including Ping controls. Preserve all earned sherpa credit, including credit for requests that 0021 deletes. The prior Worker requires its prior database. Follow the [upgrade procedure](../../../docs/INSTALLER_SETUP.md).
 
 This overrides earlier deployment order, identity and command-specific benchmark requirements. Keep limits for retained operations. Benchmark private queue cancellation, help and transfer preview in place of retired controls.
 

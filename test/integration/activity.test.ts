@@ -500,16 +500,27 @@ it("updates the activity time on a clean board and drains a burst of expired obs
       .first("version"),
   ).toBe(2);
   await db
-    .prepare("UPDATE activity_board_messages SET lease_token='publisher' WHERE game_mode=2")
+    .prepare(
+      "UPDATE activity_board_messages SET lease_token='publisher',activity_pending=0 WHERE game_mode=2",
+    )
     .run();
   await db.prepare("UPDATE users SET last_active_at=last_active_at+100").run();
+  expect(
+    await db
+      .prepare("SELECT version,activity_pending FROM activity_board_messages WHERE game_mode=2")
+      .raw(),
+  ).toEqual([[2, 1]]);
+  // Changes to the visible contact still need an immediate follow-up.
+  await db.prepare("UPDATE users SET twitch_login='renamed'").run();
   expect(
     await db
       .prepare("SELECT version FROM activity_board_messages WHERE game_mode=2")
       .first("version"),
   ).toBe(3);
   await db
-    .prepare("UPDATE activity_board_messages SET version=0,rendered=0,lease_token=NULL")
+    .prepare(
+      "UPDATE activity_board_messages SET version=0,rendered=0,lease_token=NULL,activity_pending=0",
+    )
     .run();
   await db
     .prepare("INSERT INTO users(discord_user_id,last_active_at) SELECT key,1 FROM json_each(?)")

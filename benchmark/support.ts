@@ -99,7 +99,7 @@ export async function resetOperationFixture(seed: SeedState): Promise<void> {
     env.DB.prepare("DELETE FROM help_requests WHERE id > ?").bind(seed.scale),
     env.DB.prepare("DELETE FROM users WHERE discord_user_id NOT GLOB 'bench-discord-*'"),
     env.DB.prepare(
-      "UPDATE activity_board_messages SET message_id=NULL,version=0,rendered=0,anchor_map=NULL,anchor_time=NULL,anchor_id=NULL,direction=1,lease_token=NULL,lease_until=NULL",
+      "UPDATE activity_board_messages SET message_id=NULL,version=0,rendered=0,rendered_at=0,activity_pending=0,anchor_map=NULL,anchor_time=NULL,anchor_id=NULL,direction=1,lease_token=NULL,lease_until=NULL",
     ),
     env.DB.prepare(
       "UPDATE users SET expiry_processed=1 WHERE last_active_at IS NOT NULL AND expiry_processed IS NULL",
