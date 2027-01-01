@@ -8,6 +8,7 @@ import {
   type D1StatementUsage,
   instrumentD1Database,
 } from "../src/infrastructure/cloudflare/d1-metrics";
+import { D1MvpRepository } from "../src/infrastructure/cloudflare/d1-mvp-repository";
 import type { CloudflareEnvironment } from "../src/infrastructure/cloudflare/environment";
 import { testCommunityConfig } from "../test/fixtures/community";
 import {
@@ -212,11 +213,16 @@ function operationDefinitions(input: {
         .run();
     }
     if (assigned) {
-      await env.DB.prepare(
-        "UPDATE help_requests SET taken_by_discord_user_id=?,board_visible=1 WHERE id=?",
-      )
-        .bind(streamerId, selected.id)
-        .run();
+      expect(
+        await new D1MvpRepository(env.DB).changeAssignment({
+          action: "take",
+          requestId: selected.id,
+          revision: 0,
+          actor: streamerId,
+          streamer: true,
+          now: Date.now(),
+        }),
+      ).toBe(true);
     }
     await env.DB.prepare(
       "UPDATE activity_board_messages SET message_id='staff'||game_mode,version=1,rendered=1",
@@ -233,19 +239,19 @@ function operationDefinitions(input: {
           })
         : await component({
             id: deliveryId,
-            customId: `activity:${scenario}:${selected.id}:0`,
+            customId: `activity:${scenario}:${selected.id}:${assigned ? 1 : 0}`,
             messageId: `staff${selected.game_mode}`,
           }),
       async verify(response) {
         expect(response.status).toBe(chat ? 204 : 200);
         const expected = {
-          busy: [1, 1, 1],
+          busy: [0, 1, 1],
           return: [TARKOV_MAPS.length * 3, 0, 3],
-          take: [1, 1, 0],
+          take: [0, 1, 0],
           release: [0, 0, 0],
         };
         expect(
-          await env.DB.prepare(`SELECT count(board_visible),count(taken_by_discord_user_id),
+          await env.DB.prepare(`SELECT (SELECT sum(available_count) FROM activity_board_messages),count(taken_by_discord_user_id),
           (SELECT count(*) FROM activity_board_messages WHERE version>rendered)
           FROM help_requests WHERE discord_user_id='busy-discord'`).raw(),
         ).toEqual([expected[scenario]]);
@@ -449,8 +455,10 @@ function operationDefinitions(input: {
       label: "Discord /activity with ten visible requests",
       async prepare(_seed, sample) {
         await env.DB.prepare(
-          "UPDATE help_requests SET board_visible=1,action_revision=action_revision WHERE id<=10",
-        ).run();
+          "UPDATE users SET last_active_at=? WHERE discord_user_id IN (SELECT discord_user_id FROM help_requests WHERE id<=10)",
+        )
+          .bind(Date.now())
+          .run();
         return {
           request: await command({
             id: `${OPERATION_PREFIX}activity-${sample}`,
@@ -583,7 +591,7 @@ function operationDefinitions(input: {
             expect(response.status).toBe(204);
             expect(
               await env.DB.prepare(
-                "SELECT board_visible visible FROM help_requests WHERE id=1",
+                "SELECT available_count visible FROM activity_board_messages WHERE game_mode=2",
               ).first("visible"),
             ).toBe(1);
           },
@@ -630,21 +638,27 @@ function operationDefinitions(input: {
       label: "Twitch !queue (exact completed delivery replay)",
       async prepare(_seed, sample) {
         const deliveryId = `${OPERATION_PREFIX}twitch-replay-${sample}`;
-        await env.DB.prepare(
-          `INSERT INTO event_receipts
-             (platform, delivery_id, event_type, received_at, twitch_reply_text,
-              twitch_reply_to_message_id, reply_status, reply_attempts)
-           VALUES (1, ?, 'command:queue', ?, 'Stored reply', NULL, 1, 1)`,
-        )
-          .bind(deliveryId, Date.now())
-          .run();
+        const request = await twitch({
+          text: "!queue",
+          deliveryId,
+          twitchUserId: `${OPERATION_PREFIX}twitch-replay`,
+          twitchLogin: "op_twitch_replay",
+        });
         return {
-          request: await twitch({
-            text: "!queue",
-            deliveryId,
-            twitchUserId: `${OPERATION_PREFIX}twitch-replay`,
-            twitchLogin: "op_twitch_replay",
-          }),
+          async execute(worker, environment) {
+            // Produce a real completed receipt outside the measured replay.
+            const first = await runWorkerRequest(
+              worker,
+              { ...environment, DB: env.DB },
+              request.clone(),
+            );
+            expect(first.response.status).toBe(204);
+            expect(twitchCalls.filter((call) => call.url.includes("/chat/messages"))).toHaveLength(
+              1,
+            );
+            twitchCalls.length = 0;
+            return runWorkerRequest(worker, environment, request);
+          },
           verify(response) {
             expect(response.status).toBe(204);
             expect(twitchCalls).toHaveLength(0);
@@ -747,6 +761,7 @@ WHERE discord_user_id=(SELECT discord_user_id FROM users WHERE twitch_user_id=?)
             expect(response.status).toBe(200);
             const body = await responseText(response);
             expect(body).toContain("All-time sherpa statistics");
+            expect(body).toContain(`Submitted: ${seed.scale}`);
             expect(body).toContain(streamerId);
             expect(body).toContain("bench-leader");
             expect(body).toContain("more leaders");

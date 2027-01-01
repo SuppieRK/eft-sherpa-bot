@@ -26,23 +26,6 @@ function jsonRows<T>(rows: readonly T[]): string {
   return JSON.stringify(rows);
 }
 
-async function clearDatabase(): Promise<void> {
-  await env.DB.batch([
-    env.DB.prepare("DELETE FROM help_requests"),
-    env.DB.prepare("DELETE FROM users"),
-    env.DB.prepare("DELETE FROM community_state"),
-    env.DB.prepare("DELETE FROM event_receipts"),
-    env.DB.prepare("DELETE FROM staff_leader_statistics"),
-    env.DB.prepare(
-      `UPDATE staff_statistics_summary
-       SET submitted_requests = 0, helped_requests = 0, open_requests = 0,
-           canceled_requests = 0, credited_leader_count = 0
-       WHERE singleton = 1`,
-    ),
-    env.DB.prepare("DELETE FROM sqlite_sequence WHERE name='help_requests'"),
-  ]);
-}
-
 async function insertSeedChunk(
   requests: readonly RequestSeed[],
   timestamp: number,
@@ -84,7 +67,7 @@ async function insertSeedChunk(
 }
 
 export async function seedDatabase(scale: number): Promise<SeedState> {
-  await clearDatabase();
+  // Each scale runs in a fresh Worker pool after the shared migration and test setup.
   const timestamp = Date.now();
 
   let databaseBytes = 0;
@@ -117,9 +100,6 @@ export async function resetOperationFixture(seed: SeedState): Promise<void> {
     env.DB.prepare("DELETE FROM users WHERE discord_user_id NOT GLOB 'bench-discord-*'"),
     env.DB.prepare(
       "UPDATE activity_board_messages SET message_id=NULL,version=0,rendered=0,anchor_map=NULL,anchor_time=NULL,anchor_id=NULL,direction=1,lease_token=NULL,lease_until=NULL",
-    ),
-    env.DB.prepare(
-      "UPDATE help_requests SET board_visible=NULL,action_revision=action_revision WHERE id<=10 AND board_visible=1",
     ),
     env.DB.prepare(
       "UPDATE users SET expiry_processed=1 WHERE last_active_at IS NOT NULL AND expiry_processed IS NULL",

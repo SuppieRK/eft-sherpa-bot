@@ -4,7 +4,7 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
-import { assertExactD1Baseline, createD1CostBaseline } from "../benchmark/baseline.ts";
+import { assertD1Baseline, createD1CostBaseline } from "../benchmark/baseline.ts";
 import { OPERATION_FAMILY_BY_ID } from "../benchmark/contract.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -201,7 +201,7 @@ function markdown(report) {
     "## Cost Invariants",
     "",
     "- Identical samples must have identical D1 binding-call, statement, row-read, and row-write counts.",
-    "- The hand-reviewed maximum budget is separate from the rewritable exact baseline.",
+    "- Reductions pass. Each cost must stay within its recorded baseline and the separate maximum budget.",
     "- Every operation must remain within its hand-reviewed operation-family maximums.",
     "- Statement and write counts must remain constant across scales.",
     "- Row reads must remain within the configured approximately-linear growth allowance.",
@@ -387,7 +387,7 @@ if (updateBaseline) {
   console.log("Updated benchmark/d1-cost-baseline.json from fully local D1.");
 } else {
   const baseline = JSON.parse(readFileSync(BASELINE_PATH, "utf8"));
-  assertExactD1Baseline(report, baseline);
-  console.log("Exact D1 statement, row-read, and row-write counters match the baseline.");
+  assertD1Baseline(report, baseline);
+  console.log("D1 costs are within the reviewed baseline.");
 }
 console.log("Generated reports/d1-user-facing-benchmark.json and .md from fully local D1.");

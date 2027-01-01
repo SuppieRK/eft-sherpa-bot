@@ -292,8 +292,14 @@ Before release, the fully local Miniflare/workerd D1 benchmark SHALL retain ever
 - **WHEN** the performance report hydrates an open board raid with substantial removed-member history
 - **THEN** removed rows do not increase the membership rows returned to the Worker
 
+#### Scenario: An operation uses fewer D1 calls
+- **WHEN** batching or query removal reduces binding calls without increasing other measured costs
+- **THEN** the benchmark passes without rewriting the baseline or maximum budgets
+- **AND** identical samples stay stable, and the same scenarios and scales remain mandatory
+- **AND** focused groups must account for all statements and rows. Compare stable query names and unchanged SQL fingerprints individually. A changed or removed SQL fingerprint alone does not fail the comparison.
+
 #### Scenario: Stored D1 baseline regresses
-- **WHEN** a statement, row-read, row-write, database-size, or focused statement-group result exceeds its reviewed baseline or absolute contract
+- **WHEN** a binding-call, statement, row-read, row-write, database-size, or focused statement-group result exceeds its reviewed baseline or absolute contract
 - **THEN** release remains blocked until the code, schema, fixture, or documented baseline is corrected
 
 ### Requirement: Runtime D1 telemetry covers foreground and background work
