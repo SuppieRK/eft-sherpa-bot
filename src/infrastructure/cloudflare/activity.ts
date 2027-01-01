@@ -3,6 +3,9 @@ import { logDiagnostic } from "./diagnostics";
 import type { CloudflareEnvironment } from "./environment";
 
 const ACTIVITY_WINDOW_MS = 60 * 60_000;
+// Each renewal writes the user, its indexes and the staff lists. Limit an active chatter to one
+// write per interval. Activity can expire early by less than this interval.
+const ACTIVITY_RENEWAL_MS = 5 * 60_000;
 
 export async function recordActivity(
   db: D1Database,
@@ -15,7 +18,7 @@ export async function recordActivity(
   const result = await db
     .prepare(`/* d1:activity.observe */ UPDATE users SET last_active_at=item.value,expiry_processed=NULL
 ${platform === 1 ? ",twitch_login=coalesce(?2,twitch_login)" : ""}
-FROM json_each(?1) item WHERE users.${key}=item.key AND coalesce(last_active_at,0)<item.value
+FROM json_each(?1) item WHERE users.${key}=item.key AND coalesce(last_active_at,0)<=item.value-${ACTIVITY_RENEWAL_MS}
 AND EXISTS(SELECT 1 FROM help_requests r WHERE r.discord_user_id=users.discord_user_id AND state=1)`)
     .bind(
       JSON.stringify(Object.fromEntries(observations)),

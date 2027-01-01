@@ -16,7 +16,7 @@ Offer the connection once after a successful unlinked booking and mention `/link
 
 #### Scenario: A Twitch login changes
 
-Use the signed Twitch ID to look up an open requester. A newer observation updates the login and the one activity time. Never use a login to authorize access or create a profile from chat.
+Use the signed Twitch ID to look up an open requester. An observation at least five minutes after the saved time updates the login and the one activity time. Never use a login to authorize access or create a profile from chat.
 
 ### Requirement: Assignment and closure
 

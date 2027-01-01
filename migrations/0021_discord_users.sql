@@ -1,6 +1,6 @@
 -- Incompatible with Worker 0020. Stop writes and save a recovery bookmark first.
 -- Discord bookings belong to their submitter. Only a verified ID can carry
--- Twitch history across. Deleting orphan history here adjusts legacy credit.
+-- Twitch history across. Sherpas keep the credit for orphan history deleted here.
 DROP VIEW viewer_events;
 DROP VIEW individually_busy;
 DROP VIEW assigned_sources;
@@ -8,6 +8,7 @@ DROP VIEW open_request_sources;
 DROP TRIGGER revoke_link;
 DROP TRIGGER verify_link;
 DROP TRIGGER uncount_booking;
+DROP TRIGGER individual_credit_delete;
 DELETE FROM help_requests WHERE (source_platform=0 AND discord_user_id IS NULL)
  OR (source_platform=1 AND NOT EXISTS(SELECT 1 FROM user_mappings u
    WHERE u.twitch_user_id=help_requests.twitch_user_id AND u.discord_user_id IS NOT NULL
@@ -238,7 +239,9 @@ WHEN NEW.last_active_at IS NOT NULL OR NEW.twitch_user_id IS NOT OLD.twitch_user
 BEGIN
  INSERT INTO visibility SELECT NEW.discord_user_id,NEW.expiry_processed IS NULL,NEW.expiry_processed IS NULL
  WHERE NEW.last_active_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM help_requests WHERE discord_user_id=NEW.discord_user_id AND state=1 AND taken_by_discord_user_id IS NOT NULL);
+ -- Assigned rows stay on the list after expiry, so expiry alone changes nothing to draw.
  UPDATE activity_board_messages SET version=version+1 WHERE version>0 AND (version=rendered OR lease_token IS NOT NULL)
+ AND (NEW.expiry_processed IS NULL OR OLD.expiry_processed=1)
  AND game_mode IN (SELECT game_mode FROM help_requests WHERE discord_user_id=NEW.discord_user_id AND state=1 AND taken_by_discord_user_id IS NOT NULL);
 END;
 CREATE INDEX personal_queue ON help_requests(discord_user_id,taken_by_discord_user_id IS NULL,map_id,created_at,id) WHERE state=1;

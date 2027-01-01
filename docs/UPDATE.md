@@ -4,7 +4,7 @@ Viewers can book without Twitch. Use `/help` for the new command list. Use `/que
 
 The maintainer will tell you when a verified release is ready. Do not sync an update that does not have a GitHub release.
 
-**Warning** This update pauses the bot briefly. It deletes Twitch bookings without a verified Discord owner, unverified Twitch links and profiles without request history. If you skipped the previous update, it also deletes old group history. Ask the installer to check the affected records first. The workflow saves a D1 recovery bookmark.
+**Warning** This update pauses the bot briefly. It deletes Twitch bookings without a verified Discord owner, unverified Twitch links and profiles without request history. Sherpas keep the credit that they earned for deleted bookings. If you skipped the previous update, it also deletes old group history. Ask the installer to check the affected records first. The workflow saves a D1 recovery bookmark.
 
 1. Open your `eft-sherpa-bot` fork.
 2. Select **Sync fork**.

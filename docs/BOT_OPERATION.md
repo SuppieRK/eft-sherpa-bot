@@ -26,7 +26,7 @@ Use `/activity` in the private staff channel. The messages and links show **PvE*
 
 On `/activity` and `/requests`, the first line shows the optional Twitch name, Discord contact, age of the booking and **Last active**. The second line shows the EFT name for this run and the goal.
 
-The bot looks for activity in the last 60 minutes. A booking, a chat message, `/queue`, `/help` or a successful Twitch connection counts as activity. When you confirm a cancellation, the bot updates the activity time for your remaining requests. This does not guarantee that the viewer can join.
+The bot looks for activity in the last 60 minutes. A booking, a chat message, `/queue`, `/help` or a successful Twitch connection counts as activity. When you confirm a cancellation, the bot updates the activity time for your remaining requests. For chat messages and commands, the bot saves a new time at most once every five minutes. Thus, **Last active** can be up to five minutes old, and a request can leave the list up to five minutes early. The next activity shows it again. This does not guarantee that the viewer can join.
 
 The bot automatically checks server channels and active threads where it can read messages. This includes private channels that the bot can read. Use Discord permissions to control access. Every minute, the bot checks up to 18 channels. It rotates through larger lists. It reads up to 100 recent messages per channel and can miss messages in a busy channel. The list also uses Twitch chat. A verified link combines both sources.
 

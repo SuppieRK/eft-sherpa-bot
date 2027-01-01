@@ -2,7 +2,7 @@
 
 ## Discord accounts (issue #71)
 
-Before applying 0021, deploy the selected revision with interaction and cron work paused. Verify the commit, version, maintenance state and full traffic share. Allow in-flight work to drain and save a D1 recovery bookmark. Apply all pending migrations, then resume the selected revision and recheck readiness. Do not resume on migration failure. Later deployments can omit the pause. The prior Worker requires its prior database. Follow the [upgrade procedure](../../../docs/INSTALLER_SETUP.md).
+Before applying 0021, deploy the selected revision with interaction and cron work paused. Verify the commit, version, maintenance state and full traffic share. Allow in-flight work to drain and save a D1 recovery bookmark. Apply all pending migrations, then resume the selected revision and recheck readiness. Do not resume on migration failure. Later deployments can omit the pause. Preserve all earned sherpa credit, including credit for requests that 0021 deletes. The prior Worker requires its prior database. Follow the [upgrade procedure](../../../docs/INSTALLER_SETUP.md).
 
 This overrides earlier deployment order, identity and command-specific benchmark requirements. Keep limits for retained operations. Benchmark private queue cancellation, help and transfer preview in place of retired controls.
 
@@ -297,7 +297,7 @@ Before release, the fully local Miniflare/workerd D1 benchmark SHALL retain ever
 - **THEN** release remains blocked until the code, schema, fixture, or documented baseline is corrected
 
 ### Requirement: Runtime D1 telemetry covers foreground and background work
-Production telemetry SHALL emit one foreground usage event, one completion or failure event for each named `waitUntil()` task, and one correlated final aggregate after all tracked tasks settle. Every event SHALL report D1 binding calls, statements, rows read, rows written, D1 duration, wall time, and outcome from an independent metric scope. A D1 batch SHALL count as one binding call while retaining its per-statement result totals. Telemetry SHALL identify repository queries with stable explicit query IDs and SHALL NOT contain command text, user identity, secrets, or request data. Cloudflare D1 Analytics SHALL remain the authoritative billed total.
+Production telemetry SHALL emit one foreground usage event, one completion or failure event for each named `waitUntil()` task, and one correlated final aggregate after all tracked tasks settle. Every event SHALL report D1 binding calls, statements, rows read, rows written, D1 duration, wall time, and outcome from an independent metric scope. Each scheduled run SHALL emit one usage event with the same counters. A D1 batch SHALL count as one binding call while retaining its per-statement result totals. Telemetry SHALL identify repository queries with stable explicit query IDs and SHALL NOT contain command text, user identity, secrets, or request data. Cloudflare D1 Analytics SHALL remain the authoritative billed total.
 
 #### Scenario: Twitch reply completes in the background
 - **WHEN** the Worker returns its EventSub response before reply-status storage and board synchronization finish

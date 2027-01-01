@@ -19,6 +19,8 @@ VALUES (0,'a','a','1','11','First','woods','Extract',1,1,1,'lead'),
 (1,'d','b',NULL,'22','Old','woods','Loot',2,4,4,'gone'),
 (1,'e','c',NULL,'33','Old','factory','Loot',1,5,5,NULL),
 (0,'f','b','3',NULL,'Other','customs','Loot',3,6,6,NULL)`),
+    // The migration deletes request 4, but not the credit its sherpa earned.
+    db.prepare("INSERT INTO staff_leader_statistics VALUES('gone',1)"),
     db.prepare(
       "INSERT INTO recent_activity(platform,user_id,last_active_at) VALUES (0,'1',5),(1,'11',unixepoch()*1000),(1,'22',unixepoch()*1000)",
     ),
@@ -86,5 +88,6 @@ VALUES(1,'old','a','11','A','woods','goal',3,10,10)`)
       )
       .raw(),
   ).toEqual([[5, 3, 0, 2]]);
+  expect(await db.prepare("SELECT * FROM staff_leader_statistics").raw()).toEqual([["gone", 1]]);
   expect(await db.prepare("PRAGMA foreign_key_check").raw()).toEqual([]);
 });

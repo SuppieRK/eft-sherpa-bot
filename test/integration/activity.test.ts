@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createWorker } from "../../src";
+import { recordActivity } from "../../src/infrastructure/cloudflare/activity";
 import { D1Metrics, instrumentD1Database } from "../../src/infrastructure/cloudflare/d1-metrics";
 import { D1MvpRepository } from "../../src/infrastructure/cloudflare/d1-mvp-repository";
 import { seedBooking } from "../fixtures/booking";
@@ -278,6 +279,79 @@ it("rolls back a withdrawal if the remaining request's activity cannot be saved"
   expect(await db.prepare("SELECT last_active_at FROM users").first("last_active_at")).toBe(
     now + 1000,
   );
+});
+
+it.each([0, 1] as const)(
+  "renews a chatting viewer on platform %i every five minutes without other writes",
+  async (platform) => {
+    await book("viewer");
+    await db
+      .prepare("UPDATE activity_board_messages SET message_id='m'||game_mode,version=1,rendered=1")
+      .run();
+    const metrics = new D1Metrics();
+    const measured = instrumentD1Database(db, metrics);
+    const observe = (at: number) => recordActivity(measured, platform, new Map([["viewer", at]]));
+    const stored = () => db.prepare("SELECT last_active_at FROM users").first("last_active_at");
+    for (let minute = 1; minute < 5; minute++)
+      expect(await observe(now + minute * 60_000)).toBe(false);
+    expect(await observe(now + 5 * 60_000 - 1)).toBe(false);
+    expect(metrics.snapshot().rowsWritten).toBe(0);
+    expect(await stored()).toBe(now);
+    expect(await observe(now + 5 * 60_000)).toBe(true);
+    expect(await stored()).toBe(now + 5 * 60_000);
+    // Idle viewers return to the lists with their first message.
+    await createWorker(testCommunityConfig).scheduled({ scheduledTime: now + 65 * 60_000 }, env);
+    const visible = () =>
+      db.prepare("SELECT board_visible FROM help_requests").first("board_visible");
+    expect(await visible()).toBeNull();
+    expect(await observe(now + 66 * 60_000)).toBe(true);
+    expect(await visible()).toBe(1);
+  },
+);
+
+it("redraws an assigned viewer's list on contact changes but not on expiry", async () => {
+  await book("viewer");
+  const take = {
+    action: "take",
+    requestId: 1,
+    revision: 0,
+    actor: "lead",
+    streamer: false,
+  } as const;
+  expect(await repo.changeAssignment({ ...take, now })).toBe(true);
+  await db
+    .prepare("UPDATE activity_board_messages SET message_id='m'||game_mode,version=1,rendered=1")
+    .run();
+  const pending = () =>
+    db.prepare("SELECT count(*) n FROM activity_board_messages WHERE version>rendered").first("n");
+  await db.prepare("UPDATE users SET expiry_processed=1").run();
+  expect(await pending()).toBe(0);
+  expect(await db.prepare("SELECT board_visible v FROM help_requests").first("v")).toBe(1);
+  await db.prepare("UPDATE users SET twitch_login='renamed'").run();
+  expect(await pending()).toBe(1);
+});
+
+it("reports D1 usage for each scheduled run", async () => {
+  const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+  const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const worker = createWorker(testCommunityConfig);
+  await worker.scheduled({ scheduledTime: now }, env);
+  const usage = info.mock.calls
+    .map(([entry]) => JSON.parse(String(entry)) as Record<string, unknown>)
+    .find((entry) => entry.code === "worker_scheduled");
+  expect(usage).toMatchObject({ outcome: "ok" });
+  expect(usage?.d1Statements).toBeGreaterThan(0);
+  const broken = {
+    ...env,
+    DB: {
+      prepare: () => {
+        throw new Error("private detail");
+      },
+    } as unknown as D1Database,
+  };
+  await expect(worker.scheduled({ scheduledTime: now }, broken)).rejects.toThrow("private detail");
+  expect(error).toHaveBeenCalledWith(expect.stringContaining('"code":"worker_scheduled"'));
+  expect(JSON.stringify(error.mock.calls)).not.toContain("private detail");
 });
 
 it("rotates the 18-channel activity sample each minute and expires activity at 60 minutes", async () => {

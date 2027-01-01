@@ -116,6 +116,29 @@ function trackedExecutionContext(input: {
   });
 }
 
+export async function observeScheduledRun(
+  environment: CloudflareEnvironment,
+  handler: (measured: CloudflareEnvironment) => Promise<void>,
+): Promise<void> {
+  const startedAt = Date.now();
+  const metrics = new D1Metrics();
+  try {
+    await handler(measuredEnvironment(environment, metrics));
+    logDiagnostic("info", "worker_scheduled", {
+      outcome: "ok",
+      ...usageDetails(metrics, startedAt),
+    });
+  } catch (error) {
+    logDiagnostic("error", "worker_scheduled", {
+      outcome: "exception",
+      errorClass: error instanceof Error ? error.name : "unknown",
+      errorCode: safeErrorCode(error),
+      ...usageDetails(metrics, startedAt),
+    });
+    throw error;
+  }
+}
+
 export async function observeWorkerRequest(
   request: Request,
   environment: CloudflareEnvironment,

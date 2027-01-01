@@ -14,6 +14,7 @@ import { logDiagnostic } from "./infrastructure/cloudflare/diagnostics";
 import type { CloudflareEnvironment } from "./infrastructure/cloudflare/environment";
 import { requireEnvironmentValue } from "./infrastructure/cloudflare/environment";
 import {
+  observeScheduledRun,
   observeWorkerRequest,
   type TrackedExecutionContext,
 } from "./infrastructure/cloudflare/telemetry";
@@ -777,11 +778,13 @@ export function createWorker(communityConfigOverride?: CommunityConfig) {
     ) {
       if (environment.MAINTENANCE === "1") return;
       const config = communityConfigOverride ?? communityConfigFromEnvironment(environment);
-      await new D1MvpRepository(environment.DB)
-        .maintainExpiredReceipts(new Date(scheduledTime))
-        .catch(() => logDiagnostic("warn", "receipt_cleanup_failed"));
-      await sweepActivity(environment, scheduledTime, config.discord.guildId);
-      await publishActivity(environment, config);
+      await observeScheduledRun(environment, async (measured) => {
+        await new D1MvpRepository(measured.DB)
+          .maintainExpiredReceipts(new Date(scheduledTime))
+          .catch(() => logDiagnostic("warn", "receipt_cleanup_failed"));
+        await sweepActivity(measured, scheduledTime, config.discord.guildId);
+        await publishActivity(measured, config);
+      });
     },
     async fetch(
       request: Request,
