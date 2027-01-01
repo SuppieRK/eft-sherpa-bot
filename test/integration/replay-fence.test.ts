@@ -5,11 +5,9 @@ import { D1MvpRepository } from "../../src/infrastructure/cloudflare/d1-mvp-repo
 const db = env.DB;
 async function book(taken: string | null) {
   await db.batch([
+    db.prepare("INSERT INTO users(discord_user_id,last_active_at) VALUES('d',1)"),
     db.prepare(
-      "INSERT INTO user_mappings(twitch_login,twitch_user_id,discord_user_id,twitch_link_verified_at,created_at,updated_at) VALUES('v','t','d',1,1,1)",
-    ),
-    db.prepare(
-      "INSERT INTO help_requests(source_platform,source_delivery_id,discord_user_id,twitch_user_id,twitch_login,in_game_name,game_mode,map_id,objective,state,created_at,updated_at) VALUES(0,'x','d','t','v','P',2,'woods','x',1,1,1)",
+      "INSERT INTO help_requests(source_delivery_id,discord_user_id,in_game_name,game_mode,map_id,objective,state,created_at,updated_at,board_visible) VALUES('x','d','P',2,'woods','x',1,1,1,1)",
     ),
   ]);
   if (taken)

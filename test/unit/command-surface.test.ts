@@ -10,14 +10,14 @@ describe("command surface", () => {
   it("keeps identity linking and staff operations Discord-only", () => {
     expect(surface.discordViewer.map((command) => command.name)).toEqual([
       "link-twitch",
-      "cancel",
+      "help",
       "request",
     ]);
     expect(surface.discordStaff.map((command) => command.name)).toEqual([
       "activity",
       "requests",
       "stats",
-      "users",
+      "transfer",
     ]);
     expect(surface.discordViewer[0]).not.toHaveProperty("options");
   });

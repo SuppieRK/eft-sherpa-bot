@@ -31,7 +31,7 @@ it("reports the deployed revision only to the installer and has no retirement op
     expect(await (await get("/internal/status", { headers })).json()).toMatchObject({
       commit: "selected",
       versionId: "served",
-      database: { tableCount: 9, requestOnly: true },
+      database: { tableCount: 8, requestOnly: true },
     });
   } finally {
     api.mockRestore();
@@ -61,4 +61,26 @@ describe("Worker health endpoint", () => {
     });
     expect(response.status).toBe(404);
   });
+});
+
+it("pauses mutations, OAuth and scheduled writes during cutover", async () => {
+  const worker = createWorker(testCommunityConfig);
+  const paused = { ...(env as CloudflareEnvironment), MAINTENANCE: "1" };
+  const before = await env.DB.prepare("SELECT * FROM community_state").raw();
+  await worker.scheduled({ scheduledTime: Date.now() }, paused);
+  expect(await env.DB.prepare("SELECT * FROM community_state").raw()).toEqual(before);
+  for (const path of [
+    "/oauth/start",
+    "/webhooks/discord/interactions",
+    "/webhooks/twitch/eventsub",
+  ]) {
+    const response = await worker.fetch(
+      new Request(`https://worker.test${path}`, {
+        method: path.startsWith("/oauth") ? "GET" : "POST",
+      }),
+      paused,
+      createExecutionContext(),
+    );
+    expect(response.status).toBe(503);
+  }
 });

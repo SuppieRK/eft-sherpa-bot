@@ -1,9 +1,6 @@
 import type { CommunityConfig } from "../../config/community";
-import { isTwitchIdentityConflict } from "../../domain/sherpa-repository";
 import { normalizeTwitchLogin } from "../../domain/user-identity";
-import { D1IdentityTransitions, verifiedMapping } from "../cloudflare/d1-identity-transitions";
 import type { CloudflareEnvironment } from "../cloudflare/environment";
-import { resolveReusedLogin } from "../twitch/twitch-api";
 import { discordReceipt } from "./mutation-lifecycle";
 
 export const DISCORD_LINK_TWITCH_COMMAND = "link-twitch";
@@ -16,14 +13,6 @@ async function digest(value: string) {
   return [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export function verifiedProfile(db: D1Database, actor: string) {
-  return db
-    .prepare(`SELECT twitch_login,in_game_name FROM user_mappings
-    WHERE discord_user_id=? AND ${verifiedMapping}`)
-    .bind(actor)
-    .first<{ twitch_login: string; in_game_name: string | null }>();
-}
-
 export async function beginLink(env: CloudflareEnvironment, actor: string, interactionId: string) {
   if (!env.DISCORD_CLIENT_SECRET || !env.TWITCH_CLIENT_SECRET || !env.OAUTH_ORIGIN) return;
   const state = crypto.randomUUID();
@@ -31,7 +20,7 @@ export async function beginLink(env: CloudflareEnvironment, actor: string, inter
   const [, attempt] = await env.DB.batch([
     discordReceipt(env.DB, interactionId, "link"),
     env.DB.prepare(`INSERT INTO twitch_link_attempts(discord_user_id,state_digest,phase,expires_at)
-    SELECT ?,?,'start',? WHERE changes()=1 ON CONFLICT(discord_user_id) DO UPDATE SET state_digest=excluded.state_digest,
+    SELECT ?,?,'start',? WHERE changes()=1 AND EXISTS(SELECT 1 FROM users WHERE discord_user_id=?1 AND twitch_user_id IS NULL) ON CONFLICT(discord_user_id) DO UPDATE SET state_digest=excluded.state_digest,
       phase='start',browser_digest=NULL,expires_at=excluded.expires_at`).bind(
       actor,
       await digest(state),
@@ -101,7 +90,6 @@ function invalid() {
 
 async function linkProfile(
   env: CloudflareEnvironment,
-  clientId: string,
   profile: { id: string; login?: string },
   actor: string,
   key: string,
@@ -110,35 +98,25 @@ async function linkProfile(
   const login = normalizeTwitchLogin(profile.login ?? "");
   if (!login) return invalid();
   const db = env.DB;
-  const mapping = await new D1IdentityTransitions(
-    db,
-    resolveReusedLogin(env, clientId),
-  ).prepareVerifiedLink({
-    discordUserId: actor,
-    twitchUserId: profile.id,
-    twitchLogin: login,
-    timestamp: observed,
-  });
-  await db.batch([
+  const [, linked] = await db.batch([
     db
       .prepare(
         "DELETE FROM twitch_link_attempts WHERE discord_user_id=? AND state_digest=? AND phase='exchange' AND expires_at>?",
       )
       .bind(actor, key, Date.now()),
     db
-      .prepare(`SELECT json(CASE WHEN changes()=1 AND NOT EXISTS(SELECT 1 FROM user_mappings
-            WHERE (discord_user_id=?1 OR twitch_user_id=?2) AND twitch_link_verified_at IS NOT NULL
-              AND (discord_user_id IS NOT ?1 OR twitch_user_id IS NOT ?2)) THEN 'true' ELSE 'identity conflict' END)`)
-      .bind(actor, profile.id),
-    ...mapping,
-    db
-      .prepare(
-        "UPDATE user_mappings SET twitch_link_verified_at=? WHERE discord_user_id=? AND twitch_user_id=?",
-      )
-      .bind(observed, actor, profile.id),
-    db.prepare("SELECT json(CASE WHEN changes()=1 THEN 'true' ELSE 'stale identity' END)"),
+      .prepare(`UPDATE users SET twitch_user_id=?2,twitch_login=?3,twitch_prompted=1,
+ last_active_at=CASE WHEN EXISTS(SELECT 1 FROM help_requests WHERE discord_user_id=?1 AND state=1) THEN max(coalesce(last_active_at,0),?4) END,
+ expiry_processed=NULL
+ WHERE changes()=1 AND discord_user_id=?1 AND twitch_user_id IS NULL AND NOT EXISTS(SELECT 1 FROM users WHERE twitch_user_id=?2)`)
+      .bind(actor, profile.id, login, observed),
   ]);
-  return outcome("Accounts connected. Return to Discord and select Continue or use /request.", 200);
+  return linked?.meta.changes
+    ? outcome("Accounts connected. Your bookings are unchanged. Return to Discord.", 200)
+    : outcome(
+        "Link unavailable. Use /link-twitch in Discord to check or disconnect the existing link.",
+        409,
+      );
 }
 
 function redirectToProvider(
@@ -171,19 +149,7 @@ function redirectToProvider(
   });
 }
 
-function verificationFailure(error: unknown) {
-  if (isTwitchIdentityConflict(error))
-    return outcome(
-      "The Twitch name could not be reassigned. The accounts are still separate. Ask the streamer to check the conflicting profiles.",
-      409,
-    );
-  if (error instanceof Error && error.message.includes("assignment conflict"))
-    return outcome(
-      "Both accounts have assigned requests. Ask the streamer to release one before linking.",
-      409,
-    );
-  if (error instanceof Error && error.message.includes("malformed JSON"))
-    return outcome("Link unavailable. Check your accounts with the streamer and try again.", 409);
+function verificationFailure() {
   return outcome("Could not verify the accounts. Return to Discord and try again.", 503);
 }
 
@@ -242,8 +208,7 @@ export async function authorize(
   try {
     const profile = await exchange(env, config, phase, code ?? "");
     if (!profile?.id) return invalid();
-    if (phase === "twitch")
-      return await linkProfile(env, config.twitch.clientId, profile, actor, key, observed);
+    if (phase === "twitch") return await linkProfile(env, profile, actor, key, observed);
     if (profile.id !== actor)
       return outcome(
         "Use the Discord account that started this request. Return to Discord and try again.",
@@ -252,7 +217,7 @@ export async function authorize(
     const oauthState = await advanceLink(db, key);
     if (!oauthState) return invalid();
     return redirectToProvider(env, config, url, false, browser, oauthState);
-  } catch (error) {
-    return verificationFailure(error);
+  } catch {
+    return verificationFailure();
   }
 }

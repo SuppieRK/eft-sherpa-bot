@@ -9,12 +9,12 @@
   "discordViewer": [
     {
       "name": "link-twitch",
-      "description": "Verify and connect your Twitch account.",
+      "description": "Connect or disconnect your optional Twitch account.",
       "type": 1
     },
     {
-      "name": "cancel",
-      "description": "Withdraw one of your open help requests.",
+      "name": "help",
+      "description": "Learn how to get help and see the available commands.",
       "type": 1
     },
     {
@@ -84,9 +84,24 @@
       "type": 1
     },
     {
-      "name": "users",
-      "description": "Review Twitch, Discord, and EFT user details.",
-      "type": 1
+      "name": "transfer",
+      "description": "Move all requests from an old Discord account to a new one.",
+      "type": 1,
+      "options": [
+        {
+          "type": 3,
+          "name": "from",
+          "description": "Old Discord ID, display name, Twitch login or EFT name",
+          "required": true,
+          "max_length": 64
+        },
+        {
+          "type": 6,
+          "name": "to",
+          "description": "New Discord server member",
+          "required": true
+        }
+      ]
     }
   ]
 }

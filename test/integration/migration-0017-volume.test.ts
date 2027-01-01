@@ -62,4 +62,12 @@ it("backfills beyond a sweep batch and preserves history with no previously open
     [300],
   ]);
   expect(await db.prepare("PRAGMA foreign_key_check").raw()).toEqual([]);
+  const after20 = await db.prepare("SELECT * FROM staff_statistics_summary").raw();
+  await applyD1Migrations(db, migrations.slice(20, 21));
+  expect(await db.prepare("SELECT count(*) FROM users").raw()).toEqual([[3600]]);
+  expect(
+    await db.prepare("SELECT open_count,available_count FROM activity_board_messages").raw(),
+  ).toEqual(Array(3).fill([1100, 500]));
+  expect(await db.prepare("SELECT * FROM staff_statistics_summary").raw()).toEqual(after20);
+  expect(await db.prepare("PRAGMA foreign_key_check").raw()).toEqual([]);
 }, 20000);

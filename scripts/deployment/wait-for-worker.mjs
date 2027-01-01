@@ -13,6 +13,8 @@ function requireValue(environment, name) {
 
 function assertReady(health, status, expected) {
   if (expected) {
+    if (expected.maintenance !== status.maintenance)
+      throw new Error("Unexpected maintenance state");
     const versions = expected.deployment.versions;
     if (
       !status.versionId ||
@@ -82,12 +84,15 @@ export async function waitForWorker({
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const expected = process.argv.includes("--before-migrations")
-    ? {
-        commit: requireValue(process.env, "GITHUB_SHA"),
-        deployment: JSON.parse(await readFile(".artifacts/worker-version.json", "utf8")),
-      }
-    : undefined;
+  const maintenance = process.argv.includes("--before-migrations");
+  const expected =
+    maintenance || process.argv.includes("--after-migrations")
+      ? {
+          maintenance,
+          commit: requireValue(process.env, "GITHUB_SHA"),
+          deployment: JSON.parse(await readFile(".artifacts/worker-version.json", "utf8")),
+        }
+      : undefined;
   const result = await waitForWorker({
     expected,
     workerBaseUrl: requireValue(process.env, "WORKER_BASE_URL"),

@@ -8,6 +8,7 @@ import {
   type D1StatementUsage,
   instrumentD1Database,
 } from "../src/infrastructure/cloudflare/d1-metrics";
+import { D1MvpRepository } from "../src/infrastructure/cloudflare/d1-mvp-repository";
 import type { CloudflareEnvironment } from "../src/infrastructure/cloudflare/environment";
 import { testCommunityConfig } from "../test/fixtures/community";
 import {
@@ -26,7 +27,6 @@ import {
   encodeHex,
   OPERATION_PREFIX,
   prepareStatisticsSeed,
-  prepareUserDirectorySeed,
   queueRequestId,
   resetOperationFixture,
   runWorkerRequest,
@@ -199,8 +199,8 @@ function operationDefinitions(input: {
       twitchUserId: "busy-twitch",
     });
     const bookings =
-      await env.DB.prepare(`INSERT INTO help_requests(source_platform,source_delivery_id,discord_user_id,twitch_login,in_game_name,game_mode,map_id,objective,state,created_at,updated_at)
-      SELECT 0,'busy-'||m.value||'-'||modes.value,'busy-discord','op_busy','Player',modes.value,m.value,'Extract',1,1,1
+      await env.DB.prepare(`INSERT INTO help_requests(source_delivery_id,discord_user_id,in_game_name,game_mode,map_id,objective,state,created_at,updated_at)
+      SELECT 'busy-'||m.value||'-'||modes.value,'busy-discord','Player',modes.value,m.value,'Extract',1,1,1
       FROM json_each(?) m CROSS JOIN json_each('[0,1,2]') modes RETURNING id,game_mode`)
         .bind(JSON.stringify(TARKOV_MAPS.map((map) => map.id)))
         .all<{ id: number; game_mode: number }>();
@@ -208,16 +208,21 @@ function operationDefinitions(input: {
     if (!selected) throw new Error("Missing bookings");
     const assigned = scenario === "busy" || scenario === "release";
     if (scenario === "take" || scenario === "release") {
-      await env.DB.prepare(
-        "INSERT INTO recent_activity(platform,user_id,last_active_at) VALUES(1,'busy-twitch',?)",
-      )
+      await env.DB.prepare("UPDATE users SET last_active_at=? WHERE twitch_user_id='busy-twitch'")
         .bind(Date.now() - (scenario === "release" ? 3_660_000 : 0))
         .run();
     }
     if (assigned) {
-      await env.DB.prepare("UPDATE help_requests SET taken_by_discord_user_id=? WHERE id=?")
-        .bind(streamerId, selected.id)
-        .run();
+      expect(
+        await new D1MvpRepository(env.DB).changeAssignment({
+          action: "take",
+          requestId: selected.id,
+          revision: 0,
+          actor: streamerId,
+          streamer: true,
+          now: Date.now(),
+        }),
+      ).toBe(true);
     }
     await env.DB.prepare(
       "UPDATE activity_board_messages SET message_id='staff'||game_mode,version=1,rendered=1",
@@ -234,21 +239,21 @@ function operationDefinitions(input: {
           })
         : await component({
             id: deliveryId,
-            customId: `activity:${scenario}:${selected.id}:0`,
+            customId: `activity:${scenario}:${selected.id}:${assigned ? 1 : 0}`,
             messageId: `staff${selected.game_mode}`,
           }),
       async verify(response) {
         expect(response.status).toBe(chat ? 204 : 200);
         const expected = {
-          busy: [1, 1, 1],
+          busy: [0, 1, 1],
           return: [TARKOV_MAPS.length * 3, 0, 3],
-          take: [1, 1, 0],
+          take: [0, 1, 0],
           release: [0, 0, 0],
         };
         expect(
-          await env.DB.prepare(`SELECT count(board_visible),count(taken_by_discord_user_id),
+          await env.DB.prepare(`SELECT (SELECT sum(available_count) FROM activity_board_messages),count(taken_by_discord_user_id),
           (SELECT count(*) FROM activity_board_messages WHERE version>rendered)
-          FROM help_requests WHERE twitch_login='op_busy'`).raw(),
+          FROM help_requests WHERE discord_user_id='busy-discord'`).raw(),
         ).toEqual([expected[scenario]]);
       },
     };
@@ -279,10 +284,10 @@ function operationDefinitions(input: {
             expect(response.status).toBe(platform === "discord" ? 200 : 204);
             const expectedQueueText = "Open request:";
             if (platform === "discord") {
-              expect(await responseText(response)).toContain(expectedQueueText);
+              expect(await responseText(response)).toContain("Your open requests");
               expect(
                 await env.DB.prepare(
-                  "SELECT 1 AS active FROM recent_activity WHERE platform=0 AND user_id=?",
+                  "SELECT 1 AS active FROM users WHERE last_active_at IS NOT NULL AND discord_user_id=?",
                 )
                   .bind(`bench-discord-${requestId}`)
                   .first("active"),
@@ -297,11 +302,61 @@ function operationDefinitions(input: {
 
   return [
     {
+      id: "discord.help",
+      label: "Discord /help for an active requester",
+      async prepare(_seed, sample) {
+        return {
+          request: await command({
+            id: `${OPERATION_PREFIX}help-${sample}`,
+            name: "help",
+            userId: "bench-discord-1",
+          }),
+          async verify(response) {
+            expect(await responseText(response)).toContain("How to get help");
+          },
+        };
+      },
+    },
+    {
+      id: "discord.transfer.preview",
+      label: "Staff /transfer search by EFT name and preview",
+      async prepare(seed, sample) {
+        await seedOperationBookings({ seed, suffix: "old", bookingCount: 1 });
+        const data = {
+          name: "transfer",
+          type: 1,
+          options: [
+            { name: "from", type: 3, value: "Benchmark PMC 1" },
+            { name: "to", type: 6, value: "200" },
+          ],
+          resolved: {
+            users: { "200": { id: "200", username: "New" } },
+            members: { "200": { roles: [] } },
+          },
+        };
+        return {
+          request: await signedDiscordRequest(
+            privateKey,
+            discordContext(config, {
+              type: 2,
+              staff: true,
+              id: `${OPERATION_PREFIX}transfer-${sample}`,
+              userId: streamerId,
+              data,
+            }),
+          ),
+          async verify(response) {
+            expect(await responseText(response)).toContain("transfer:move:");
+          },
+        };
+      },
+    },
+    {
       id: "discord.request.form.prefilled",
       label: "Discord /request prefilled form",
-      async prepare(_seed, sample) {
-        const userId = `${OPERATION_PREFIX}discord-prefilled`;
-        await seedOperationMapping({ suffix: "prefilled", discordUserId: userId });
+      async prepare(seed, sample) {
+        const userId = `${OPERATION_PREFIX}discord-prefilled-1`;
+        await seedOperationBookings({ seed, suffix: "prefilled", bookingCount: 1 });
         return {
           request: await command({
             id: `${OPERATION_PREFIX}discord-form-${sample}`,
@@ -337,7 +392,7 @@ function operationDefinitions(input: {
             expect(response.status).toBe(200);
             expect(await responseText(response)).toContain("is open");
             const row = await env.DB.prepare(
-              `SELECT state,taken_by_discord_user_id FROM help_requests WHERE twitch_login = 'op_discord_created'`,
+              `SELECT state,taken_by_discord_user_id FROM help_requests WHERE discord_user_id='${userId}'`,
             ).first<{ state: number; taken_by_discord_user_id: string | null }>();
             expect(row).toEqual({ state: 1, taken_by_discord_user_id: null });
           },
@@ -345,8 +400,8 @@ function operationDefinitions(input: {
       },
     },
     {
-      id: "discord.request.submit.already-active",
-      label: "Discord request submission (already active)",
+      id: "discord.request.submit.repeat",
+      label: "Discord request submission (repeat)",
       async prepare(seed, sample) {
         await seedOperationBookings({
           seed,
@@ -364,7 +419,7 @@ function operationDefinitions(input: {
           ),
           async verify(response) {
             expect(response.status).toBe(200);
-            expect(await responseText(response)).toContain("No new request was created");
+            expect(await responseText(response)).toContain("is open");
           },
         };
       },
@@ -389,7 +444,7 @@ function operationDefinitions(input: {
           ),
           async verify(response) {
             expect(response.status).toBe(200);
-            expect(await responseText(response)).toContain("is open");
+            expect(await responseText(response)).toContain("Already received");
           },
         };
       },
@@ -400,8 +455,10 @@ function operationDefinitions(input: {
       label: "Discord /activity with ten visible requests",
       async prepare(_seed, sample) {
         await env.DB.prepare(
-          "UPDATE help_requests SET board_visible=1,updated_at=updated_at WHERE id<=10",
-        ).run();
+          "UPDATE users SET last_active_at=? WHERE discord_user_id IN (SELECT discord_user_id FROM help_requests WHERE id<=10)",
+        )
+          .bind(Date.now())
+          .run();
         return {
           request: await command({
             id: `${OPERATION_PREFIX}activity-${sample}`,
@@ -467,6 +524,11 @@ function operationDefinitions(input: {
           bookingCount: 3,
         });
         await env.DB.prepare(
+          "UPDATE users SET last_active_at=? WHERE discord_user_id LIKE 'bench-op-discord-take-%'",
+        )
+          .bind(Date.now())
+          .run();
+        await env.DB.prepare(
           "UPDATE activity_board_messages SET message_id='activity',version=1,rendered=1 WHERE game_mode=2",
         ).run();
         return {
@@ -494,25 +556,22 @@ function operationDefinitions(input: {
       },
     },
     {
-      id: "discord.cancel",
-      label: "Discord /cancel confirmation for a verified owner",
+      id: "discord.queue.cancel",
+      label: "Discord /queue cancellation confirmation",
       async prepare(seed, sample) {
-        const userId = `bench-discord-${seed.scale - 3}`;
+        const id = await seedOperationBookings({ seed, suffix: "withdraw", bookingCount: 1 });
         return {
-          request: await command({
-            id: `${OPERATION_PREFIX}cancel-${sample}`,
-            name: "cancel",
-            userId,
-          }),
+          request: await signedDiscordRequest(
+            privateKey,
+            discordContext(config, {
+              id: `${OPERATION_PREFIX}cancel-${sample}`,
+              type: 3,
+              userId: `${OPERATION_PREFIX}discord-withdraw-1`,
+              data: { custom_id: `queue:cancel:${id}:0` },
+            }),
+          ),
           async verify(response) {
-            expect(await responseText(response)).toContain("withdraw:confirm:");
-            expect(
-              await env.DB.prepare(
-                "SELECT 1 AS active FROM recent_activity WHERE platform=0 AND user_id=?",
-              )
-                .bind(userId)
-                .first("active"),
-            ).toBe(1);
+            expect(await responseText(response)).toContain("Request canceled.");
           },
         };
       },
@@ -532,7 +591,7 @@ function operationDefinitions(input: {
             expect(response.status).toBe(204);
             expect(
               await env.DB.prepare(
-                "SELECT board_visible visible FROM help_requests WHERE id=1",
+                "SELECT available_count visible FROM activity_board_messages WHERE game_mode=2",
               ).first("visible"),
             ).toBe(1);
           },
@@ -556,6 +615,7 @@ function operationDefinitions(input: {
       label: "Discord /link-twitch self-link",
       async prepare(_seed, sample) {
         const userId = `${OPERATION_PREFIX}discord-link-self`;
+        await env.DB.prepare("INSERT INTO users(discord_user_id) VALUES(?)").bind(userId).run();
         return {
           request: await command({
             id: `${OPERATION_PREFIX}discord-link-${sample}`,
@@ -578,21 +638,27 @@ function operationDefinitions(input: {
       label: "Twitch !queue (exact completed delivery replay)",
       async prepare(_seed, sample) {
         const deliveryId = `${OPERATION_PREFIX}twitch-replay-${sample}`;
-        await env.DB.prepare(
-          `INSERT INTO event_receipts
-             (platform, delivery_id, event_type, received_at, twitch_reply_text,
-              twitch_reply_to_message_id, reply_status, reply_attempts)
-           VALUES (1, ?, 'command:queue', ?, 'Stored reply', NULL, 1, 1)`,
-        )
-          .bind(deliveryId, Date.now())
-          .run();
+        const request = await twitch({
+          text: "!queue",
+          deliveryId,
+          twitchUserId: `${OPERATION_PREFIX}twitch-replay`,
+          twitchLogin: "op_twitch_replay",
+        });
         return {
-          request: await twitch({
-            text: "!queue",
-            deliveryId,
-            twitchUserId: `${OPERATION_PREFIX}twitch-replay`,
-            twitchLogin: "op_twitch_replay",
-          }),
+          async execute(worker, environment) {
+            // Produce a real completed receipt outside the measured replay.
+            const first = await runWorkerRequest(
+              worker,
+              { ...environment, DB: env.DB },
+              request.clone(),
+            );
+            expect(first.response.status).toBe(204);
+            expect(twitchCalls.filter((call) => call.url.includes("/chat/messages"))).toHaveLength(
+              1,
+            );
+            twitchCalls.length = 0;
+            return runWorkerRequest(worker, environment, request);
+          },
           verify(response) {
             expect(response.status).toBe(204);
             expect(twitchCalls).toHaveLength(0);
@@ -619,7 +685,7 @@ function operationDefinitions(input: {
             await expect(
               env.DB.prepare(
                 `SELECT count(*) AS count FROM help_requests
-                 WHERE twitch_user_id = ? AND state IN (0, 1)`,
+WHERE discord_user_id=(SELECT discord_user_id FROM users WHERE twitch_user_id=?) AND state=1`,
               )
                 .bind(`${OPERATION_PREFIX}twitch-overlap`)
                 .first(),
@@ -695,72 +761,10 @@ function operationDefinitions(input: {
             expect(response.status).toBe(200);
             const body = await responseText(response);
             expect(body).toContain("All-time sherpa statistics");
+            expect(body).toContain(`Submitted: ${seed.scale}`);
             expect(body).toContain(streamerId);
             expect(body).toContain("bench-leader");
             expect(body).toContain("more leaders");
-          },
-        };
-      },
-    },
-    ...(["first", "middle", "last"] as const).map<OperationDefinition>((position) => ({
-      id: `discord.users.${position}`,
-      label: `Discord /users ${position} keyset page`,
-      async prepare(seed, sample) {
-        await prepareUserDirectorySeed();
-        const cursor =
-          position === "middle"
-            ? `bench_${String(Math.max(1, Math.floor(seed.scale / 2) - 5)).padStart(6, "0")}`
-            : position === "last"
-              ? `bench_${String(Math.max(1, seed.scale - 10)).padStart(6, "0")}`
-              : undefined;
-        return {
-          request:
-            position === "first"
-              ? await command({
-                  id: `${OPERATION_PREFIX}users-first-${sample}`,
-                  name: "users",
-                  userId: streamerId,
-                  staff: true,
-                })
-              : await component({
-                  id: `${OPERATION_PREFIX}users-${position}-${sample}`,
-                  customId: `users:v1:next:${cursor as string}`,
-                }),
-          async verify(response) {
-            expect(response.status).toBe(200);
-            const body = await responseText(response);
-            expect(body).toContain("Sherpa users");
-            expect(body).toContain("allowed_mentions");
-          },
-        };
-      },
-    })),
-    {
-      id: "discord.users.complete-eft",
-      label: "Discord /users add EFT name",
-      async prepare(_seed, sample) {
-        await prepareUserDirectorySeed();
-        return {
-          request: await signedDiscordRequest(
-            privateKey,
-            discordContext(config, {
-              id: `${OPERATION_PREFIX}users-complete-${sample}`,
-              type: 5,
-              userId: streamerId,
-              staff: true,
-              data: {
-                custom_id: "users:v1:add_eft:bench_000001:bench_000001:bench-twitch-1:0",
-                components: [
-                  {
-                    type: 18,
-                    component: { type: 4, custom_id: "users:eft-name", value: "Completed PMC" },
-                  },
-                ],
-              },
-            }),
-          ),
-          async verify(response) {
-            expect(await responseText(response)).toContain("Completed PMC");
           },
         };
       },
@@ -787,7 +791,7 @@ function operationDefinitions(input: {
 
 async function seedCounts(seed: SeedState) {
   const result = await env.DB.batch<Record<string, number>>([
-    env.DB.prepare("SELECT count(*) AS count FROM user_mappings"),
+    env.DB.prepare("SELECT count(*) AS count FROM users"),
     env.DB.prepare("SELECT count(*) AS count FROM help_requests WHERE state IN (0, 1)"),
     env.DB.prepare("SELECT count(*) AS count FROM event_receipts"),
   ]);

@@ -1,5 +1,11 @@
 # MVP Deployment Specification
 
+## Discord accounts (issue #71)
+
+Before applying 0021, deploy the selected revision with interaction and cron work paused. Verify the commit, version, maintenance state and full traffic share. Allow in-flight work to drain and save a D1 recovery bookmark. Apply all pending migrations, then resume the selected revision and recheck readiness. Do not resume on migration failure. Later deployments can omit the pause. Preserve all earned sherpa credit, including credit for requests that 0021 deletes. The prior Worker requires its prior database. Follow the [upgrade procedure](../../../docs/INSTALLER_SETUP.md).
+
+This overrides earlier deployment order, identity and command-specific benchmark requirements. Keep limits for retained operations. Benchmark private queue cancellation, help and transfer preview in place of retired controls.
+
 ## Individual requests (issue #67)
 
 Save the D1 recovery bookmark and selected commit. Apply only migrations through 0019 before Worker activation. Verify that the selected commit serves all traffic on one Worker version. Then apply 0020. Stop on any failure. Support a fresh install, a skipped release and a retry. Preserve receipt maintenance and activity leases. Benchmark retained operations against their existing limits.
@@ -61,14 +67,14 @@ Because the private environment contains no real user data, the operator SHALL r
 - **THEN** the operator revises the first baseline directly and recreates only the explicitly identified disposable private database
 
 ### Requirement: Pilot command registration
-The private guild SHALL register the viewer commands `/request`, `/queue` and `/cancel`, the Discord-only association command `/link-twitch`, and the Discord-only staff controls `/board`, `/activity`, `/stats`, and `/users`. It SHALL NOT register `/position` or `/spike` as normal user commands.
+The private guild SHALL register the viewer commands `/request`, `/queue`, `/help` and `/link-twitch` and the staff controls `/activity`, `/requests`, `/stats` and `/transfer`.
 
 #### Scenario: Guild commands are listed
 - **WHEN** command registration completes
-- **THEN** the guild contains the two shared commands, the association command, all three staff controls, and neither position nor spike
+- **THEN** the guild contains exactly the four viewer commands and four staff commands
 
 ### Requirement: Worker can deliver Discord messages
-The Worker SHALL receive `DISCORD_BOT_TOKEN` as a local, Cloudflare, or GitHub environment secret and SHALL use it only to update configured staff messages and post raid calls to the configured request channel.
+The Worker SHALL receive `DISCORD_BOT_TOKEN` as a local, Cloudflare, or GitHub environment secret. Use it for guild activity discovery, staff board updates and request channel notifications.
 
 #### Scenario: GitHub deploys a configured environment
 - **WHEN** the deployment workflow runs after environment approval
@@ -199,21 +205,6 @@ Migration `0004` SHALL create and backfill the singleton statistics summary and 
 - **WHEN** a defect is found after migration `0004` was applied
 - **THEN** deployment preserves authoritative history and uses a forward repair migration
 
-### Requirement: Staff user-directory performance evidence gates release
-Before release, the fully local D1 benchmark SHALL measure the first, middle, and last `/users` keyset pages and one missing-Discord completion at every existing tenfold scale from 100 through 100,000 user mappings. The deterministic seed SHALL mix observed and unobserved Twitch IDs, linked and unlinked Discord users, and present and missing Escape from Tarkov names. The generated report SHALL include latency, D1 rows read, D1 rows written, and statement counts. Page statements and row reads SHALL remain constant across scales and page reads SHALL write zero rows. Completion statements and writes SHALL remain bounded and constant across scales. The benchmark SHALL NOT contact remote D1 or platform APIs.
-
-#### Scenario: User-directory benchmark is generated
-- **WHEN** performance evidence is prepared for release
-- **THEN** every scale measures first, middle, and last keyset navigation and one missing-Discord completion using only seeded local D1 and deterministic Discord interactions
-
-#### Scenario: User pagination scans preceding pages
-- **WHEN** a later-page query has row reads or latency that grow with the number of preceding users
-- **THEN** release remains blocked until keyset ordering or index use is corrected and the report is regenerated
-
-#### Scenario: Missing-detail completion cost grows with directory size
-- **WHEN** the completion path's statements, writes, row reads, or latency grow with the number of unrelated mappings
-- **THEN** release remains blocked until identity lookup, uniqueness enforcement, or mutation logic is corrected and the report is regenerated
-
 ### Requirement: Foreground maintenance work is bounded
 Receipt claims SHALL store duplicate protection without deleting expired rows. The scheduled Worker SHALL check the cleanup lease each minute. Commands SHALL NOT perform receipt maintenance. Maintenance SHALL use a persistent 15-minute D1 lease and the winner SHALL delete no more than the oldest 100 receipts older than 24 hours. User-facing request, queue, and board operations SHALL NOT scan or materialize unrelated state-`0` requests.
 
@@ -232,21 +223,6 @@ Receipt claims SHALL store duplicate protection without deleting expired rows. T
 #### Scenario: User-facing operation runs
 - **WHEN** a viewer or staff member submits a request, checks the queue, or refreshes the board
 - **THEN** the operation performs no unrelated legacy assignment work
-
-### Requirement: Identity observation avoids unchanged writes
-The D1 repository SHALL preserve identity conflict resolution and field precedence while avoiding a user-mapping update when all effective stored values are unchanged. Twitch-only observation SHALL complete without reading the stored mapping back to the Worker.
-
-#### Scenario: Known Twitch identity is observed again
-- **WHEN** the same normalized Twitch login and Twitch platform ID are observed with no other field change
-- **THEN** D1 performs no user-mapping row update and returns no mapping payload
-
-#### Scenario: Twitch platform ID changes
-- **WHEN** an observed Twitch platform ID is currently assigned to another normalized login
-- **THEN** the repository clears the conflicting assignment and stores the ID on the current login
-
-#### Scenario: Discord supplies improved identity details
-- **WHEN** request or link processing supplies a changed Discord identity, display name, or permitted in-game name
-- **THEN** the generic mapping workflow persists the effective changed values and returns the resulting mapping
 
 ### Requirement: Open board reads exclude membership history
 The D1 board snapshot SHALL join only current memberships for planned and active raids. Historical single-raid reads SHALL retain the membership states required to return participants for completed raid results.
@@ -316,15 +292,21 @@ Before release, the fully local Miniflare/workerd D1 benchmark SHALL retain ever
 - **WHEN** the performance report hydrates an open board raid with substantial removed-member history
 - **THEN** removed rows do not increase the membership rows returned to the Worker
 
+#### Scenario: An operation uses fewer D1 calls
+- **WHEN** batching or query removal reduces binding calls without increasing other measured costs
+- **THEN** the benchmark passes without rewriting the baseline or maximum budgets
+- **AND** identical samples stay stable, and the same scenarios and scales remain mandatory
+- **AND** focused groups must account for all statements and rows. Compare stable query names and unchanged SQL fingerprints individually. A changed or removed SQL fingerprint alone does not fail the comparison.
+
 #### Scenario: Stored D1 baseline regresses
-- **WHEN** a statement, row-read, row-write, database-size, or focused statement-group result exceeds its reviewed baseline or absolute contract
+- **WHEN** a binding-call, statement, row-read, row-write, database-size, or focused statement-group result exceeds its reviewed baseline or absolute contract
 - **THEN** release remains blocked until the code, schema, fixture, or documented baseline is corrected
 
 ### Requirement: Runtime D1 telemetry covers foreground and background work
-Production telemetry SHALL emit one foreground usage event, one completion or failure event for each named `waitUntil()` task, and one correlated final aggregate after all tracked tasks settle. Every event SHALL report D1 binding calls, statements, rows read, rows written, D1 duration, wall time, and outcome from an independent metric scope. A D1 batch SHALL count as one binding call while retaining its per-statement result totals. Telemetry SHALL identify repository queries with stable explicit query IDs and SHALL NOT contain command text, user identity, secrets, or request data. Cloudflare D1 Analytics SHALL remain the authoritative billed total.
+Production telemetry SHALL emit one foreground usage event, one completion or failure event for each named `waitUntil()` task, and one correlated final aggregate after all tracked tasks settle. Every event SHALL report D1 binding calls, statements, rows read, rows written, D1 duration, wall time, and outcome from an independent metric scope. Each scheduled run SHALL emit one usage event with the same counters. A D1 batch SHALL count as one binding call while retaining its per-statement result totals. Telemetry SHALL identify repository queries with stable explicit query IDs and SHALL NOT contain command text, user identity, secrets, or request data. Cloudflare D1 Analytics SHALL remain the authoritative billed total.
 
 #### Scenario: Twitch reply completes in the background
-- **WHEN** the Worker returns its EventSub response before reply-status storage and board synchronization finish
+- **WHEN** the Worker returns its EventSub response before the chat reply and activity observation finish
 - **THEN** foreground telemetry excludes that later work, each background task reports its own D1 usage, and the final correlated event includes both scopes
 
 #### Scenario: Background task fails

@@ -43,6 +43,7 @@ const configuration = {
     },
   ],
   vars: {
+    MAINTENANCE: "0",
     APP_ENV: "mvp",
     DEPLOYMENT_COMMIT: required("GITHUB_SHA"),
     OAUTH_ORIGIN: workerOrigin(),

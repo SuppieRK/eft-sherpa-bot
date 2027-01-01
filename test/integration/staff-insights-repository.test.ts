@@ -37,52 +37,16 @@ async function authoritativeStatistics() {
   };
 }
 
-async function insertUser(
-  index: number,
-  input: { twitchId?: string; discordId?: string; inGameName?: string } = {},
-): Promise<string> {
-  const login = `viewer_${String(index).padStart(3, "0")}`;
-  await env.DB.prepare(
-    `INSERT INTO user_mappings
-     (twitch_login, twitch_user_id, discord_user_id, discord_display_name,
-      in_game_name, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
-  )
-    .bind(
-      login,
-      input.twitchId ?? null,
-      input.discordId ?? null,
-      input.discordId === undefined ? null : `Discord ${index}`,
-      input.inGameName ?? null,
-      now.getTime(),
-      now.getTime(),
-    )
-    .run();
-  return login;
-}
-
-async function insertRequest(index: number, state: 0 | 1 | 2 | 3): Promise<number> {
-  const login = await insertUser(index, { twitchId: `twitch-${index}` });
+async function insertRequest(index: number, state: number) {
+  const owner = String(index);
+  await env.DB.prepare("INSERT INTO users(discord_user_id) VALUES(?)").bind(owner).run();
   const row = await env.DB.prepare(
-    `INSERT INTO help_requests
-     (source_platform, source_delivery_id, twitch_user_id, twitch_login, in_game_name,
-      game_mode, map_id, objective, state, created_at, updated_at)
-     VALUES (1, ?, ?, ?, ?, 2, 'customs', ?, ?, ?, ?) RETURNING id`,
+    "INSERT INTO help_requests(discord_user_id,source_delivery_id,in_game_name,game_mode,map_id,objective,state,created_at,updated_at) VALUES(?1,?1,'PMC',2,'woods','task',?2,?3,?3) RETURNING id",
   )
-    .bind(
-      `delivery-${index}`,
-      `twitch-${index}`,
-      login,
-      `PMC ${index}`,
-      `Goal ${index}`,
-      state,
-      now.getTime(),
-      now.getTime(),
-    )
-    .first<{ id: number }>();
-  return Number(row?.id);
+    .bind(owner, state, now.getTime())
+    .first<number>("id");
+  return Number(row);
 }
-
 async function help(index: number, leader: string) {
   const id = await insertRequest(index, 1);
   await env.DB.prepare("UPDATE help_requests SET taken_by_discord_user_id=?,state=2 WHERE id=?")
@@ -153,104 +117,5 @@ describe("staff statistics repository", () => {
     await env.DB.prepare(`UPDATE help_requests SET state = 3 WHERE id = ?`).bind(first).run();
     await env.DB.prepare(`DELETE FROM help_requests WHERE id = ?`).bind(second).run();
     await expect(repository.getStaffStatistics()).resolves.toEqual(await authoritativeStatistics());
-  });
-});
-
-describe("staff user directory repository", () => {
-  it("returns correct empty, one-page, and exact-page boundaries", async () => {
-    const repository = new D1MvpRepository(env.DB);
-    await expect(repository.getUserDirectoryPage({ direction: "first" })).resolves.toEqual({
-      entries: [],
-      hasPrevious: false,
-      hasNext: false,
-    });
-    await insertUser(1);
-    await insertUser(2);
-    await expect(repository.getUserDirectoryPage({ direction: "first" })).resolves.toMatchObject({
-      hasPrevious: false,
-      hasNext: false,
-    });
-    await expect(
-      repository.getUserDirectoryPage({ direction: "at", cursor: "viewer_001" }),
-    ).resolves.toMatchObject({ hasPrevious: false });
-    await expect(
-      repository.getUserDirectoryPage({ direction: "at", cursor: "viewer_002" }),
-    ).resolves.toMatchObject({ hasPrevious: true });
-  });
-
-  it("uses stable forward and reverse keyset pages without writes", async () => {
-    for (let index = 1; index <= 25; index += 1) {
-      await insertUser(index, {
-        ...(index % 2 === 0 ? { twitchId: `twitch-${index}` } : {}),
-        ...(index % 3 === 0 ? { discordId: `discord-${index}` } : {}),
-        ...(index % 5 === 0 ? { inGameName: `PMC ${index}` } : {}),
-      });
-    }
-    const metrics = new D1Metrics();
-    const repository = new D1MvpRepository(instrumentD1Database(env.DB, metrics));
-    const first = await repository.getUserDirectoryPage({ direction: "first" });
-    const middle = await repository.getUserDirectoryPage({
-      direction: "next",
-      cursor: first.entries.at(-1)?.twitchLogin as string,
-    });
-    const last = await repository.getUserDirectoryPage({
-      direction: "next",
-      cursor: middle.entries.at(-1)?.twitchLogin as string,
-    });
-    const middleAgain = await repository.getUserDirectoryPage({
-      direction: "previous",
-      cursor: last.entries[0]?.twitchLogin as string,
-    });
-
-    expect(first.entries.map((entry) => entry.twitchLogin)).toEqual(
-      Array.from({ length: 10 }, (_, index) => `viewer_${String(index + 1).padStart(3, "0")}`),
-    );
-    expect(middleAgain.entries).toEqual(middle.entries);
-    expect(last).toMatchObject({ hasPrevious: true, hasNext: false });
-    expect(metrics.snapshot()).toMatchObject({ statements: 4, rowsWritten: 0 });
-  });
-
-  it("preserves existing Discord associations during missing-name completion", async () => {
-    await insertUser(1, { discordId: "discord-used" });
-    const repo = new D1MvpRepository(env.DB);
-    const input = {
-      twitchLogin: "viewer_001",
-      expectedTwitchId: null,
-      correct: false,
-      inGameName: "New PMC",
-      changedAt: now,
-    };
-    expect(await repo.completeMissingInGameNameAndGet(input)).toMatchObject({
-      outcome: "updated",
-      entry: { discordUserId: "discord-used", inGameName: "New PMC" },
-    });
-    expect(
-      await repo.completeMissingInGameNameAndGet({ ...input, inGameName: "Replacement" }),
-    ).toMatchObject({
-      outcome: "stale",
-      entry: { discordUserId: "discord-used", inGameName: "New PMC" },
-    });
-  });
-
-  it("allows only one concurrent missing-field completion to win", async () => {
-    await insertUser(1);
-    const repository = new D1MvpRepository(env.DB);
-    const outcomes = await Promise.all([
-      repository.completeMissingInGameNameAndGet({
-        expectedTwitchId: null,
-        correct: false,
-        twitchLogin: "viewer_001",
-        inGameName: "First PMC",
-        changedAt: now,
-      }),
-      repository.completeMissingInGameNameAndGet({
-        expectedTwitchId: null,
-        correct: false,
-        twitchLogin: "viewer_001",
-        inGameName: "Second PMC",
-        changedAt: now,
-      }),
-    ]);
-    expect(outcomes.map((result) => result.outcome).sort()).toEqual(["stale", "updated"]);
   });
 });

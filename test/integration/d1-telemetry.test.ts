@@ -1,6 +1,9 @@
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, expect, it, vi } from "vitest";
+import { assertD1Baseline, createD1CostBaseline } from "../../benchmark/baseline";
+import { aggregateMeasurements } from "../../benchmark/statistics";
+import { D1Metrics, instrumentD1Database } from "../../src/infrastructure/cloudflare/d1-metrics";
 import type { CloudflareEnvironment } from "../../src/infrastructure/cloudflare/environment";
 import {
   observeWorkerRequest,
@@ -156,4 +159,46 @@ it("emits final usage after a foreground exception", async () => {
   expect(JSON.stringify([...parsedLogs(info), ...parsedLogs(error)])).not.toContain(
     "private failure details",
   );
+});
+
+it("accepts one D1 batch or one remaining query against a two-call benchmark", async () => {
+  async function measure(path: "separate" | "batch" | "removed") {
+    const metrics = new D1Metrics(true);
+    const db = instrumentD1Database(env.DB, metrics);
+    const a = db.prepare("SELECT 1");
+    const b = db.prepare("SELECT 2");
+    if (path === "batch") await db.batch([a, b]);
+    else {
+      await a.all();
+      if (path === "separate") await b.all();
+    }
+    const aggregate = aggregateMeasurements([
+      { ...metrics.snapshot(), d1DurationMs: 0, wallMs: 0 },
+    ]);
+    const statementGroups = Object.fromEntries(
+      metrics.statementDetails().map((row) => [row.queryId, row]),
+    );
+    return {
+      results: [{ id: "discord.requests.page" as const, scale: 100, aggregate, statementGroups }],
+    };
+  }
+  const previous = await measure("separate");
+  const baseline = createD1CostBaseline(previous);
+  const batch = await measure("batch");
+  const removed = await measure("removed");
+  expect(baseline.operations["100:discord.requests.page"]).toMatchObject({
+    bindingCalls: 2,
+    statements: 2,
+  });
+  expect(createD1CostBaseline(batch).operations["100:discord.requests.page"]).toMatchObject({
+    bindingCalls: 1,
+    statements: 2,
+  });
+  expect(createD1CostBaseline(removed).operations["100:discord.requests.page"]).toMatchObject({
+    bindingCalls: 1,
+    statements: 1,
+  });
+  expect(() => assertD1Baseline(batch, baseline)).not.toThrow();
+  expect(() => assertD1Baseline(removed, baseline)).not.toThrow();
+  expect(() => assertD1Baseline(previous, createD1CostBaseline(batch))).toThrow(/bindingCalls/);
 });

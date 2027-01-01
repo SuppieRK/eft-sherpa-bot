@@ -1,6 +1,7 @@
 import type { CommunityEnvironment } from "../../config/community";
 
 export interface CloudflareEnvironment extends CommunityEnvironment {
+  MAINTENANCE?: string;
   APP_ENV: "local" | "mvp";
   DB: D1Database;
   WORKER_VERSION?: { id: string };

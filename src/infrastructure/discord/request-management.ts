@@ -8,8 +8,8 @@ import {
   modeTitle,
   openRequests,
   requestDetails,
-  requestRows,
   requestHeader,
+  requestRows,
   safeText,
 } from "./activity-board";
 import type {
@@ -39,7 +39,7 @@ function reply(
 }
 function describe(row: ActivityRow) {
   const status = row.leader ? ` · With <@${row.leader}>` : "";
-  return `${requestHeader(row)}\n**${resolveTarkovMap(row.map_id)?.name ?? "Unknown map"}**${status} · ${safeText(row.objective, 150)}`;
+  return `${requestHeader(row)}\n**${resolveTarkovMap(row.map_id)?.name ?? "Unknown map"}** · EFT **${safeText(row.in_game_name, 128)}**${status} · ${safeText(row.objective, 150)}`;
 }
 
 type Cursor = { direction: "at" | "prev" | "next" | "first"; time: number; id: number };
@@ -56,7 +56,7 @@ async function readPage(db: D1Database, mode: number, cursor: Cursor) {
   const keys =
     ranges
       .map((range) => {
-        const where = `game_mode=?1 AND state IN (0,1) AND ${range}`;
+        const where = `game_mode=?1 AND state=1 AND ${range}`;
         return `SELECT * FROM (${requestRows(where)}${order})`;
       })
       .join(" UNION ALL ") + order;
@@ -70,7 +70,13 @@ async function readPage(db: D1Database, mode: number, cursor: Cursor) {
   ]);
   const totals = counts?.results[0];
   if (!totals || !page) throw new Error("Missing request totals");
-  const rows = page.results.slice(0, 10);
+  const rows: ActivityRow[] = [];
+  let remaining = 3700;
+  for (const item of page.results) {
+    remaining -= describe(item).length;
+    if (remaining < 0 || rows.length === 10) break;
+    rows.push(item);
+  }
   const more = page.results.length > rows.length;
   if (reverse) rows.reverse();
   return { totals, rows, previous: reverse ? more : Boolean(id), next: reverse || more };
@@ -165,7 +171,7 @@ export async function reviewRequests(
     const row = await db
       .prepare(
         requestDetails(
-          requestRows("id=? AND game_mode=? AND coalesce(action_revision,0)=? AND state IN (0,1)"),
+          requestRows("id=? AND game_mode=? AND coalesce(action_revision,0)=? AND state=1"),
         ),
       )
       .bind(requestId, mode, revision)

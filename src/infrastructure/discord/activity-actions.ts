@@ -1,18 +1,17 @@
 import { resolveTarkovMap } from "../../domain/maps/catalog";
 import { appendRaidBringSuffix } from "../../domain/raid-call";
-import { isRetiredLogin, twitchName } from "../../domain/user-identity";
 import type { DiscordInteractionDependencies } from "../../index";
 import { recordActivity } from "../cloudflare/activity";
-import { bookingContact, openBookings } from "../cloudflare/viewer-sql";
-import { sendTwitchChatMessage } from "../twitch/twitch-api";
+import { currentTwitchContacts, sendTwitchChatMessage } from "../twitch/twitch-api";
 import { button, modeTitle, publishActivity, safeText } from "./activity-board";
-import type {
-  DiscordApplicationCommandInteraction,
-  DiscordMessageComponentInteraction,
-} from "./interactions";
+import type { DiscordMessageComponentInteraction } from "./interactions";
 import { createDiscordMessage, updateDiscordInteractionResponse } from "./messages";
 
-function privateReply(content: string, buttons: ReturnType<typeof button>[] = [], update = false) {
+export function privateReply(
+  content: string,
+  buttons: ReturnType<typeof button>[] = [],
+  update = false,
+) {
   return Response.json({
     type: update ? 7 : 4,
     data: {
@@ -26,12 +25,11 @@ function privateReply(content: string, buttons: ReturnType<typeof button>[] = []
 
 interface AssignmentDetails {
   map_id: string;
-  twitch_login: string;
-  twitch_contact: number;
+  twitch_contact: string | null;
+  leader_twitch: string | null;
   objective: string;
   leader: string | null;
-  leader_login: string | null;
-  contact: string | null;
+  contact: string;
   game_mode: number;
   message_id: string;
   notes: string | null;
@@ -70,11 +68,7 @@ function showPanel({ interaction, row, title, streamer, control }: Panel, back: 
     .join("\n");
   return privateReply(
     details,
-    manageButtons(
-      control,
-      `${control("ping")}:send:${interaction.interactionId}`,
-      !row.contact && !streamer,
-    ),
+    manageButtons(control, `${control("ping")}:send:${interaction.interactionId}`, false),
     back,
   );
 }
@@ -99,10 +93,18 @@ async function pingRequester(
   const { environment, communityConfig, changedAt, context } = dependencies;
   // Consume this panel before delivery. Reopening Manage gives an intentional repeat a new ID.
   const consumed = await environment.DB.prepare(`INSERT OR IGNORE INTO event_receipts
-      (platform,delivery_id,event_type,received_at,discord_mutation_status)
-      SELECT 0,?,'activity:ping',?,1 FROM help_requests r WHERE r.id=? AND r.state=1 AND r.action_revision=?
-        AND r.taken_by_discord_user_id=? AND ${bookingContact("r")} IS ?`)
-    .bind(`ping:${panel}`, changedAt.getTime(), requestId, revision, row.leader, row.contact)
+      (platform,delivery_id,event_type,received_at)
+      SELECT 0,?,'activity:ping',? FROM help_requests r WHERE r.id=? AND r.state=1 AND r.action_revision=?
+        AND r.taken_by_discord_user_id=? AND r.discord_user_id=? AND (SELECT twitch_user_id FROM users WHERE discord_user_id=r.discord_user_id) IS ?`)
+    .bind(
+      `ping:${panel}`,
+      changedAt.getTime(),
+      requestId,
+      revision,
+      row.leader,
+      row.contact,
+      row.twitch_contact,
+    )
     .run();
   if (!consumed.meta.changes)
     return privateReply("This Ping was already sent or the request changed.");
@@ -114,16 +116,24 @@ async function pingRequester(
       map,
     );
     const call = `Your sherpa ${leader} is ready for ${destination}`;
-    const contact = row.contact ? `<@${row.contact}>` : safeText(row.twitch_login, 55);
+    const contact = `<@${row.contact}>`;
     const discord = createDiscordMessage(background, communityConfig.discord.requestChannelId, {
       content: `${contact} · ${call}`,
-      allowed_mentions: { parse: [], users: row.contact ? [row.contact] : [] },
+      allowed_mentions: { parse: [], users: [row.contact] },
     });
     const twitch =
       streamer && row.twitch_contact
-        ? sendTwitchChatMessage(background, communityConfig.twitch, {
-            broadcasterId: communityConfig.twitch.broadcasterUserId,
-            message: `@${row.twitch_login} ${row.leader_login ?? "Your sherpa"} is ready for ${destination} Check Discord.`,
+        ? currentTwitchContacts(
+            background,
+            communityConfig.twitch.clientId,
+            row.twitch_contact,
+            row.leader_twitch,
+          ).then((login) => {
+            if (!login) throw new Error("Twitch contact unavailable");
+            return sendTwitchChatMessage(background, communityConfig.twitch, {
+              broadcasterId: communityConfig.twitch.broadcasterUserId,
+              message: `@${login.viewer} ${login.leader} is ready for ${destination} Check Discord.`,
+            });
           })
         : undefined;
     const outcomes = await Promise.allSettled(twitch ? [discord, twitch] : [discord]);
@@ -182,10 +192,6 @@ async function tryTake(
   return undefined;
 }
 
-function requiresRetiredContact(row: AssignmentDetails, verb: string | undefined) {
-  return !row.contact && isRetiredLogin(row.twitch_login) && (verb === "take" || verb === "ping");
-}
-
 export async function activityAction(
   interaction: DiscordMessageComponentInteraction,
   dependencies: DiscordInteractionDependencies,
@@ -211,28 +217,18 @@ export async function activityAction(
     if (response) return response;
   }
   const row =
-    await environment.DB.prepare(`SELECT r.game_mode,r.map_id,coalesce(u.twitch_login,r.twitch_login) twitch_login,r.objective,r.notes,
-    coalesce(iif(r.source_platform=1,u.in_game_name,NULL),r.in_game_name) in_game_name,
-    (r.source_platform=1 OR u.twitch_link_verified_at IS NOT NULL) AND coalesce(u.twitch_login,r.twitch_login) NOT GLOB 'retired-*' twitch_contact,
-    r.taken_by_discord_user_id leader,b.message_id,
-    (SELECT twitch_login FROM user_mappings WHERE discord_user_id=r.taken_by_discord_user_id AND twitch_link_verified_at IS NOT NULL AND twitch_login NOT GLOB 'retired-*') leader_login,
-    ${bookingContact("r")} contact
-    FROM help_requests r JOIN activity_board_messages b USING(game_mode)
-    LEFT JOIN user_mappings u ON (r.source_platform=1 AND u.twitch_user_id=r.twitch_user_id)
-       OR (r.source_platform=0 AND u.discord_user_id=r.discord_user_id AND u.twitch_link_verified_at IS NOT NULL)
-    WHERE r.id=? AND coalesce(r.action_revision,0)=? AND r.state IN (0,1)`)
+    await environment.DB.prepare(`SELECT r.game_mode,r.map_id,r.objective,r.notes,r.in_game_name,u.twitch_user_id twitch_contact,
+(SELECT twitch_user_id FROM users WHERE discord_user_id=r.taken_by_discord_user_id) leader_twitch,r.taken_by_discord_user_id leader,b.message_id,r.discord_user_id contact
+FROM help_requests r JOIN activity_board_messages b USING(game_mode) JOIN users u USING(discord_user_id)
+WHERE r.id=? AND r.action_revision=? AND r.state=1`)
       .bind(requestId, revision)
       .first<AssignmentDetails>();
   if (!row || ((verb === "take" || verb === "manage") && interaction.messageId !== row.message_id))
     return privateReply(stale);
-  if (requiresRetiredContact(row, verb))
-    return privateReply("This Twitch account is retired. Use /requests to review the booking.");
   const override = row.leader !== null && row.leader !== actor;
-  const title = `**${safeText(twitchName(row.twitch_login), 55)}** · ${modeTitle(row.game_mode)} · ${resolveTarkovMap(row.map_id)?.name ?? "Unknown map"}`;
+  const title = `**<@${row.contact}>** · ${modeTitle(row.game_mode)} · ${resolveTarkovMap(row.map_id)?.name ?? "Unknown map"}`;
   if (override && !streamer) return privateReply(`${title} is with <@${row.leader}>.`);
   const control = (name: string) => `activity:${name}:${requestId}:${revision}`;
-  if (verb === "take" && !row.contact && !streamer)
-    return privateReply("Only the streamer can take a Twitch-only request.");
   if (!row.leader || verb === "take") return privateReply(stale);
   const details = { interaction, row, title, streamer, control, requestId, revision, override };
   if (verb === "manage" || verb === "back") return showPanel(details, verb === "back");
@@ -246,7 +242,7 @@ async function applyAssignment(
   confirmation: string | undefined,
   panel: string | undefined,
 ) {
-  const { row, streamer, override } = details;
+  const { override } = details;
   const stale = staleAssignment;
   if (verb !== "complete" && verb !== "cancel" && verb !== "release" && verb !== "ping")
     return privateReply(stale);
@@ -254,7 +250,7 @@ async function applyAssignment(
     return confirmAction(details, verb, panel);
   }
   if (verb === "ping") {
-    if (!panel || (!row.contact && !streamer)) return privateReply(stale);
+    if (!panel) return privateReply(stale);
     return pingRequester(details, dependencies, panel);
   }
   return saveAssignment(details, dependencies, verb);
@@ -295,42 +291,6 @@ export function observeViewerCommand(
   });
 }
 
-interface Withdrawal {
-  id: number;
-  game_mode: number;
-  map_id: string;
-  objective: string;
-  revision: number;
-}
-function withdrawalTitle(row: Withdrawal) {
-  return `${modeTitle(row.game_mode)} · ${resolveTarkovMap(row.map_id)?.name ?? "Unknown map"}`;
-}
-function withdrawalPage(results: Withdrawal[], start: number, update: boolean) {
-  const buttons = results
-    .slice(start, start + 10)
-    .map((row) => button(withdrawalTitle(row), `withdraw:select:${row.id}:${row.revision}`));
-  const components = [];
-  for (let i = 0; i < buttons.length; i += 3)
-    components.push({ type: 1, components: buttons.slice(i, i + 3) });
-  if (results.length > 10)
-    components.push({
-      type: 1,
-      components: [
-        button("Previous", `withdraw:page:${Math.max(0, start - 10)}`, !start),
-        button("Next", `withdraw:page:${start + 10}`, start + 10 >= results.length),
-      ],
-    });
-  return Response.json({
-    type: update ? 7 : 4,
-    data: {
-      content: "Which request do you want to cancel?",
-      ...(update ? {} : { flags: 64 }),
-      allowed_mentions: { parse: [] },
-      components,
-    },
-  });
-}
-
 export function refreshAfterRequestChange({
   context,
   communityConfig,
@@ -338,51 +298,4 @@ export function refreshAfterRequestChange({
   context.waitUntilTask("discord.activity_update", (background) =>
     publishActivity(background, communityConfig),
   );
-}
-export async function withdrawRequest(
-  interaction: DiscordApplicationCommandInteraction | DiscordMessageComponentInteraction,
-  dependencies: DiscordInteractionDependencies,
-) {
-  const { communityConfig, environment, changedAt, repository } = dependencies;
-  if (interaction.channelId !== communityConfig.discord.requestChannelId)
-    return privateReply("Use /cancel in the request channel.");
-  const actor = interaction.discordUserId;
-  const update = interaction.type === "message_component";
-  const [, verb, id, version] = update ? interaction.customId.split(":") : [];
-  const { results } =
-    await environment.DB.prepare(`SELECT r.id,r.game_mode,r.map_id,r.objective,coalesce(r.action_revision,0) revision FROM
-      (${openBookings("id,game_mode,map_id,objective,action_revision", "0", "?1")}) r ORDER BY +r.id LIMIT 39`)
-      .bind(actor)
-      .all<Withdrawal>();
-  if (!results.length) return privateReply("You have no open requests.", [], update);
-  if (!update) observeViewerCommand(actor, dependencies);
-  const single = !verb && results.length === 1;
-  if ((!verb && !single) || verb === "page")
-    return withdrawalPage(results, Number(id ?? 0), update);
-  const row = single
-    ? results[0]
-    : results.find((item) => item.id === Number(id) && item.revision === Number(version));
-  const stale = "Your requests changed. Open /cancel again.";
-  if (!row) return privateReply(stale, [], true);
-  if (single || verb === "select")
-    return privateReply(
-      `Permanently cancel **${withdrawalTitle(row)}**?\n${safeText(row.objective, 300)}`,
-      [
-        button("Confirm", `withdraw:confirm:${row.id}:${row.revision}`, false, 4),
-        ...(single ? [] : [button("Back", "withdraw:page:0")]),
-      ],
-      update,
-    );
-  if (verb !== "confirm") return privateReply(stale, [], true);
-  const changed = await repository.changeAssignment({
-    action: "withdraw",
-    requestId: row.id,
-    revision: row.revision,
-    actor,
-    streamer: false,
-    now: changedAt.getTime(),
-  });
-  if (!changed) return privateReply(stale, [], true);
-  refreshAfterRequestChange(dependencies);
-  return privateReply(`Canceled ${withdrawalTitle(row)}.`, [], true);
 }

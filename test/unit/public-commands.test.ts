@@ -46,6 +46,8 @@ describe("public commands", () => {
 
   it("guides an unmatched caller to the Discord request form", () => {
     expect(renderQueueFacts({}, "discord")).toBe("Use `/request` to join.");
-    expect(renderQueueFacts({}, "twitch")).toBe("Use /request in Discord to join.");
+    expect(renderQueueFacts({}, "twitch")).toBe(
+      "Use /request in Discord to book or /link-twitch to connect.",
+    );
   });
 });
