@@ -2,6 +2,8 @@ import { applyD1Migrations } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { expect, it } from "vitest";
 
+import { D1MvpRepository } from "../../src/infrastructure/cloudflare/d1-mvp-repository";
+
 const { MIGRATION_DB: db, TEST_MIGRATIONS: migrations } = env as typeof env & {
   MIGRATION_DB: D1Database;
   TEST_MIGRATIONS: Parameters<typeof applyD1Migrations>[1];
@@ -116,10 +118,13 @@ VALUES(1,'old','a','11','A','woods','goal',3,10,10)`)
         "SELECT count(*) AS ready FROM pragma_table_info('activity_board_messages') WHERE name='activity_pending'",
       )
       .first("ready");
+  const repository = new D1MvpRepository(db);
   expect(await ready()).toBe(0);
+  expect((await repository.getDiagnostics()).requestOnly).toBe(false);
   await applyD1Migrations(db, migrations.slice(21, 22));
   await applyD1Migrations(db, migrations.slice(21, 22));
   expect(await ready()).toBe(1);
+  expect((await repository.getDiagnostics()).requestOnly).toBe(true);
   expect(
     await db
       .prepare(

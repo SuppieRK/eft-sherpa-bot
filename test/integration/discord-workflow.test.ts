@@ -1744,3 +1744,25 @@ it("keeps activity observed while Discord edits a page for the next sweep", asyn
     clock.mockRestore();
   }
 });
+
+it("disconnects Twitch without scanning expired requests", async () => {
+  await seedVerifiedViewer();
+  await env.DB.prepare("UPDATE users SET last_active_at=1,expiry_processed=1").run();
+  await env.DB.prepare(
+    "INSERT INTO help_requests(source_delivery_id,discord_user_id,in_game_name,map_id,game_mode,objective,created_at,updated_at) SELECT key,'requester','PMC','woods',2,'loot',1,1 FROM json_each(?)",
+  )
+    .bind(JSON.stringify(Array(400).fill(1)))
+    .run();
+  const metrics = new D1Metrics();
+  const execution = createExecutionContext();
+  const response = await worker.fetch(
+    await signedRequest(
+      context({ type: 3, data: { custom_id: "link:disconnect:stable-viewer:confirm" } }),
+    ),
+    { ...testEnvironment, DB: instrumentD1Database(env.DB, metrics) },
+    execution,
+  );
+  await waitOnExecutionContext(execution);
+  expect(await response.text()).toContain("Twitch disconnected");
+  expect(metrics.snapshot().rowsRead).toBeLessThanOrEqual(20);
+});

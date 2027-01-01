@@ -102,12 +102,12 @@ await assert.rejects(
     commit: "selected",
     versionId: "served",
   };
-  const ready = (response, versions = deployment) =>
+  const ready = (response, versions = deployment, maintenance = true) =>
     waitForWorker({
       workerBaseUrl: environment.WORKER_BASE_URL,
       diagnosticsToken: "token",
       attempts: 1,
-      expected: { commit: "selected", deployment: versions, maintenance: true },
+      expected: { commit: "selected", deployment: versions, maintenance },
       fetcher: (url) =>
         Response.json(
           url.pathname === "/health" ? { status: "ok", configuration: "ready" } : response,
@@ -127,6 +127,13 @@ await assert.rejects(
   await assert.rejects(ready({ ...status, versionId: undefined }, { versions: [] }), /revision/);
   await assert.rejects(ready({ ...status, maintenance: false }), /maintenance/);
   await ready(status);
+  const resumed = {
+    ...status,
+    maintenance: false,
+    database: { tableCount: 8, requestOnly: false },
+  };
+  await assert.rejects(ready(resumed, deployment, false), /schema/);
+  await ready({ ...resumed, database: { tableCount: 8, requestOnly: true } }, deployment, false);
 }
 
 {

@@ -14,7 +14,8 @@ WHEN (NEW.last_active_at IS NOT NULL AND (OLD.last_active_at IS NULL
  OR ((NEW.last_active_at IS NULL OR NEW.expiry_processed=1) AND NEW.twitch_login IS NOT OLD.twitch_login)
 BEGIN
  INSERT INTO visibility SELECT NEW.discord_user_id,NEW.expiry_processed IS NULL,CASE WHEN NEW.expiry_processed IS NULL THEN NEW.last_active_at ELSE 0 END
- WHERE NEW.last_active_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM help_requests WHERE discord_user_id=NEW.discord_user_id AND state=1 AND taken_by_discord_user_id IS NOT NULL);
+ WHERE NEW.last_active_at IS NOT NULL AND (OLD.last_active_at IS NULL OR NEW.expiry_processed IS NOT OLD.expiry_processed)
+ AND NOT EXISTS(SELECT 1 FROM help_requests WHERE discord_user_id=NEW.discord_user_id AND state=1 AND taken_by_discord_user_id IS NOT NULL);
  -- Assigned requests stay visible on expiry.
  UPDATE activity_board_messages SET version=version+1 WHERE version>0 AND (version=rendered OR lease_token IS NOT NULL)
  AND (NEW.expiry_processed IS NULL OR NEW.twitch_login IS NOT OLD.twitch_login)

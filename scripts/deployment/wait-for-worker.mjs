@@ -15,6 +15,8 @@ function assertReady(health, status, expected) {
   if (expected) {
     if (expected.maintenance !== status.maintenance)
       throw new Error("Unexpected maintenance state");
+    if (!expected.maintenance && status.database?.requestOnly !== true)
+      throw new Error("D1 request schema is not ready");
     const versions = expected.deployment.versions;
     if (
       !status.versionId ||

@@ -43,7 +43,7 @@ Run `npm run benchmark:d1` with local D1. Test one verified viewer with a bookin
 - When a sherpa selects **Take**, hide the other 38 bookings. Keep the assigned booking visible.
 - When a sherpa selects **Release** after one hour of inactivity, keep all bookings hidden. Check the Discord owner. Do not write to the other 38 bookings.
 
-Test the signed Discord `/queue` command through completion of background work. For a viewer who is already active, compare 26 and 400 open runs. Both renewals must use bounded reads. A return from idle changes each open run and its visibility index entry. Check the totals as well as the cost.
+Test the signed Discord `/queue` command through completion of background work. For a viewer who is already active, compare 26 and 400 open runs. Both renewals must use bounded reads. A return from idle changes each open run and its visibility index entry. Check the totals as well as the cost. When an idle viewer disconnects Twitch, keep expired runs hidden without reading each run.
 
 The return and Take tests have separate limits because they change visibility across all three modes. Keep the existing limits for ordinary chat, assignment and release. Compare binding calls, SQL statements, reads and writes at each scale.
 
